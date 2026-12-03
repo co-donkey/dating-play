@@ -1,0 +1,220 @@
+/**
+ * 注册页：昵称 + 头像（内置男/女/神秘 logo 或自行上传）+ 个人简介
+ * 保存到 storage 的 user_profile，供「等搭子来」描述页自动填充
+ */
+const PRESETS = [
+  { key: 'male', label: '男', src: '/assets/avatar-male.png' },
+  { key: 'female', label: '女', src: '/assets/avatar-female.png' },
+  { key: 'secret', label: '神秘', src: '/assets/avatar-secret.png' }
+]
+const PROFILE_KEY = 'user_profile'
+/** 本机注册过的全部用户（切换用户用） */
+const USER_LIST_KEY = 'user_profiles'
+/** 注册成功标记：主页面读到后直接进入地图 */
+const REGISTER_ENTER_MAP_KEY = 'register_enter_map'
+/** 昵称最少字符数 */
+const NICK_MIN = 2
+/** 昵称最多字符数 */
+const NICK_MAX = 16
+const cloudSync = require('../../utils/cloud')
+
+Page({
+  data: {
+    presets: PRESETS,
+    nickname: '',
+    avatar: '',
+    gender: '',
+    intro: '',
+    isNew: true,
+    nickTip: ''
+  },
+
+  onLoad() {
+  /*
+    const profile = this._readProfile()
+    // 游客身份进入注册：昵称留空（游客昵称不能作为注册昵称，避免提示「不能用游客开头」）
+    if (profile && /^游客/.test((profile.nickname || '').trim())) {
+      this.setData({
+        nickname: '',
+        avatar: profile.avatar || '',
+        gender: profile.gender || '',
+        intro: profile.intro || '',
+        isNew: true,
+        nickTip: ''
+      })
+      return
+    }
+    if (profile) {
+      this.setData({
+        nickname: profile.nickname || '',
+        avatar: profile.avatar || '',
+        gender: profile.gender || '',
+        intro: profile.intro || '',
+        isNew: true //false
+      })
+    }
+    */
+    const profile = this._readProfile()
+    // 游客身份进入注册：昵称留空（游客昵称不能作为注册昵称，避免提示「不能用游客开头」）
+    if (/^游客/.test((profile.nickname || '').trim())) {
+      this.setData({
+        nickname: '',
+        avatar: profile.avatar || '',
+        gender: profile.gender || '',
+        intro: profile.intro || '',
+        isNew: true,
+        nickTip: ''
+      })
+      return
+    }
+  },
+
+  _readProfile() {
+    try {
+      const p = wx.getStorageSync(PROFILE_KEY)
+      return p && p.nickname ? p : null
+    } catch (e) {
+      return null
+    }
+  },
+
+  onNick(e) {
+    const nickname = e.detail.value || ''
+    this.setData({ nickname, nickTip: this._checkNick(nickname) })
+  },
+
+  /** 本机已注册用户列表 */
+  _userList() {
+    let list = []
+    try {
+      list = wx.getStorageSync(USER_LIST_KEY) || []
+    } catch (e) {
+      list = []
+    }
+    return Array.isArray(list) ? list : []
+  },
+
+  /**
+   * 昵称校验：2–16 个字符、不能包含转义字符、不能用「游客」开头、且不能被本机其他用户占用
+   * 返回空串表示通过，否则返回提示文案
+   */
+  _checkNick(nickname) {
+    const nick = (nickname || '').trim()
+    if (!nick) return ''
+    if (nick.length < NICK_MIN) return '昵称至少 ' + NICK_MIN + ' 个字符'
+    if (nick.length > NICK_MAX) return '昵称最多 ' + NICK_MAX + ' 个字符'
+    // 转义字符：反斜杠与控制字符（\n \t \r 等）一律不允许
+    if (/[\u0000-\u001f\u007f\\]/.test(nick)) return '昵称不能包含转义字符'
+    // 「游客」开头是游客身份专用前缀，注册用户不可使用
+    if (/^游客/.test(nick)) return '昵称不能以「游客」开头'
+    // 与管理员昵称相同（忽略大小写）→ 不允许使用
+    if (this._isAdminName(nick)) return '该名称不能使用'
+    const mine = this.data.isNew ? '' : (this._readProfile() || {}).nickname || ''
+    const taken = this._userList().some(
+      (u) => u && (u.nickname || '').trim() === nick && (u.nickname || '').trim() !== mine.trim()
+    )
+    return taken ? '该昵称已被用，请重新输入' : ''
+  },
+
+  onIntro(e) {
+    this.setData({ intro: e.detail.value })
+  },
+
+  /** 选择内置头像（男 / 女 / 神秘），同时决定地图人物 logo 的性别 */
+  selectPreset(e) {
+    const key = e.currentTarget.dataset.key || ''
+    const preset = PRESETS.find((p) => p.key === key)
+    if (!preset) return
+    this.setData({ avatar: preset.src, gender: key === 'secret' ? '' : key })
+  },
+
+  /** 上传自己的头像图片（性别沿用当前选择，默认保密 → 黑色人物轮廓） */
+  chooseAvatar() {
+    wx.chooseMedia({
+      count: 1,
+      mediaType: ['image'],
+      sourceType: ['album', 'camera'],
+      sizeType: ['compressed'],
+      success: (res) => {
+        const file = (res.tempFiles || [])[0]
+        if (!file) return
+        this.setData({ avatar: this._persist(file.tempFilePath) })
+      }
+    })
+  },
+
+  /** 保存到用户目录，保证下次启动仍能显示 */
+  _persist(tempFilePath) {
+    try {
+      const fs = wx.getFileSystemManager()
+      const ext = (String(tempFilePath).split('.').pop() || 'jpg').toLowerCase()
+      const target = wx.env.USER_DATA_PATH + '/avatar-' + Date.now() + '.' + ext
+      fs.saveFileSync(tempFilePath, target)
+      return target
+    } catch (err) {
+      return tempFilePath
+    }
+  },
+
+  /** 是否与管理员昵称相同（忽略大小写） */
+  _isAdminName(nick) {
+    return String(nick || '').trim().toLowerCase() === 'admin'
+  },
+
+  save() {
+    const nickname = (this.data.nickname || '').trim()
+    if (!nickname) {
+      wx.showToast({ title: '请填写昵称', icon: 'none' })
+      return
+    }
+    // 昵称唯一且至少 4 个字符；与管理员同名直接拦截
+    const tip = this._checkNick(nickname)
+    if (tip) {
+      this.setData({ nickTip: tip })
+      wx.showToast({ title: tip, icon: 'none' })
+      return
+    }
+    if (!this.data.avatar) {
+      wx.showToast({ title: '请选择内置头像或上传图片', icon: 'none' })
+      return
+    }
+    const profile = {
+      nickname,
+      avatar: this.data.avatar,
+      gender: this.data.gender || '',
+      intro: (this.data.intro || '').trim(),
+      updatedAt: Date.now()
+    }
+    this._doSave(profile)
+  },
+
+  /** 校验通过后的实际保存：写入当前登录用户与用户列表 */
+  _doSave(profile) {
+    const nickname = profile.nickname
+    // 当前登录用户
+    wx.setStorageSync(PROFILE_KEY, profile)
+    // 本机用户列表：昵称相同的覆盖，不同的追加（供欢迎页「切换用户」）
+    let list = []
+    try {
+      list = wx.getStorageSync(USER_LIST_KEY) || []
+    } catch (e) {
+      list = []
+    }
+    if (!Array.isArray(list)) list = []
+    const idx = list.findIndex((u) => u && u.nickname === nickname)
+    if (idx >= 0) list[idx] = profile
+    else list.push(profile)
+    wx.setStorageSync(USER_LIST_KEY, list)
+    // 注册 / 资料更新：云端 user 表同步创建 / 更新账号文档（type = 'account'，
+    // 文档 id 按昵称确定）。保证用户自助注销时有写权限（文档为本人创建）可标记历史
+    cloudSync.pushUserAccount(profile)
+    // 注册成功：通知主页面返回后直接进入地图
+    try {
+      wx.setStorageSync(REGISTER_ENTER_MAP_KEY, true)
+    } catch (e) {
+      /* 忽略存储失败 */
+    }
+    wx.showToast({ title: this.data.isNew ? '注册成功' : '资料已更新', icon: 'success' })
+    setTimeout(() => wx.navigateBack(), 500)
+  }
+})

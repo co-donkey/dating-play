@@ -1,0 +1,1270 @@
+<!--index.wxml-->
+<view class="page">
+
+  <!-- 欢迎封面：点头像 / 昵称 / 「进入」按钮进入（不再自动进入）；右上角导航菜单可切换用户/游客进入 -->
+  <view class="splash {{splashHide ? 'hide' : ''}}" wx:if="{{showSplash}}" bindtap="onSplashOutsideTap">
+
+    <!-- 右上角三横导航 -->
+    <view class="splash-nav" catchtap="toggleSplashNav">
+      <view class="nav-line"></view>
+      <view class="nav-line"></view>
+      <view class="nav-line"></view>
+    </view>
+    <!-- catchtap：菜单内部点击不冒泡到封面，避免误关 -->
+    <view class="nav-menu" wx:if="{{showNavMenu}}" catchtap="onMenuStop">
+      <view class="nav-item" bindtap="onSwitchUserTap">切换用户</view>
+      <view class="nav-list" wx:if="{{switching}}">
+        <view
+          class="switch-item {{profileName === item.nickname ? 'active' : ''}}"
+          wx:for="{{userList}}"
+          wx:key="nickname"
+          data-name="{{item.nickname}}"
+          bindtap="onSwitchUser"
+        >
+          <text class="switch-name">{{item.nickname}}</text>
+          <text class="switch-mark" wx:if="{{profileName === item.nickname}}">✓</text>
+        </view>
+      </view>
+      <view class="nav-item" bindtap="onGuestTap">游客进入</view>
+      <view class="nav-item" bindtap="onEditProfile">用户注册</view>
+      <!-- 注销用户：弹出注销页（仅注册用户可注销） -->
+      <view class="nav-item" bindtap="onDeregisterTap">注销用户</view>
+      <view class="nav-item nav-admin" bindtap="onAdminTap">{{isAdmin ? '退出管理员' : '管理员登录'}}</view>
+    </view>
+
+    <!-- 用户注销页：确认后本地资料删除 + 云端账号及其数据标记历史 -->
+    <view class="admin-mask" wx:if="{{showDeregister}}">
+      <view class="admin-panel">
+        <text class="admin-title">注销用户</text>
+        <text class="dereg-nick">当前用户：{{deregNick}}</text>
+        <text class="dereg-tip">注销后本地注册资料将被删除，云端账号及其发布的搭子 / 场地、发送的留言将标记为历史数据，不可恢复。</text>
+        <view class="admin-actions">
+          <view class="admin-act ghost" bindtap="cancelDeregister">取消</view>
+          <view class="admin-act danger" bindtap="doDeregister">确认注销</view>
+        </view>
+      </view>
+    </view>
+
+    <!-- 管理员登录框 -->
+    <view class="admin-mask" wx:if="{{showAdminLogin}}">
+      <view class="admin-panel">
+        <text class="admin-title">管理员登录</text>
+        <input class="admin-input" placeholder="账号" value="{{adminName}}" bindinput="onAdminNameInput" />
+        <input class="admin-input" placeholder="密码" password value="{{adminPwd}}" bindinput="onAdminPwdInput" />
+        <view class="admin-actions">
+          <view class="admin-act ghost" bindtap="cancelAdminLogin">取消</view>
+          <view class="admin-act primary" bindtap="doAdminLogin">登录</view>
+        </view>
+      </view>
+    </view>
+
+    <!-- 顶部品牌区：城市 + 品牌标识 + 主标题 -->
+    <view class="splash-hero">
+      <view class="splash-hero-dot"></view>
+
+      <!-- 城市显示框：显示定位所在城市名称（暂不支持选择）；搭子 / 场馆列表只显示该城市同城数据 -->
+      <view class="splash-city-picker">
+        <view class="splash-city-inner">
+          <view class="splash-city-dot"></view>
+          <text class="splash-city-name">{{splashCity || '定位中…'}}</text>
+          <text class="splash-city-loc" wx:if="{{splashCityLocated}}">当前位置</text>
+        </view>
+      </view>
+
+      <!-- 品牌标识：0 元大字 + 角标，强化「免费」心智 -->
+      <view class="splash-brand">
+        <view class="splash-brand-mark">
+          <text class="splash-brand-zero">约</text>
+          <text class="splash-brand-unit">球</text>
+        </view>
+        <text class="splash-brand-name">么</text>
+      </view>
+
+      <!-- 主标题：已注册显示欢迎语，未注册显示价值主张 -->
+      <text class="splash-title welcome" wx:if="{{hasProfile}}" bindtap="onWelcomeTap">欢迎回来，{{profileName}}</text>
+      <text class="splash-title" wx:else bindtap="onWelcomeTap">何时、何地、何人、何种打法轻松约</text>
+    </view>
+
+    <!-- 浅色功能区：四大核心功能 + 头像 / CTA -->
+    <view class="splash-body">
+      <!-- 四大核心功能：免费球场 / 找球搭子 / 训练场馆 / 用户自行标注 -->
+      <view class="splash-features">
+        <view class="splash-feature">
+          <view class="splash-feature-icon feature-free">
+            <view class="fi-pin"></view>
+          </view>
+          <text class="splash-feature-title">when</text>
+          <text class="splash-feature-desc">什么时候打</text>
+        </view>
+        <view class="splash-feature">
+          <view class="splash-feature-icon feature-buddy">
+            <view class="fi-person"></view>
+            <view class="fi-person"></view>
+          </view>
+          <text class="splash-feature-title">where</text>
+          <text class="splash-feature-desc">在哪里打</text>
+        </view>
+        <view class="splash-feature">
+          <view class="splash-feature-icon feature-training">
+            <view class="fi-hoop"></view>
+          </view>
+          <text class="splash-feature-title">who</text>
+          <text class="splash-feature-desc">跟谁打</text>
+        </view>
+        <view class="splash-feature">
+          <view class="splash-feature-icon feature-mark">
+            <view class="fi-plus"></view>
+          </view>
+          <text class="splash-feature-title">what</text>
+          <text class="splash-feature-desc">找什么样的搭子</text>
+        </view>
+      </view>
+
+      <!-- 头像 / 注册入口 -->
+      <view class="splash-avatar-wrap" bindtap="onAvatarTap">
+        <image
+          wx:if="{{profileAvatar}}"
+          class="splash-avatar"
+          src="{{profileAvatar}}"
+          mode="aspectFill"
+        />
+        <view wx:else class="splash-avatar splash-avatar-empty">
+          <text class="splash-avatar-plus">点击注册</text>
+        </view>
+      </view>
+
+      <text class="splash-tip" wx:if="{{splashTip}}">{{splashTip}}</text>
+
+      <!-- 进入按钮：已注册直接进入；未注册走游客进入 -->
+      <view class="splash-enter" bindtap="onEnterTap">
+        <text class="splash-enter-text">进 入</text>
+      </view>
+      <!-- 副文案：已注册强调「继续找搭子」，未注册降低注册门槛 -->
+      <text class="splash-enter-sub" wx:if="{{hasProfile}}">继续查看附近球场与搭子</text>
+      <text class="splash-enter-sub" wx:else>免注册 · 游客也能先逛逛</text>
+    </view>
+  </view>
+
+  <!-- 顶部工具栏 -->
+  <view class="toolbar">
+    <!-- 标题只在该菜单被打开（列表/表单）时显示，进入时没有默认活动菜单 -->
+    <view class="toolbar-left" wx:if="{{showList || showForm}}">
+      <text class="toolbar-title">{{activeLabel}}</text>
+      <text class="toolbar-count">{{list.length}} 个{{cityName ? ' · ' + cityName + '同城' : ''}}</text>
+    </view>
+    <view class="toolbar-left" wx:else></view>
+  </view>
+  <!-- 地图上方说明：仅在打开某个菜单项（列表/表单）时显示 -->
+  <view class="hint-bar" wx:if="{{hint}}">
+    <text class="hint-text">{{hint}}</text>
+  </view>
+
+  <!-- 地图 -->
+  <view class="map-wrap">
+    <!-- 重新定位按钮：浮放在地图右上角 -->
+    <view class="locate-btn map-locate {{locating ? 'loading' : ''}}" bindtap="locateMe">
+      <view class="locate-dot"></view>
+      <text>{{locating ? '定位中' : (locationState === 'ok' ? '重新定位' : '开启定位')}}</text>
+    </view>
+    <view class="map-box">
+      <map
+        id="mainMap"
+        class="map"
+        latitude="{{mapCenter.latitude}}"
+        longitude="{{mapCenter.longitude}}"
+        scale="{{mapScale}}"
+        markers="{{markers}}"
+        polyline="{{polyline}}"
+        show-location="{{false}}"
+        enable-rotate="{{false}}"
+        enable-overlooking="{{false}}"
+        enable-scroll="{{!dragMode}}"
+        show-compass="{{false}}"
+        bindmarkertap="onMarkerTap"
+        bindtap="onMapTap"
+        bindlongpress="onMapLongPress"
+        bindtouchstart="onMapTouchStart"
+        bindtouchmove="onMapTouchMove"
+        bindtouchend="onMapTouchEnd"
+        bindregionchange="onRegionChange"
+      ></map>
+
+      <!-- 拖动图标模式：透明遮罩挡住地图手势，手指只拖动图标 -->
+      <cover-view
+        wx:if="{{dragMode}}"
+        class="drag-mask"
+        catchtouchstart="onDragTouchStart"
+        catchtouchmove="onDragTouchMove"
+        catchtouchend="onDragTouchEnd"
+        catchtouchcancel="onDragTouchEnd"
+      ></cover-view>
+
+      <!-- 拖动图标提示 -->
+      <view class="pick-banner" wx:if="{{dragMode}}">
+        <text class="pick-text">正在拖动「{{dragName}}」 · 按住图标拖到新位置，松手完成</text>
+        <text class="pick-cancel" bindtap="cancelDrag">取消</text>
+      </view>
+
+      <!-- 选点模式提示 -->
+      <view class="pick-banner" wx:if="{{pickMode}}">
+        <text class="pick-text">{{pickTip}}</text>
+        <text class="pick-cancel" bindtap="cancelPick">取消</text>
+      </view>
+
+      <!-- 底部中间圆形 + 按钮：进入地图选点，添加当前菜单项 -->
+
+
+    </view>
+  </view>
+
+  <!-- 长按地图选点后弹出的下拉菜单 -->
+  <view class="panel pick-menu" wx:if="{{showMenu}}">
+    <view class="panel-handle"></view>
+    <view class="pm-head">
+      <text class="pm-title">已选位置</text>
+      <text class="pm-coord">{{menuPoint.latitude}}, {{menuPoint.longitude}}</text>
+    </view>
+
+    <view class="pm-item" data-action="route" bindtap="onMenuAction">
+      <view class="pm-icon route">导</view>
+      <text class="pm-text">到这去</text>
+      <text class="pm-arrow">›</text>
+    </view>
+    <view class="pm-item" data-action="free" bindtap="onMenuAction">
+      <view class="pm-icon free">免</view>
+      <text class="pm-text">添加免费球场</text>
+      <text class="pm-arrow">›</text>
+    </view>
+    <view class="pm-item" data-action="paid" bindtap="onMenuAction">
+      <view class="pm-icon paid">收</view>
+      <text class="pm-text">添加训练场馆</text>
+      <text class="pm-arrow">›</text>
+    </view>
+    <view class="pm-item" data-action="buddy" bindtap="onMenuAction">
+      <view class="pm-icon buddy">搭</view>
+      <text class="pm-text">邀请搭子</text>
+      <text class="pm-arrow">›</text>
+    </view>
+
+    <view class="pm-cancel" bindtap="closeMenu">取消</view>
+  </view>
+
+  <!-- 点击底部菜单项：该分类的数据，以无序列表按距离由近到远展示 -->
+  <view class="panel list-panel {{activeTab === 'free' ? 'theme-free' : activeTab === 'training' ? 'theme-training' : activeTab === 'buddy' ? 'theme-buddy' : ''}}" wx:if="{{showList && !selected && !route && !showForm && !showMenu}}">
+    <view class="panel-handle"></view>
+    <view class="list-head">
+      <text class="list-head-title">{{activeLabel}}</text>
+      <view class="list-head-right">
+        <!-- 管理员：表头批量删除勾选的数据项 -->
+        <text class="admin-del-btn" wx:if="{{isAdmin}}" bindtap="onAdminDeleteChecked">删除</text>
+        <text class="list-close" bindtap="closeList">关闭</text>
+      </view>
+    </view>
+    <!-- 附近搭子：三个月内的搭子按日期分组，日期由近到远；同一天内按场地分组 -->
+    <scroll-view class="list-scroll" scroll-y enhanced show-scrollbar="{{false}}" wx:if="{{activeTab === 'buddy'}}">
+      <view class="bt-section" wx:for="{{buddySections}}" wx:key="key" wx:for-item="sec">
+        <view class="bt-date-bar">
+          <text class="bt-date">{{sec.dateText}}</text>
+        </view>
+        <view class="buddy-table {{isAdmin ? 'bt-table-admin' : ''}}">
+          <view class="bt-row bt-head">
+            <text class="bt-c1">场馆名称</text>
+            <text class="bt-c2">距离</text>
+            <text class="bt-c3">搭子昵称</text>
+            <text class="bt-c4">约定时间</text>
+            <text class="bt-c5">详细信息</text>
+            <!-- 管理员：表头第一行的「删除」，删除勾选的搭子 -->
+            <text class="bt-c6 bt-head-del" wx:if="{{isAdmin}}" catchtap="onBtDeleteChecked">删除</text>
+          </view>
+          <block wx:for="{{sec.groups}}" wx:key="key" wx:for-item="g">
+            <view class="bt-row bt-row-{{g.tone}}" wx:for="{{g.buddies}}" wx:key="id" wx:for-item="b">
+              <!-- 场地名称：点击打开该场地详情页，并把地图定位到该地点 -->
+              <text
+                class="bt-c1 {{g.venueId ? 'bt-name-link' : ''}}"
+                wx:if="{{b.first}}"
+                data-id="{{g.venueId}}"
+                catchtap="onBtVenueTap"
+              >{{g.name}}</text>
+              <text class="bt-c1" wx:else></text>
+              <text class="bt-c2">{{b.first ? g.distance : ''}}</text>
+              <!-- 普通用户：昵称直接显示；管理员（搭子管理页）：双击昵称打开该搭子详情页 -->
+              <text class="bt-c3" wx:if="{{!isAdmin}}">
+                {{b.name}}
+                <!-- 自己的搭子：昵称右侧红色「不找了」，点击删除该条记录 -->
+                <text class="bt-remove" wx:if="{{b.mine}}" data-id="{{b.id}}" catchtap="onBtRemoveMine">不找了</text>
+              </text>
+              <text class="bt-c3" wx:else data-id="{{b.id}}" catchtap="onBtBuddyNameTap">
+                {{b.name}}
+                <text class="bt-remove" wx:if="{{b.mine}}" data-id="{{b.id}}" catchtap="onBtRemoveMine">不找了</text>
+              </text>
+              <text class="bt-c4">{{b.meetText}}</text>
+              <text class="bt-c5 bt-link" data-id="{{b.id}}" catchtap="onBtDetail">详细信息</text>
+              <!-- 管理员：行末复选框，勾选后点表头「删除」批量删除 -->
+              <view
+                class="bt-c6-cell"
+                wx:if="{{isAdmin}}"
+                data-id="{{b.id}}"
+                catchtap="onBtCheck"
+              >
+                <view class="bt-check {{btSel[b.id] ? 'on' : ''}}">✓</view>
+              </view>
+            </view>
+          </block>
+        </view>
+      </view>
+      <view class="bt-empty" wx:if="{{!buddySections.length}}">三个月内暂无搭子记录</view>
+      <view class="list-bottom-space"></view>
+    </scroll-view>
+
+    <scroll-view class="list-scroll" scroll-y enhanced show-scrollbar="{{true}}" wx:else>
+      <view
+        class="venue-row {{index % 2 === 1 ? 'stripe' : ''}}"
+        wx:for="{{list}}"
+        wx:key="id"
+        data-id="{{item.id}}"
+        bindtap="onCardTap"
+      >
+        <view class="row-main">
+          <view class="row-title-line">
+            <!-- 管理员（球场 / 场馆管理页）：双击场地名称打开该场地详情页；普通用户单击行打开 -->
+            <text class="row-name" wx:if="{{!isAdmin}}">{{item.displayName || item.name}}</text>
+            <text class="row-name" wx:else catchtap="onAdminVenueNameTap" data-id="{{item.id}}">{{item.displayName || item.name}}</text>
+            <!-- 球场 / 场馆：关联搭子数量，点击按约定时间弹出搭子简要信息 -->
+            <text
+              class="row-buddy-badge"
+              wx:if="{{item.buddyCount}}"
+              catchtap="onVenueBuddies"
+              data-id="{{item.id}}"
+            >{{item.buddyCount}}个搭子</text>
+            <!-- 搭子：接收到的信息数量数字 logo；含登录者发送的信息 → 闪烁提示 -->
+            <view
+              wx:if="{{item.category === 'buddy' && item.msgCount}}"
+              class="row-msg-badge {{item.msgMine ? 'blink' : ''}}"
+            >{{item.msgCount}}</view>
+            <text class="row-distance">{{item.distanceText}}</text>
+            <!-- 管理员：复选框 + 单条删除 -->
+            <block wx:if="{{isAdmin}}">
+              <view
+                class="row-check {{adminSel[item.id] ? 'on' : ''}}"
+                catchtap="onAdminCheck"
+                data-id="{{item.id}}"
+              >✓</view>
+              <view class="row-del" catchtap="onAdminDeleteRow" data-id="{{item.id}}">删除</view>
+            </block>
+          </view>
+          <view class="row-sub-line">
+            <!-- 球场 / 场馆：第二行显示描述；搭子显示简介 -->
+            <text class="row-sub">{{item.category === 'buddy' ? (item.intro||'这个人很懒，什么都没有留下') : item.address}}</text>
+<!--             <text class="row-sub">{{item.category === 'buddy' ? item.substile : item.desc}}</text> -->
+            <!-- 自己的搭子：右侧「不用找了」直接删除这条搭子记录 -->
+            <text
+              wx:if="{{item.mine}}"
+              class="row-remove-btn"
+              data-id="{{item.id}}"
+              catchtap="onRemoveMine"
+            >不用找了</text>
+          </view>
+          <view class="row-foot">
+            <!-- 球场 / 场馆：不显示角标；第三行显示 我标注/昵称标注 + 标注时间；搭子仍显示角标和地址 -->
+            <text class="row-badge" wx:if="{{item.category === 'buddy'}}" style="color:{{item.badgeColor}};background:{{item.badgeColor}}1a">{{item.badge}}</text>
+            <text class="row-addr" wx:if="{{item.category === 'buddy'}}">{{item.address}}</text>
+            <text class="row-addr" wx:else>{{item.remark}}</text>
+          </view>
+          <!-- 搭子：每条记录显示搭子约定时间 -->
+          <view class="row-meet-line" wx:if="{{item.category === 'buddy'}}">
+            <text class="row-meet">约定时间：{{item.meetAt || '时间未定'}}</text>
+          </view>
+        </view>
+      </view>
+      <view class="list-empty" wx:if="{{!list.length}}">附近暂无数据，点下方 ＋ 选点添加</view>
+      <view class="list-bottom-space"></view>
+    </scroll-view>
+
+    <!-- 列表底部中间：半透明灰色圆形 + 按钮，点击关闭列表进行地图选点 -->
+    <view class="list-fab" bindtap="onListAddTap">
+      <text class="list-fab-plus">＋</text>
+    </view>
+  </view>
+
+  <!-- 描述页面：添加免费场地 / 添加收费场馆 / 等搭子来 -->
+  <view class="panel add-panel" wx:if="{{showForm}}">
+    <view class="panel-handle"></view>
+    <view class="add-head">
+      <text class="add-title">{{form.title}}</text>
+      <text class="add-close" bindtap="cancelForm">取消</text>
+    </view>
+
+    <scroll-view class="add-body" scroll-y>
+      <!-- 邀请搭子：第一行（游客专属）= 头像 + 昵称 + 性别，均可输入；注册用户不显示 -->
+      <view class="profile-row" wx:if="{{form.category === 'buddy' && !form.locked}}">
+        <!-- 点头像：有图预览，无图选择，右上角 × 可删除 -->
+        <view class="profile-avatar" bindtap="onProfileAvatarTap">
+          <image wx:if="{{form.avatar}}" class="profile-avatar-img" src="{{form.avatar}}" mode="aspectFill" />
+          <text wx:else class="profile-avatar-add">＋</text>
+          <view wx:if="{{form.avatar}}" class="profile-avatar-del" catchtap="removeAvatar">×</view>
+        </view>
+        <!-- 点自己的昵称：确认是否取消搭子 -->
+        <view class="name-wrap" bindtap="onNameTap">
+          <input
+            class="profile-name"
+            value="{{form.name}}"
+            data-field="name"
+            bindinput="onFormInput"
+            placeholder="昵称"
+            maxlength="6"
+          />
+        </view>
+        <!-- 性别点选（决定地图 logo 男蓝 / 女粉 / 神秘黑） -->
+        <view class="gender-row profile-gender">
+          <view
+            class="gender-chip {{form.gender === 'male' ? 'active male' : ''}}"
+            data-gender="male"
+            bindtap="onFormGender"
+          >男</view>
+          <view
+            class="gender-chip {{form.gender === 'female' ? 'active female' : ''}}"
+            data-gender="female"
+            bindtap="onFormGender"
+          >女</view>
+          <view
+            class="gender-chip {{form.gender ? '' : 'active'}}"
+            data-gender=""
+            bindtap="onFormGender"
+          >保密</view>
+        </view>
+      </view>
+
+      <!-- 球场 / 场馆名称 -->
+      <view class="field" wx:if="{{form.category !== 'buddy'}}">
+        <text class="field-label">{{form.labels.name}}</text>
+        <input
+          class="field-input"
+          value="{{form.name}}"
+          data-field="name"
+          bindinput="onFormInput"
+          placeholder="必填，{{form.labels.namePh}}"
+          maxlength="30"
+        />
+      </view>
+
+      <!-- 球场位置 / 场馆位置：自动填写地图选点当前位置的 POI；点击可重新选点 -->
+      <view class="field" wx:if="{{form.category !== 'buddy'}}">
+        <text class="field-label">{{form.category === 'free' ? '球场位置' : '场馆位置'}}</text>
+        <view class="pos-display" bindtap="onVenuePoiPick">
+          <text class="pos-display-text {{form.locationText ? '' : 'ph'}}">
+            {{form.locationText || '地图选点位置'}}
+          </text>
+        </view>
+        <text class="pos-hint" bindtap="onVenuePoiPick">点击重新选点（地图选点）</text>
+      </view>
+
+      <!-- 搭子第二行：简介（仅游客可输入；注册用户不显示） -->
+      <view class="profile-sub" wx:if="{{form.category === 'buddy' && !form.locked}}">
+        <input
+          class="profile-sub-input"
+          value="{{form.subtitle}}"
+          data-field="subtitle"
+          bindinput="onFormInput"
+          placeholder="一句话介绍（选填）"
+          maxlength="40"
+        />
+      </view>
+
+      <!-- 球场 / 场馆：备注行隐藏（登录昵称 + 当前时间仍写入 form.subtitle 并随记录保存） -->
+
+      <!-- 约定位置（搭子）：单独一行 + 三个按钮；选择内容追加在「约定位置」后面 -->
+      <view class="field loc-field" wx:if="{{form.category === 'buddy'}}">
+        <view class="loc-head">
+          <text class="field-label loc-head-label">约定位置</text>
+          <!-- 已选球场 / 场馆：显示所选场地名称（与二级表单列表一致） -->
+          <text wx:if="{{form.locMode !== 'custom' && locIndex >= 0}}" class="loc-head-value">{{locOptions[locIndex].displayName || locOptions[locIndex].name}}</text>
+          <!-- 自定位置：显示地图当前位置信息 -->
+          <text wx:elif="{{form.locMode === 'custom' && form.locationText}}" class="loc-head-value">{{form.locationText}}</text>
+          <!-- 尚未选择：100 米内无球场 / 场馆时留空提示 -->
+          <text wx:else class="loc-head-value loc-head-ph">请选择球场/场馆/地图选点</text>
+        </view>
+
+        <view class="loc-btn-row">
+          <view
+            class="loc-btn {{form.locMode === 'court' ? 'active' : ''}}"
+            data-mode="court"
+            bindtap="onLocMode"
+          >免费球场</view>
+          <view
+            class="loc-btn {{form.locMode === 'venue' ? 'active' : ''}}"
+            data-mode="venue"
+            bindtap="onLocMode"
+          >训练场馆</view>
+          <view
+            class="loc-btn {{form.locMode === 'custom' ? 'active' : ''}}"
+            bindtap="chooseLandmark"
+          >地图选点</view>
+        </view>
+
+        <!-- 免费球场 / 训练场馆：点上方按钮弹出二级列表表单（页面底部统一实现） -->
+
+        <!-- 地点名称：仅地图选点时显示可编辑输入框；选中球场 / 场馆不在此显示 -->
+        <view class="loc-custom-row" wx:if="{{form.locMode === 'custom'}}">
+          <text class="loc-custom-label">详细地址</text>
+          <input
+            class="field-input loc-custom-input"
+            value=""
+            data-field="locationText"
+            bindinput="onFormInput"
+            placeholder="门牌号或者具体位置（选填）"
+          />
+        </view>
+
+        <!-- 约定时间：两个按钮，点第一个打开日历选日期、点第二个选时刻；可选日期最远为三个月后 -->
+        <view class="meet-row">
+          <text class="loc-custom-label">约定时间</text>
+          <view class="meet-btns">
+            <picker mode="date" value="{{form.meetDate}}" start="{{form.meetDateStart}}" end="{{form.meetDateEnd}}" bindchange="onMeetDateChange">
+              <view class="meet-btn">{{form.meetDateText}}</view>
+            </picker>
+            <picker mode="time" value="{{form.meetTime}}" start="{{form.meetTimeStart}}" bindchange="onMeetTimeChange">
+              <view class="meet-btn">{{form.meetTimeText}}</view>
+            </picker>
+          </view>
+        </view>
+      </view>
+
+      <!-- 对搭子的要求（搭子）/ 描述（球场场馆） -->
+      <view class="field">
+        <text class="field-label">{{form.labels.desc}}</text>
+        <textarea
+          class="field-textarea"
+          value="{{form.desc}}"
+          data-field="desc"
+          bindinput="onFormInput"
+          placeholder="{{form.labels.descPh}}"
+          maxlength="200"
+        />
+      </view>
+
+      <!-- 媒体行：只有「语音留言」「照片/视频」两个按钮，水平居中 -->
+      <view class="media-field">
+        <view class="media-row">
+          <!-- 语音按钮（相对定位）：提示框与删除菜单都在按钮右上角浮现 -->
+          <view class="voice-wrap">
+            <view class="media-menu" wx:if="{{form.voice}}">
+              <text class="media-menu-item" bindtap="playVoice">▶ 播放</text>
+              <text class="media-menu-item danger" bindtap="removeVoice">❌ 删除</text>
+            </view>
+            <!-- 单击语音留言按钮时：右上角浮现半透明「长按录音」提示框 -->
+            <view class="voice-tip" wx:if="{{voiceTip}}">长按录音</view>
+            <view
+              class="media-btn {{recording ? 'recording' : ''}}"
+              bindtap="onVoiceBtnTap"
+              catchlongpress="startVoice"
+              catchtouchend="stopVoice"
+              catchtouchcancel="stopVoice"
+            >
+              <text class="media-btn-text">{{recording ? '松开结束' : (form.voice || form.video ? '重录语音' : '语音留言')}}</text>
+            </view>
+          </view>
+          <!-- 照片/视频：已有内容先打开缩略图预览页（可删除），无内容直接选择 -->
+          <view class="media-btn" bindtap="onPhotoVideoTap">
+            <text class="media-btn-text">照片/视频</text>
+          </view>
+        </view>
+
+        <!-- 已上传的照片 / 视频：缩略图预览层，可删除 -->
+        <view class="media-review" wx:if="{{mediaReview}}">
+          <view class="media-review-mask" bindtap="closeMediaReview"></view>
+          <view class="media-review-panel">
+            <view class="media-review-head">
+              <text class="media-review-title">照片 / 视频</text>
+              <text class="media-review-add" bindtap="reviewAddMore">＋ 添加</text>
+              <text class="media-review-close" bindtap="closeMediaReview">×</text>
+            </view>
+            <view class="media-review-body">
+              <view class="review-item" wx:for="{{form.images}}" wx:key="*this">
+                <image class="review-thumb" src="{{item}}" mode="aspectFill" data-url="{{item}}" bindtap="previewImage" />
+                <view class="review-del" data-index="{{index}}" catchtap="removeImage">×</view>
+              </view>
+              <view class="review-item" wx:if="{{form.video}}">
+                <image wx:if="{{form.videoThumb}}" class="review-thumb" src="{{form.videoThumb}}" mode="aspectFill" bindtap="previewVideo" />
+                <view wx:else class="review-thumb review-thumb-video" bindtap="previewVideo">
+                  <text>视频</text>
+                </view>
+                <view class="review-del" catchtap="removeVideo">×</view>
+              </view>
+              <view wx:if="{{!form.images.length && !form.video}}" class="review-empty">暂无照片 / 视频</view>
+            </view>
+          </view>
+        </view>
+      </view>
+
+      <view class="add-actions">
+        <view class="btn ghost" bindtap="cancelForm">取消</view>
+        <view class="btn primary" bindtap="saveForm">保存</view>
+      </view>
+      <view class="list-bottom-space"></view>
+    </scroll-view>
+  </view>
+
+  <!-- 详情面板：单击标记弹出；二级内联页面（发送信息 / 规划路线）打开时整体置灰、按钮禁用 -->
+  <view class="panel {{detailDimmed ? 'panel-dim' : ''}}" wx:if="{{selected}}">
+    <view class="panel-handle"></view>
+    <!-- 二级表单关闭按钮 -->
+    <view class="panel-close" bindtap="closeAll">×</view>
+
+    <!-- 第一部分：媒体区（轮播图 / 视频）——搭子无图片和视频时直接跳过 -->
+    <view class="media" wx:if="{{selected.hasMedia}}">
+      <block wx:if="{{!showVideo}}">
+        <swiper
+          class="swiper"
+          circular
+          autoplay
+          interval="3600"
+          indicator-dots
+          indicator-color="rgba(255,255,255,.35)"
+          indicator-active-color="#ffffff"
+          bindchange="onSwiperChange"
+        >
+          <swiper-item wx:for="{{selected.media}}" wx:key="title">
+            <view class="slide" style="background:{{item.bg || selected.bg}}">
+              <image
+                wx:if="{{item.url && !item.failed}}"
+                class="slide-img"
+                src="{{item.url}}"
+                mode="aspectFill"
+                binderror="onMediaError"
+                data-index="{{index}}"
+              />
+              <view class="slide-caption">
+                <text class="slide-caption-text">{{item.title}}</text>
+              </view>
+            </view>
+          </swiper-item>
+        </swiper>
+        <view class="media-count">{{mediaIndex + 1}} / {{selected.media.length}}</view>
+        <view wx:if="{{selected.video}}" class="media-switch" bindtap="showVideo">视频</view>
+      </block>
+
+      <block wx:else>
+        <video
+          wx:if="{{selected.video.url}}"
+          id="detailVideo"
+          class="video"
+          src="{{selected.video.url}}"
+          poster="{{selected.video.poster}}"
+          controls
+          show-center-play-btn
+          object-fit="cover"
+        ></video>
+        <view wx:else class="slide video-empty" style="background:{{selected.video.bg || selected.bg}}">
+          <view class="play-icon"></view>
+          <view class="slide-caption">
+            <text class="slide-caption-text">{{selected.video.title}}</text>
+          </view>
+        </view>
+        <view class="media-switch" bindtap="hideVideo">图集</view>
+      </block>
+    </view>
+
+    <scroll-view class="panel-body" scroll-y>
+      <!-- 搭子详情：第二部分（个人信息）+ 第三部分（约定信息） -->
+      <block wx:if="{{selected.buddyInfo}}">
+        <!-- 第二部分：头像 / 昵称 / 简介 -->
+        <view class="bd-profile">
+          <image
+            wx:if="{{selected.buddyInfo.avatar}}"
+            class="bd-avatar"
+            src="{{selected.buddyInfo.avatar}}"
+            mode="aspectFill"
+          />
+          <!-- 头像为空只会出现在本人发布的搭子（他人默认用「神秘人」logo）→ 显示「我」字头像 -->
+          <view wx:else class="bd-avatar bd-avatar-empty">
+            <text>{{selected.buddyInfo.mine ? '我' : selected.buddyInfo.name[0]}}</text>
+          </view>
+          <view class="bd-pinfo">
+            <view class="title-row">
+              <text class="v-name">{{selected.name}}</text>
+              <text class="v-badge" style="background:{{selected.badgeColor}}1a;color:{{selected.badgeColor}}">{{selected.badge}}</text>
+            </view>
+            <text class="v-sub">{{selected.buddyInfo.intro}}</text>
+          </view>
+        </view>
+
+        <!-- 第三部分：约定信息 + 语音留言提示播放 -->
+        <view class="meta-list bd-meet">
+          <view class="meta-row">
+            <text class="meta-label">约定地点</text>
+            <text class="meta-value">{{selected.buddyInfo.place}}</text>
+          </view>
+          <view class="meta-row">
+            <text class="meta-label">约定时间</text>
+            <text class="meta-value">{{selected.buddyInfo.meetAt}}</text>
+          </view>
+          <view class="meta-row">
+            <text class="meta-label">过期时间</text>
+            <text class="meta-value">{{selected.buddyInfo.expireAt}}</text>
+          </view>
+          <view class="meta-row">
+            <text class="meta-label">添加时间</text>
+            <text class="meta-value">{{selected.buddyInfo.createdAt}}</text>
+          </view>
+          <view class="meta-row">
+            <text class="meta-label">对搭子的期望</text>
+            <text class="meta-value">{{selected.buddyInfo.wish}}</text>
+          </view>
+        </view>
+        <view class="voice-line" wx:if="{{selected.buddyInfo.voice}}">
+          <text class="voice-label">语音留言 {{selected.buddyInfo.voiceDuration}}s</text>
+          <text class="voice-play" bindtap="playDetailVoice">播放</text>
+        </view>
+        <view class="body-space"></view>
+      </block>
+
+      <!-- 球场 / 场馆详情：原结构 -->
+      <block wx:else>
+        <view class="title-row">
+          <text class="v-name">{{selected.name}}</text>
+          <text class="v-badge" style="background:{{selected.badgeColor}}1a;color:{{selected.badgeColor}}">{{selected.badge}}</text>
+        </view>
+        <text class="v-sub">{{selected.subtitle}}</text>
+
+        <view class="voice-line" wx:if="{{selected.voice}}">
+          <text class="voice-label">语音留言 {{selected.voiceDuration}}s</text>
+          <text class="voice-play" bindtap="playDetailVoice">播放</text>
+        </view>
+
+        <text class="v-desc">{{selected.desc}}</text>
+
+        <view class="meta-list">
+          <view class="meta-row" wx:for="{{selected.meta}}" wx:key="label">
+            <text class="meta-label">{{item.label}}</text>
+            <text class="meta-value">{{item.value}}</text>
+          </view>
+        </view>
+
+        <!-- 球场 / 场馆：搭子列表（表头：搭子昵称 / 约定时间），数据后为「我找搭子」按钮 -->
+        <view class="detail-buddy" wx:if="{{selected.category !== 'buddy'}}">
+          <view class="detail-buddy-head">
+            <text class="detail-buddy-col name">搭子昵称</text>
+            <text class="detail-buddy-col meet">约定时间</text>
+          </view>
+          <view
+            class="detail-buddy-row"
+            wx:for="{{selectedBuddies}}"
+            wx:key="id"
+            data-index="{{index}}"
+            bindtap="onDetailBuddyTap"
+          >
+            <text class="detail-buddy-col name">{{item.name}}</text>
+            <text class="detail-buddy-col meet">{{item.meetAt}}</text>
+          </view>
+          <view wx:if="{{!selectedBuddies.length}}" class="detail-buddy-empty">该场地暂无搭子</view>
+          <view class="detail-buddy-add" bindtap="onDetailFindBuddy">我找搭子</view>
+        </view>
+<!--
+        <view class="tag-list">
+          <text class="tag" wx:for="{{selected.tags}}" wx:key="*this">{{item}}</text>
+        </view>
+-->
+      </block>
+      <view class="body-space"></view>
+    </scroll-view>
+
+    <view class="panel-actions">
+      <!-- 搭子：他人的 → 发送信息；本人发布的 → 不找了（删除该条记录）；球场 / 场馆：保持收起 -->
+      <view class="btn ghost {{detailDimmed ? 'btn-disabled' : ''}}" wx:if="{{selected.buddyInfo && selected.buddyInfo.mine}}" bindtap="onDetailRemoveMine">不找了</view>
+      <view class="btn ghost {{detailDimmed ? 'btn-disabled' : ''}}" wx:elif="{{selected.buddyInfo}}" bindtap="onDetailMessage">发送信息</view>
+      <view class="btn ghost" wx:else bindtap="closeAll">收起</view>
+      <view class="btn ghost {{detailDimmed ? 'btn-disabled' : ''}}" bindtap="routeFromDetail">规划路线</view>
+      <view class="btn primary {{detailDimmed ? 'btn-disabled' : ''}}" bindtap="navigateFromDetail">立即导航</view>
+    </view>
+  </view>
+
+  <!-- 路线面板：双击标记或地图选点弹出 -->
+  <view class="panel route-panel" wx:if="{{route}}">
+    <view class="panel-handle"></view>
+
+    <view class="route-head">
+      <text class="route-title">路线规划</text>
+      <text class="route-close" bindtap="cancelRoute">关闭</text>
+    </view>
+
+    <view class="route-node">
+      <view class="node-dot start"></view>
+      <view class="node-text">
+        <text class="node-label">起点</text>
+        <text class="node-value" bindtap="chooseStart">{{route.startLabel}}（点击更换）</text>
+      </view>
+    </view>
+    <view class="route-node">
+      <view class="node-dot end"></view>
+      <view class="node-text">
+        <text class="node-label">终点</text>
+        <text class="node-value strong">{{route.destName}}</text>
+        <text class="node-sub">{{route.destAddress}}</text>
+      </view>
+    </view>
+
+    <view class="route-stats">
+      <view class="stat">
+        <text class="stat-num">{{route.distanceText}}</text>
+        <text class="stat-cap">直线距离</text>
+      </view>
+      <view class="stat">
+        <text class="stat-num">{{route.walkText}}</text>
+        <text class="stat-cap">步行约</text>
+      </view>
+      <view class="stat">
+        <text class="stat-num">{{route.bikeText}}</text>
+        <text class="stat-cap">骑行约</text>
+      </view>
+    </view>
+
+    <view class="route-actions">
+      <view class="btn ghost" bindtap="resetStart">用我的位置</view>
+      <view class="btn primary" bindtap="startNavigation">开始导航</view>
+    </view>
+    <text class="route-hint">地图中的虚线为直线示意，点击「开始导航」在微信内置地图中查看真实路线</text>
+  </view>
+
+  <!-- 发送信息面板：键盘输入 / 语音输入 / 附加媒体，发送给搭子 -->
+  <view class="panel add-panel" wx:if="{{showMsgPanel}}">
+    <view class="panel-handle"></view>
+    <view class="add-head">
+      <text class="add-title">发送信息 · {{msgTarget}}</text>
+      <text class="add-close" bindtap="closeMsgPanel">取消</text>
+    </view>
+    <scroll-view class="add-body" scroll-y>
+      <view class="field">
+        <text class="field-label">信息内容</text>
+        <textarea
+          class="field-textarea"
+          value="{{msgText}}"
+          bindinput="onMsgInput"
+          placeholder="想对搭子说点什么…（可键盘输入）"
+          maxlength="200"
+        />
+      </view>
+
+      <!-- 媒体行：语音输入 + 附加媒体 -->
+      <view class="media-field">
+        <view class="media-row">
+          <view class="voice-wrap">
+            <view class="media-menu" wx:if="{{msgVoice}}">
+              <text class="media-menu-item" bindtap="msgPlayVoiceTap">▶ 播放</text>
+              <text class="media-menu-item danger" bindtap="msgRemoveVoice">❌ 删除</text>
+            </view>
+            <view class="voice-tip" wx:if="{{msgVoiceTip}}">长按录音</view>
+            <view
+              class="media-btn {{recording ? 'recording' : ''}}"
+              bindtap="onMsgVoiceBtnTap"
+              catchlongpress="msgStartVoice"
+              catchtouchend="msgStopVoice"
+              catchtouchcancel="msgStopVoice"
+            >
+              <text class="media-btn-text">{{recording ? '松开结束' : (msgVoice ? '重录语音' : '语音输入')}}</text>
+            </view>
+          </view>
+          <view class="media-btn" bindtap="msgChooseMedia">
+            <text class="media-btn-text">附加媒体</text>
+          </view>
+        </view>
+
+        <!-- 已附加的照片 / 视频 -->
+        <view class="msg-attach" wx:if="{{msgImages.length || msgVideo}}">
+          <view class="msg-attach-item" wx:for="{{msgImages}}" wx:key="*this">
+            <image class="msg-attach-thumb" src="{{item}}" mode="aspectFill" data-url="{{item}}" bindtap="previewMsgImage" />
+            <view class="review-del" data-index="{{index}}" catchtap="msgRemoveImage">×</view>
+          </view>
+          <view class="msg-attach-item" wx:if="{{msgVideo}}">
+            <image wx:if="{{msgVideoThumb}}" class="msg-attach-thumb" src="{{msgVideoThumb}}" mode="aspectFill" bindtap="previewMsgVideo" />
+            <view wx:else class="msg-attach-thumb msg-attach-video" bindtap="previewMsgVideo"><text>视频</text></view>
+            <view class="review-del" catchtap="msgRemoveVideo">×</view>
+          </view>
+        </view>
+      </view>
+
+      <view class="add-actions">
+        <view class="btn ghost" bindtap="closeMsgPanel">取消</view>
+        <view class="btn primary" bindtap="msgSend">发送</view>
+      </view>
+      <view class="list-bottom-space"></view>
+    </scroll-view>
+  </view>
+
+  <!-- 收到的信息面板：发送者头像 / 昵称 / 简介 / 发送时间 / 信息内容 -->
+  <view class="panel add-panel" wx:if="{{showInbox}}">
+    <view class="panel-handle"></view>
+    <view class="add-head">
+      <text class="add-title">收到的信息</text>
+      <text class="add-close" bindtap="closeInbox">关闭</text>
+    </view>
+    <scroll-view class="add-body" scroll-y>
+      <view class="inbox-card" wx:for="{{inboxMsgs}}" wx:key="id">
+        <view class="inbox-top">
+          <image
+            wx:if="{{item.fromAvatar}}"
+            class="inbox-avatar"
+            src="{{item.fromAvatar}}"
+            mode="aspectFill"
+          />
+          <view wx:else class="inbox-avatar inbox-avatar-empty">
+            <text>{{item.fromNick[0] || '客'}}</text>
+          </view>
+          <view class="inbox-who">
+            <text class="inbox-name">{{item.fromNick}}</text>
+            <text class="inbox-intro">{{item.fromIntro}}</text>
+            <text class="inbox-time">{{item.sentText}}</text>
+          </view>
+        </view>
+        <text class="inbox-text" wx:if="{{item.text}}">{{item.text}}</text>
+        <view class="inbox-media" wx:if="{{item.images.length}}">
+          <image
+            wx:for="{{item.images}}"
+            wx:for-item="img"
+            wx:key="*this"
+            class="inbox-img"
+            src="{{img}}"
+            mode="aspectFill"
+            data-url="{{img}}"
+            bindtap="previewMsgImage"
+          />
+        </view>
+        <video
+          wx:if="{{item.video}}"
+          class="inbox-video"
+          src="{{item.video}}"
+          poster="{{item.videoThumb}}"
+          controls
+          object-fit="cover"
+        ></video>
+        <view class="voice-line" wx:if="{{item.voice}}">
+          <text class="voice-label">语音留言 {{item.voiceDuration}}s</text>
+          <text class="voice-play" data-url="{{item.voice}}" bindtap="playInboxVoice">播放</text>
+        </view>
+      </view>
+      <view wx:if="{{!inboxMsgs.length}}" class="review-empty">暂无新信息</view>
+      <view class="list-bottom-space"></view>
+    </scroll-view>
+  </view>
+
+  <!-- 搭子速览弹层：点「N个搭子」按约定时间先后显示简要信息，点条目弹出详细信息页面 -->
+  <view class="buddy-peek" wx:if="{{buddyPeek}}">
+    <view class="buddy-peek-mask" bindtap="closeBuddyPeek"></view>
+    <view class="buddy-peek-panel">
+      <view class="buddy-peek-head">
+        <text class="buddy-peek-title">{{buddyPeek.venueName}} · 搭子</text>
+        <text class="buddy-peek-close" bindtap="closeBuddyPeek">×</text>
+      </view>
+      <scroll-view class="buddy-peek-body" scroll-y>
+        <view
+          class="peek-item"
+          wx:for="{{buddyPeek.list}}"
+          wx:key="id"
+          data-index="{{index}}"
+          bindtap="onPeekItemTap"
+        >
+          <view class="peek-line">
+            <text class="peek-name">{{item.name}}</text>
+            <text class="peek-gender">{{item.genderText}}</text>
+            <text class="peek-meet">{{item.meetAt}}</text>
+          </view>
+          <text class="peek-sub" wx:if="{{item.subtitle}}">{{item.subtitle}}</text>
+        </view>
+        <view wx:if="{{!buddyPeek.list.length}}" class="review-empty">该场地暂无搭子</view>
+      </scroll-view>
+    </view>
+  </view>
+
+  <!-- 游客点「附近搭子 +」的提示页：注册账号 / 取消继续使用游客身份 -->
+  <view class="guest-tip" wx:if="{{showGuestTip}}">
+    <view class="guest-tip-mask" bindtap="closeGuestTip"></view>
+    <view class="guest-tip-panel">
+      <text class="guest-tip-text">游客身份仅限当前登录，与搭档稳定联系，请</text>
+      <text class="guest-tip-link" bindtap="onGuestTipRegister">注册账号</text>
+      <text class="guest-tip-cancel" bindtap="onGuestTipCancel">取消，继续使用游客身份</text>
+    </view>
+  </view>
+
+  <!-- 我的详情页：普通用户（昵称 / 头像 / 简介 / 退出）；管理员（分组菜单） -->
+  <view class="panel profile-page" wx:if="{{showProfile}}">
+    <view class="panel-handle"></view>
+    <!-- 普通用户保留标题行；管理员表单：标题行取消，用昵称行右上「×」关闭 -->
+    <view class="add-head" wx:if="{{!isAdmin}}">
+      <text class="add-title">我的</text>
+      <text class="add-close" bindtap="closeProfile">关闭</text>
+    </view>
+    <view class="profile-page-body">
+      <view class="profile-page-top">
+        <image
+          wx:if="{{myProfile.avatar}}"
+          class="profile-page-avatar"
+          src="{{myProfile.avatar}}"
+          mode="aspectFill"
+        />
+        <view wx:else class="profile-page-avatar profile-page-avatar-empty">
+          <text>{{myProfile.nickname ? myProfile.nickname[0] : '我'}}</text>
+        </view>
+        <view class="profile-page-info">
+          <text class="profile-page-name">{{myProfile.nickname}}</text>
+          <!-- 管理员：昵称下方的「管理员」说明不显示 -->
+          <text class="profile-page-intro" wx:if="{{!isAdmin}}">{{myProfile.intro}}</text>
+        </view>
+        <!-- 管理员：昵称行右上角「×」关闭表单 -->
+        <text class="profile-page-x" wx:if="{{isAdmin}}" bindtap="closeProfile">×</text>
+      </view>
+      <!-- 管理员：分组菜单（常规布局） -->
+      <block wx:if="{{isAdmin}}">
+        <!-- 用户管理：注册用户的增加 / 勾选删除 -->
+        <block wx:if="{{showUserMgr}}">
+          <view class="admin-menu-group">
+            <!-- 表格上方操作条：新增 + 删除所选 -->
+            <view class="admin-user-head">
+              <text class="admin-user-count">共 {{mgrUsers.length}} 个用户</text>
+              <text class="admin-user-del-all" bindtap="onUserMgrDeleteChecked">删除所选</text>
+            </view>
+            <view class="admin-menu-item" bindtap="onUserMgrAdd">
+              <text>＋ 新增用户</text>
+            </view>
+            <view
+              class="admin-user-row"
+              wx:for="{{mgrUsers}}"
+              wx:key="nickname"
+              data-name="{{item.nickname}}"
+              bindtap="onUserMgrCheck"
+            >
+              <view class="admin-user-check {{mgrSel[item.nickname] ? 'on' : ''}}">✓</view>
+              <text class="admin-user-name">{{item.nickname}}{{item.nickname === myProfile.nickname ? '（当前登录）' : ''}}</text>
+            </view>
+            <view class="admin-user-empty" wx:if="{{!mgrUsers.length}}">暂无注册用户</view>
+          </view>
+          <view class="admin-menu-group">
+            <view class="admin-menu-item" bindtap="onUserMgrBack">
+              <text>返回</text>
+              <text class="admin-menu-arrow">‹</text>
+            </view>
+          </view>
+        </block>
+        <!-- 历史数据：云端过期数据标记 / 按分类一键删除 -->
+        <block wx:elif="{{showHistory}}">
+          <view class="admin-menu-group">
+            <view class="admin-user-head">
+              <text class="admin-user-count">云端历史数据统计</text>
+              <text class="admin-user-del-all" bindtap="onHistoryMark">标记过期数据</text>
+            </view>
+            <view class="admin-menu-item">
+              <text>历史球场</text>
+              <text class="admin-menu-arrow">{{historyStats ? historyStats.free + ' 条' : '统计中…'}}</text>
+            </view>
+            <view class="admin-menu-item">
+              <text>历史场馆</text>
+              <text class="admin-menu-arrow">{{historyStats ? historyStats.training + ' 条' : '统计中…'}}</text>
+            </view>
+            <view class="admin-menu-item">
+              <text>历史搭子</text>
+              <text class="admin-menu-arrow">{{historyStats ? historyStats.buddy + ' 条' : '统计中…'}}</text>
+            </view>
+            <view class="admin-menu-item">
+              <text>历史留言</text>
+              <text class="admin-menu-arrow">{{historyStats ? historyStats.message + ' 条' : '统计中…'}}</text>
+            </view>
+          </view>
+          <view class="admin-menu-group">
+            <view class="admin-menu-item admin-menu-danger" data-cat="free" bindtap="onHistoryDelete">
+              <text>删除历史球场</text>
+            </view>
+            <view class="admin-menu-item admin-menu-danger" data-cat="training" bindtap="onHistoryDelete">
+              <text>删除历史场馆</text>
+            </view>
+            <view class="admin-menu-item admin-menu-danger" data-cat="buddy" bindtap="onHistoryDelete">
+              <text>删除历史搭子</text>
+            </view>
+            <view class="admin-menu-item admin-menu-danger" data-cat="message" bindtap="onHistoryDelete">
+              <text>删除历史留言</text>
+            </view>
+          </view>
+          <view class="admin-menu-group">
+            <view class="admin-menu-item admin-menu-danger" data-cat="all" bindtap="onHistoryDelete">
+              <text>一键删除全部历史数据</text>
+            </view>
+          </view>
+          <view class="admin-menu-group">
+            <view class="admin-menu-item" bindtap="onHistoryBack">
+              <text>返回</text>
+              <text class="admin-menu-arrow">‹</text>
+            </view>
+          </view>
+        </block>
+        <block wx:else>
+          <view class="admin-menu-group">
+            <view class="admin-menu-item" data-key="buddy" bindtap="onAdminManage">
+              <text>搭子管理</text>
+              <text class="admin-menu-arrow">›</text>
+            </view>
+            <view class="admin-menu-item" data-key="free" bindtap="onAdminManage">
+              <text>球场管理</text>
+              <text class="admin-menu-arrow">›</text>
+            </view>
+            <view class="admin-menu-item" data-key="training" bindtap="onAdminManage">
+              <text>场馆管理</text>
+              <text class="admin-menu-arrow">›</text>
+            </view>
+            <view class="admin-menu-item" bindtap="onAdminUserManage">
+              <text>用户管理</text>
+              <text class="admin-menu-arrow">›</text>
+            </view>
+          </view>
+          <view class="admin-menu-group">
+            <view class="admin-menu-item" bindtap="onAdminPwdManage">
+              <text>密码管理</text>
+              <text class="admin-menu-arrow">›</text>
+            </view>
+            <view class="admin-menu-item admin-menu-danger" bindtap="onLogoutTap">
+              <text>退出登录</text>
+            </view>
+          </view>
+        </block>
+      </block>
+      <!-- 普通用户：二级表单（我找搭子 / 联系搭子）+ 一级按钮菜单 + 退出 -->
+      <block wx:else>
+        <!-- 二级表单：我找搭子（我发布的找搭子信息，支持勾选删除） -->
+        <block wx:if="{{showMyBuddy}}">
+          <view class="admin-menu-group my-buddy-group">
+            <view class="admin-user-head">
+              <text class="admin-user-count">共 {{myBuddyList.length}} 条找搭子信息</text>
+              <text class="admin-user-del-all" bindtap="onMyBuddyDeleteChecked">删除所选</text>
+            </view>
+            <view
+              class="my-buddy-row"
+              wx:for="{{myBuddyList}}"
+              wx:key="id"
+              data-id="{{item.id}}"
+              bindtap="onMyBuddyCheck"
+            >
+              <view class="my-buddy-main">
+                <view class="my-buddy-line">
+                  <text class="my-buddy-label">约定时间</text>
+                  <text class="my-buddy-value">{{item.meetText}}</text>
+                </view>
+                <view class="my-buddy-line">
+                  <text class="my-buddy-label">约定地点</text>
+                  <text class="my-buddy-value">{{item.place}}</text>
+                </view>
+                <view class="my-buddy-line">
+                  <text class="my-buddy-label">对搭子的期望</text>
+                  <text class="my-buddy-value">{{item.wish}}</text>
+                </view>
+                <view class="my-buddy-line" wx:if="{{item.msgText}}">
+                  <text class="my-buddy-label">留言</text>
+                  <text class="my-buddy-msg">{{item.msgText}}</text>
+                </view>
+              </view>
+              <view class="bt-check {{myBuddySel[item.id] ? 'on' : ''}}">✓</view>
+            </view>
+            <view class="admin-user-empty" wx:if="{{!myBuddyList.length}}">暂无发布的找搭子信息</view>
+          </view>
+          <view class="admin-menu-group">
+            <view class="admin-menu-item" bindtap="onMyBuddyBack">
+              <text>返回</text>
+              <text class="admin-menu-arrow">‹</text>
+            </view>
+          </view>
+        </block>
+
+        <!-- 二级表单：联系搭子（我给搭子发出的信息列表） -->
+        <block wx:elif="{{showContact}}">
+          <view class="admin-menu-group my-buddy-group">
+            <view class="admin-user-head">
+              <text class="admin-user-count">共 {{mySentMsgs.length}} 条发出的信息</text>
+            </view>
+            <view class="my-buddy-row my-sent-row" wx:for="{{mySentMsgs}}" wx:key="id">
+              <view class="my-buddy-main">
+                <view class="my-buddy-line">
+                  <text class="my-buddy-label">收件搭子</text>
+                  <text class="my-buddy-value">{{item.toNick}}</text>
+                </view>
+                <view class="my-buddy-line">
+                  <text class="my-buddy-label">发送时间</text>
+                  <text class="my-buddy-value">{{item.sentText}}</text>
+                </view>
+                <view class="my-buddy-line">
+                  <text class="my-buddy-label">内容</text>
+                  <text class="my-buddy-value">{{item.brief}}</text>
+                </view>
+              </view>
+            </view>
+            <view class="admin-user-empty" wx:if="{{!mySentMsgs.length}}">暂未给搭子发送过信息</view>
+          </view>
+          <view class="admin-menu-group">
+            <view class="admin-menu-item" bindtap="onContactBack">
+              <text>返回</text>
+              <text class="admin-menu-arrow">‹</text>
+            </view>
+          </view>
+        </block>
+
+        <!-- 一级菜单：两个按钮项 + 退出 -->
+        <block wx:else>
+          <view class="admin-menu-group">
+            <view class="admin-menu-item" bindtap="onMyBuddyOpen">
+              <text>我找搭子</text>
+              <text class="admin-menu-arrow">›</text>
+            </view>
+            <view class="admin-menu-item" bindtap="onContactOpen">
+              <text>联系搭子</text>
+              <text class="admin-menu-arrow">›</text>
+            </view>
+          </view>
+          <view class="profile-page-logout" bindtap="onLogoutTap">退出</view>
+        </block>
+      </block>
+    </view>
+  </view>
+
+  <!-- 底部功能 tab -->
+  <view class="tabbar">
+    <view
+      class="tab {{((showList || showForm) && activeTab === item.key) || (showProfile && item.key === 'me') ? 'active' : ''}}"
+      wx:for="{{tabs}}"
+      wx:key="key"
+      data-key="{{item.key}}"
+      bindtap="onTabTap"
+    >
+      <view class="tab-dot" style="background:{{item.color}}"></view>
+      <text class="tab-label">{{item.label}}</text>
+    </view>
+  </view>
+
+  <!-- 二级列表表单：免费球场（绿）/ 训练场馆（红）；无「+」添加入口，仅点行选择；点表单外 / 失去焦点关闭 -->
+  <view wx:if="{{showLocSheet}}" class="loc-sheet-mask" catchtap="closeLocSheet">
+    <view class="loc-sheet {{locSheetTone}}" catchtap="onLocSheetStop">
+      <view class="loc-sheet-head">
+        <text class="loc-sheet-title">{{locSheetTitle}}</text>
+        <text class="loc-sheet-close" catchtap="closeLocSheet">×</text>
+      </view>
+      <scroll-view class="loc-sheet-body" scroll-y>
+        <view
+          wx:for="{{locOptions}}"
+          wx:key="id"
+          class="loc-sheet-row {{index % 2 === 1 ? 'stripe' : ''}} {{locIndex === index ? 'active' : ''}}"
+          data-index="{{index}}"
+          catchtap="onLocSelect"
+        >
+          <!-- 行内容与主菜单列表一致：名称 + 搭子数 + 距离 / 描述 / 备注三行 -->
+          <view class="row-main">
+            <view class="row-title-line">
+              <text class="row-name">{{item.displayName || item.name}}</text>
+              <text class="row-buddy-badge" wx:if="{{item.buddyCount}}">{{item.buddyCount}}个搭子</text>
+              <text class="row-distance">{{item.distanceText}}</text>
+            </view>
+            <view class="row-sub-line">
+              <text class="row-sub">{{item.desc}}</text>
+            </view>
+            <view class="row-foot">
+              <text class="row-addr">{{item.remark}}</text>
+            </view>
+          </view>
+        </view>
+        <view wx:if="{{!locOptions.length}}" class="loc-sheet-empty">同城暂无{{locSheetTitle}}</view>
+      </scroll-view>
+    </view>
+  </view>
+</view>

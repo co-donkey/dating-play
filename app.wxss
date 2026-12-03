@@ -1,0 +1,6 @@
+/**app.wxss**/
+page {
+  background: #f2f5f7;
+  font-size: 28rpx;
+  color: #0f172a;
+}

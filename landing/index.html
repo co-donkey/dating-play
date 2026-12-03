@@ -1,0 +1,674 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>0元打球 — 身边球场、场馆与球搭子，一图全找到</title>
+<meta name="description" content="0元打球是一个微信小程序：定位附近 0 元免费球场、训练场馆，按日期找球搭子，长按地图共建球场。打球成本降到 0。" />
+<meta name="theme-color" content="#DC2626" />
+<meta property="og:title" content="0元打球 — 身边球场、场馆与球搭子，一图全找到" />
+<meta property="og:description" content="定位附近免费球场，按日期找球搭子，长按地图共建球场。免注册，游客也能先逛逛。" />
+<meta property="og:type" content="website" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Source+Sans+3:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+
+<a class="skip-link" href="#main">跳到主要内容</a>
+
+<!-- ================= NAV ================= -->
+<header class="nav" id="nav">
+  <div class="nav-inner">
+    <a class="brand" href="#top" aria-label="0元打球 首页">
+      <span class="brand-zero" aria-hidden="true">0</span><span class="brand-unit" aria-hidden="true">元</span><span class="brand-name">打球</span>
+    </a>
+
+    <nav class="nav-links" aria-label="主导航">
+      <a href="#four-w">4W 找到球局</a>
+      <a href="#features">功能</a>
+      <a href="#how">怎么用</a>
+      <a href="#stories">球友说</a>
+      <a href="#faq">常见问题</a>
+    </nav>
+
+    <a class="btn btn-primary btn-sm nav-cta" href="#cta">立即体验</a>
+
+    <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="nav-links" aria-label="打开菜单" id="nav-toggle">
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+      <span class="nav-toggle-bar" aria-hidden="true"></span>
+    </button>
+  </div>
+</header>
+
+<main id="main">
+  <span id="top"></span>
+
+  <!-- ================= HERO ================= -->
+  <section class="hero" aria-labelledby="hero-title">
+    <div class="hero-bg" aria-hidden="true">
+      <span class="hero-block hero-block-1"></span>
+      <span class="hero-block hero-block-2"></span>
+      <span class="hero-dot"></span>
+      <span class="hero-court-lines"></span>
+    </div>
+
+    <div class="wrap hero-inner">
+      <div class="hero-copy">
+        <p class="hero-eyebrow">
+          <span class="hero-city-dot" aria-hidden="true"></span>
+          定位即用 · 覆盖成都及周边 10 城
+        </p>
+
+        <h1 class="hero-title" id="hero-title">
+          <span class="hero-title-line">何时打、在哪打、</span>
+          <span class="hero-title-line">和谁打、跟<em class="hero-mark">什么样的人打</em></span>
+        </h1>
+
+        <p class="hero-sub">
+          打球这四件事，0元打球一次全答：按日期找时间、地图定位找场地、
+          按球性找人、按要求挑搭子 —— 全部画在同一张地图上。
+          长按任意位置还能共建球场，你标注的下一个 0 元球场，可能就是你。
+        </p>
+
+        <div class="hero-actions">
+          <a class="btn btn-primary btn-lg" href="#cta">微信搜索「0元打球」</a>
+          <a class="btn btn-ghost btn-lg" href="#four-w">看 4W 怎么用</a>
+        </div>
+
+        <p class="hero-note">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
+          免注册，游客也能先逛逛 —— 不用手机号、不用微信授权
+        </p>
+      </div>
+
+      <!-- Phone mockup -->
+      <div class="hero-visual">
+        <div class="phone" role="img" aria-label="0元打球小程序界面预览：地图上显示免费球场、训练场馆与球搭子标记">
+          <div class="phone-notch" aria-hidden="true"></div>
+          <div class="phone-screen">
+            <div class="phone-status">
+              <span>9:41</span>
+              <span class="phone-status-icons" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><path d="M2 20h3M8 20v-5M14 20V11M20 20V4"/></svg>
+                <svg viewBox="0 0 24 24"><path d="M5 12.5a10 10 0 0 1 14 0M8.5 16a5.5 5.5 0 0 1 7 0"/><circle cx="12" cy="19" r="1"/></svg>
+                <svg viewBox="0 0 24 24"><rect x="2" y="7" width="16" height="10" rx="2"/><path d="M20 10v4"/><rect x="4" y="9" width="12" height="6" rx="1" fill="currentColor" stroke="none"/></svg>
+              </span>
+            </div>
+
+            <div class="phone-map">
+              <div class="map-grid" aria-hidden="true"></div>
+              <div class="map-road map-road-1" aria-hidden="true"></div>
+              <div class="map-road map-road-2" aria-hidden="true"></div>
+              <div class="map-road map-road-3" aria-hidden="true"></div>
+
+              <div class="map-pin map-pin-free" style="--x:26%; --y:30%"><span class="pin-shape"></span></div>
+              <div class="map-pin map-pin-training" style="--x:62%; --y:24%"><span class="pin-shape"></span></div>
+              <div class="map-pin map-pin-free" style="--x:44%; --y:56%"><span class="pin-shape"></span></div>
+              <div class="map-pin map-pin-buddy" style="--x:74%; --y:62%"><span class="pin-shape"></span></div>
+              <div class="map-pin map-pin-buddy" style="--x:18%; --y:70%"><span class="pin-shape"></span"></div>
+              <div class="map-me" style="--x:50%; --y:44%"><span class="me-pulse" aria-hidden="true"></span><span class="me-dot"></span></div>
+
+              <div class="map-badge">
+                <span class="map-badge-dot" aria-hidden="true"></span>
+                成都 · 12 个场地
+              </div>
+
+              <div class="map-fab" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+              </div>
+            </div>
+
+            <div class="phone-panel">
+              <div class="panel-handle" aria-hidden="true"></div>
+              <div class="panel-row">
+                <span class="panel-title">免费球场</span>
+                <span class="panel-count">3 个 · 成都同城</span>
+              </div>
+              <div class="panel-item">
+                <span class="panel-ico panel-ico-free" aria-hidden="true">
+                  <svg viewBox="0 0 24 24"><path d="M12 21s7-6.3 7-11a7 7 0 1 0-14 0c0 4.7 7 11 7 11Z"/><circle cx="12" cy="10" r="2.5"/></svg>
+                </span>
+                <span class="panel-text">
+                  <span class="panel-name">锦江公园·河畔篮球场</span>
+                  <span class="panel-sub">全天免费 · 塑胶地面</span>
+                </span>
+                <span class="panel-dist">380m</span>
+              </div>
+              <div class="panel-item">
+                <span class="panel-ico panel-ico-free" aria-hidden="true">
+                  <svg viewBox="0 0 24 24"><path d="M12 21s7-6.3 7-11a7 7 0 1 0-14 0c0 4.7 7 11 7 11Z"/><circle cx="12" cy="10" r="2.5"/></svg>
+                </span>
+                <span class="panel-text">
+                  <span class="panel-name">望江楼公园·竹林半场</span>
+                  <span class="panel-sub">免费 · 安静适合练球</span>
+                </span>
+                <span class="panel-dist">1.2km</span>
+              </div>
+              <div class="panel-item">
+                <span class="panel-ico panel-ico-buddy" aria-hidden="true">
+                  <svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 20a6 6 0 0 1 12 0"/><circle cx="17" cy="9" r="2.4"/><path d="M15 20a5 5 0 0 1 6-4.6"/></svg>
+                </span>
+                <span class="panel-text">
+                  <span class="panel-name">小雨 · 小前锋</span>
+                  <span class="panel-sub">约定时间：周六 19:00</span>
+                </span>
+                <span class="panel-dist">2.4km</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="hero-chip hero-chip-1" aria-hidden="true">
+          <span class="chip-ico chip-ico-free">
+            <svg viewBox="0 0 24 24"><path d="M12 21s7-6.3 7-11a7 7 0 1 0-14 0c0 4.7 7 11 7 11Z"/><circle cx="12" cy="10" r="2.5"/></svg>
+          </span>
+          <span class="chip-text"><b>0 元</b><small>免费球场</small></span>
+        </div>
+
+        <div class="hero-chip hero-chip-2" aria-hidden="true">
+          <span class="chip-ico chip-ico-buddy">
+            <svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 20a6 6 0 0 1 12 0"/><circle cx="17" cy="9" r="2.4"/><path d="M15 20a5 5 0 0 1 6-4.6"/></svg>
+          </span>
+          <span class="chip-text"><b>12 个</b><small>附近搭子</small></span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= 4W ================= -->
+  <section class="section four-w" id="four-w" aria-labelledby="four-w-title">
+    <div class="wrap">
+      <header class="section-head reveal">
+        <p class="section-eyebrow">4W 找到球局</p>
+        <h2 class="section-title" id="four-w-title">想打球，你关心的就这四件事</h2>
+        <p class="section-sub">
+          什么时候有空、去哪个球場、和谁一起、对方是什么水平。
+          0元打球把这四个答案放在同一张地图上，不用在群里来回问。
+        </p>
+      </header>
+
+      <ol class="w-grid">
+        <li class="w-card reveal w-when">
+          <div class="w-head">
+            <span class="w-letter" aria-hidden="true">W</span>
+            <span class="w-key">WHEN</span>
+          </div>
+          <h3 class="w-title">何时打</h3>
+          <p class="w-desc">约定时间写清楚，按日期分组。谁有空、几点开、哪天见，一眼看到，不用在群里反复确认。</p>
+          <ul class="w-list">
+            <li>搭子按约定日期分组，同一天按场地聚在一起</li>
+            <li>约定时间一过自动失效，不会挂着放你鸽子</li>
+            <li>自己发的搭子，随时点「不找了」撤掉</li>
+          </ul>
+          <div class="w-sample">
+            <span class="w-sample-tag">周六 19:00</span>
+            <span class="w-sample-tag">今晚 20:30</span>
+            <span class="w-sample-tag">周三 18:00</span>
+          </div>
+        </li>
+
+        <li class="w-card reveal w-where">
+          <div class="w-head">
+            <span class="w-letter" aria-hidden="true">W</span>
+            <span class="w-key">WHERE</span>
+          </div>
+          <h3 class="w-title">在哪里打</h3>
+          <p class="w-desc">定位到你所在城市，附近球场按距离由近到远排列。免费还是收费、什么地面、几点关灯，都标得清清楚楚。</p>
+          <ul class="w-list">
+            <li>只显示同城数据，不混入异地球场</li>
+            <li>绿色标记是 0 元免费球场，红色是收费训练场馆</li>
+            <li>开放时间、地面材质、有无照明与饮水点都写明</li>
+          </ul>
+          <div class="w-sample">
+            <span class="w-sample-tag">锦江公园·河畔球场</span>
+            <span class="w-sample-tag w-sample-dist">380m</span>
+          </div>
+        </li>
+
+        <li class="w-card reveal w-who">
+          <div class="w-head">
+            <span class="w-letter" aria-hidden="true">W</span>
+            <span class="w-key">WHO</span>
+          </div>
+          <h3 class="w-title">和谁打</h3>
+          <p class="w-desc">附近谁在打球，地图上一眼看到。点开某个搭子，能看到头像、简介、性别和他已经约上的人。</p>
+          <ul class="w-list">
+            <li>地图标记显示附近正在约球的球友</li>
+            <li>按约定时间排序，谁先来一目了然</li>
+            <li>点场地看「已约的人」，知道这场还缺几个</li>
+          </ul>
+          <div class="w-sample">
+            <span class="w-sample-tag w-sample-person">小雨 · 小前锋</span>
+            <span class="w-sample-tag w-sample-person">阿伟 · 控卫</span>
+          </div>
+        </li>
+
+        <li class="w-card reveal w-what">
+          <div class="w-head">
+            <span class="w-letter" aria-hidden="true">W</span>
+            <span class="w-key">WHAT</span>
+          </div>
+          <h3 class="w-title">和什么样的人打</h3>
+          <p class="w-desc">水平、性别、风格都能提前说。发条语音把要求讲清楚，对的人自然找上来，不用到场才发现合不来。</p>
+          <ul class="w-list">
+            <li>搭子期望可写年龄、性别、水平、球风</li>
+            <li>支持语音留言与照片视频，说得比打字清楚</li>
+            <li>看不对眼直接取消，不用勉强上场</li>
+          </ul>
+          <div class="w-sample">
+            <span class="w-sample-tag w-sample-voice">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M8 11v4M16 11v4M5 15v3h14v-3"/></svg>
+              新手也欢迎 · 喜欢传切
+            </span>
+          </div>
+        </li>
+      </ol>
+
+      <p class="w-foot reveal">
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
+        四个答案缺一个，这场球局就还没法成立 —— 所以它们必须在同一个地方。
+      </p>
+    </div>
+  </section>
+
+  <!-- ================= VALUE STRIP ================= -->
+  <section class="strip" aria-label="产品概览">
+    <div class="wrap strip-inner">
+      <div class="strip-item">
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s7-6.3 7-11a7 7 0 1 0-14 0c0 4.7 7 11 7 11Z"/><circle cx="12" cy="10" r="2.5"/></svg>
+        <span class="strip-text"><b>免费球场优先</b><span>0 元场地一图直达</span></span>
+      </div>
+      <div class="strip-item">
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>
+        <span class="strip-text"><b>按日期约球</b><span>三个月内搭子按时段分组</span></span>
+      </div>
+      <div class="strip-item">
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+        <span class="strip-text"><b>众包共建</b><span>长按地图就能标注球场</span></span>
+      </div>
+      <div class="strip-item">
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h18M12 3v18"/><circle cx="12" cy="12" r="9"/></svg>
+        <span class="strip-text"><b>一键导航</b><span>路线规划直达球馆</span></span>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= FEATURES ================= -->
+  <section class="section features" id="features" aria-labelledby="features-title">
+    <div class="wrap">
+      <header class="section-head reveal">
+        <p class="section-eyebrow">核心功能</p>
+        <h2 class="section-title" id="features-title">四个 W 背后，是这些具体功能</h2>
+        <p class="section-sub">
+          找场地、找人、标注场地 —— 三件事都在一张地图里完成，不用在群里问来问去。
+        </p>
+      </header>
+
+      <div class="feature-grid">
+        <article class="feature-card reveal">
+          <span class="feature-ico feature-ico-free" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M12 21s7-6.3 7-11a7 7 0 1 0-14 0c0 4.7 7 11 7 11Z"/><circle cx="12" cy="10" r="2.5"/></svg>
+          </span>
+          <h3 class="feature-title">免费球场</h3>
+          <p class="feature-desc">定位附近 0 元场地，按距离由近到远排列。开放时间、场地情况、有无照明与饮水点，都写清楚了。</p>
+          <ul class="feature-list">
+            <li>同城数据，不混入异地球场</li>
+            <li>全天免费 / 塑胶 / 夜间照明一目了然</li>
+          </ul>
+        </article>
+
+        <article class="feature-card reveal">
+          <span class="feature-ico feature-ico-buddy" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 20a6 6 0 0 1 12 0"/><circle cx="17" cy="9" r="2.4"/><path d="M15 20a5 5 0 0 1 6-4.6"/></svg>
+          </span>
+          <h3 class="feature-title">找球搭子</h3>
+          <p class="feature-desc">按约定日期分组，同一天按场地聚在一起，组内按时间先后。想约晚上 7 点，一眼看到谁有空。</p>
+          <ul class="feature-list">
+            <li>三个月内的搭子，按日期与场地分组</li>
+            <li>支持语音留言与照片视频，说清水平与要求</li>
+          </ul>
+        </article>
+
+        <article class="feature-card reveal">
+          <span class="feature-ico feature-ico-training" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/><circle cx="12" cy="7" r="2"/><circle cx="12" cy="17" r="2"/></svg>
+          </span>
+          <h3 class="feature-title">训练场馆</h3>
+          <p class="feature-desc">想认真练球、需要收费场地？价格、开放时段、场地情况齐全，直接规划路线过去。</p>
+          <ul class="feature-list">
+            <li>训练场馆与免费球场分开标注，不混淆</li>
+            <li>规划路线 + 微信内置地图导航</li>
+          </ul>
+        </article>
+
+        <article class="feature-card reveal">
+          <span class="feature-ico feature-ico-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+          </span>
+          <h3 class="feature-title">随手标注</h3>
+          <p class="feature-desc">发现一个没人收录的球场？长按地图选点，填个名字就发布。下一位球友就能找到它。</p>
+          <ul class="feature-list">
+            <li>长按地图 → 选点 → 填名称，一步完成</li>
+            <li>标注者昵称与时间随场地一起展示</li>
+          </ul>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= HOW IT WORKS ================= -->
+  <section class="section how" id="how" aria-labelledby="how-title">
+    <div class="wrap">
+      <header class="section-head reveal">
+        <p class="section-eyebrow">怎么用</p>
+        <h2 class="section-title" id="how-title">三步，把 4W 全部填满</h2>
+        <p class="section-sub">不用注册、不用填资料，定位一下就能开始用。</p>
+      </header>
+
+      <ol class="steps">
+        <li class="step reveal">
+          <span class="step-num" aria-hidden="true">1</span>
+          <div class="step-body">
+            <h3 class="step-title">打开就定位</h3>
+            <p class="step-desc">小程序自动定位所在城市，地图直接以你的位置为中心 —— <b>WHERE</b> 先有答案，附近 0 元球场立刻出现。</p>
+          </div>
+        </li>
+        <li class="step reveal">
+          <span class="step-num" aria-hidden="true">2</span>
+          <div class="step-body">
+            <h3 class="step-title">看时间、找人、定要求</h3>
+            <p class="step-desc">底部切到「附近搭子」，按日期分组看谁有空 —— <b>WHEN</b> 和 <b>WHO</b> 一次看完；点开还能听语音，知道对方是 <b>WHAT</b> 样的人。</p>
+          </div>
+        </li>
+        <li class="step reveal">
+          <span class="step-num" aria-hidden="true">3</span>
+          <div class="step-body">
+            <h3 class="step-title">发信息、约起来</h3>
+            <p class="step-desc">语音或文字发消息给搭子，约好了就导航过去。场地还没人标？长按地图自己加一个，把 <b>WHERE</b> 也留给后来的人。</p>
+          </div>
+        </li>
+      </ol>
+    </div>
+  </section>
+
+  <!-- ================= PROOF / STATS ================= -->
+  <section class="section proof" id="proof" aria-labelledby="proof-title">
+    <div class="wrap">
+      <header class="section-head reveal">
+        <p class="section-eyebrow">已收录</p>
+        <h2 class="section-title" id="proof-title">你附近的球场，正在被一个个补齐</h2>
+        <p class="section-sub">
+          内置 6 个免费球场、5 个训练场馆打底，剩下的靠球友一起标。
+        </p>
+      </header>
+
+      <div class="stat-grid">
+        <div class="stat reveal">
+          <span class="stat-num" data-count="10">0</span>
+          <span class="stat-label">已收录城市</span>
+        </div>
+        <div class="stat reveal">
+          <span class="stat-num" data-count="6">0</span>
+          <span class="stat-label">免费球场</span>
+        </div>
+        <div class="stat reveal">
+          <span class="stat-num" data-count="5">0</span>
+          <span class="stat-label">训练场馆</span>
+        </div>
+        <div class="stat reveal">
+          <span class="stat-num" data-count="0" data-suffix=" 元">0 元</span>
+          <span class="stat-label">使用免费球场成本</span>
+        </div>
+      </div>
+
+      <div class="city-row reveal" role="list" aria-label="已收录城市">
+        <span class="city-chip" role="listitem">成都</span>
+        <span class="city-chip" role="listitem">德阳</span>
+        <span class="city-chip" role="listitem">绵阳</span>
+        <span class="city-chip" role="listitem">眉山</span>
+        <span class="city-chip" role="listitem">乐山</span>
+        <span class="city-chip" role="listitem">资阳</span>
+        <span class="city-chip" role="listitem">遂宁</span>
+        <span class="city-chip" role="listitem">内江</span>
+        <span class="city-chip" role="listitem">重庆</span>
+        <span class="city-chip" role="listitem">北京</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= TESTIMONIALS ================= -->
+  <section class="section stories" id="stories" aria-labelledby="stories-title">
+    <div class="wrap">
+      <header class="section-head reveal">
+        <p class="section-eyebrow">球友说</p>
+        <h2 class="section-title" id="stories-title">他们不打哨，只想找个搭子</h2>
+      </header>
+
+      <div class="story-grid">
+        <figure class="story reveal">
+          <div class="story-stars" role="img" aria-label="5 星评价">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1L3.2 9.5l6.1-.9L12 3Z"/></svg>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1L3.2 9.5l6.1-.9L12 3Z"/></svg>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1L3.2 9.5l6.1-.9L12 3Z"/></svg>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1L3.2 9.5l6.1-.9L12 3Z"/></svg>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1L3.2 9.5l6.1-.9L12 3Z"/></svg>
+          </div>
+          <blockquote class="story-quote">
+            以前每次约球都要在群里发「有人吗」，等半天没人回。现在打开地图就知道附近有几个 0 元场，周末直接去。
+          </blockquote>
+          <figcaption class="story-meta">
+            <span class="story-avatar story-avatar-a" aria-hidden="true">陈</span>
+            <span class="story-who"><b>陈师傅</b><span>成都 · 上班族</span></span>
+          </figcaption>
+        </figure>
+
+        <figure class="story reveal">
+          <div class="story-stars" role="img" aria-label="5 星评价">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1L3.2 9.5l6.1-.9L12 3Z"/></svg>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1L3.2 9.5l6.1-.9L12 3Z"/></svg>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1L3.2 9.5l6.1-.9L12 3Z"/></svg>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1L3.2 9.5l6.1-.9L12 3Z"/></svg>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1L3.2 9.5l6.1-.9L12 3Z"/></svg>
+          </div>
+          <blockquote class="story-quote">
+            我球打得一般，但很想去练。有人发了语音说「新手也欢迎」，当天晚上就约上了三个人，比自己练有意思多了。
+          </blockquote>
+          <figcaption class="story-meta">
+            <span class="story-avatar story-avatar-b" aria-hidden="true">小雨</span>
+            <span class="story-who"><b>小雨</b><span>成都 · 新手球员</span></span>
+          </figcaption>
+        </figure>
+
+        <figure class="story reveal">
+          <div class="story-stars" role="img" aria-label="5 星评价">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1L3.2 9.5l6.1-.9L12 3Z"/></svg>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1L3.2 9.5l6.1-.9L12 3Z"/></svg>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1L3.2 9.5l6.1-.9L12 3Z"/></svg>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1L3.2 9.5l6.1-.9L12 3Z"/></svg>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1L3.2 9.5l6.1-.9L12 3Z"/></svg>
+          </div>
+          <blockquote class="story-quote">
+            我标了一个小区里的半场，写清楚哪个门进、晚上有灯。第二天就有三个人过去打球，那是我标得最值的一次。
+          </blockquote>
+          <figcaption class="story-meta">
+            <span class="story-avatar story-avatar-c" aria-hidden="true">老张</span>
+            <span class="story-who"><b>老张</b><span>绵阳 · 场地共建者</span></span>
+          </figcaption>
+        </figure>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= HOW IT WORKS / RULES ================= -->
+  <section class="section rules" id="rules" aria-labelledby="rules-title">
+    <div class="wrap">
+      <header class="section-head reveal">
+        <p class="section-eyebrow">规则很简单</p>
+        <h2 class="section-title" id="rules-title">三条约定，让搭子不鸽</h2>
+      </header>
+
+      <div class="rule-grid">
+        <div class="rule reveal">
+          <span class="rule-num" aria-hidden="true">01</span>
+          <h3 class="rule-title">同城才推荐</h3>
+          <p class="rule-desc">只显示你所在城市的场地与搭子，异地数据不混进来，也不推荐半城之外的球场。</p>
+        </div>
+        <div class="rule reveal">
+          <span class="rule-num" aria-hidden="true">02</span>
+          <h3 class="rule-title">过期自动清理</h3>
+          <p class="rule-desc">搭子按约定时间自动失效，约完就消失。过期记录只对管理员可见为历史数据，不会一直挂着。</p>
+        </div>
+        <div class="rule reveal">
+          <span class="rule-num" aria-hidden="true">03</span>
+          <h3 class="rule-title">随时可注销</h3>
+          <p class="rule-desc">一键注销账号，本地资料立即删除，云端记录标记为历史不可恢复。数据由你掌握。</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= FAQ ================= -->
+  <section class="section faq" id="faq" aria-labelledby="faq-title">
+    <div class="wrap wrap-narrow">
+      <header class="section-head reveal">
+        <p class="section-eyebrow">常见问题</p>
+        <h2 class="section-title" id="faq-title">你可能想问的</h2>
+      </header>
+
+      <div class="faq-list reveal">
+        <details class="faq-item" name="faq" open>
+          <summary class="faq-q">
+            <span>完全免费吗？需要注册吗？</span>
+            <svg class="faq-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+          </summary>
+          <div class="faq-a">
+            <p>小程序本身完全免费，不收任何费用。功能上也不强制注册 —— 游客身份可以直接浏览地图、看场地和搭子信息，只是发消息约球时才需要注册一个昵称。</p>
+          </div>
+        </details>
+
+        <details class="faq-item" name="faq">
+          <summary class="faq-q">
+            <span>怎么收费的「训练场馆」和免费球场有什么区别？</span>
+            <svg class="faq-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+          </summary>
+          <div class="faq-a">
+            <p>地图上两类场地用不同颜色的标记区分：绿色是 0 元免费球场，红色是收费训练场馆。免费球场列开放时间和场地情况；训练场馆会额外写清价格和开放时段，方便你按预算挑。</p>
+          </div>
+        </details>
+
+        <details class="faq-item" name="faq">
+          <summary class="faq-q">
+            <span>我标的球场会一直保留吗？</span>
+            <svg class="faq-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+          </summary>
+          <div class="faq-a">
+            <p>标注会带你的昵称和发布时间一起展示，球友能看到是谁贡献的。场地也会跟随你的账号状态走 —— 你注销账号时相关记录会被标记为历史数据，不再对外展示。</p>
+          </div>
+        </details>
+
+        <details class="faq-item" name="faq">
+          <summary class="faq-q">
+            <span>搭子约不到会怎么样？</span>
+            <svg class="faq-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+          </summary>
+          <div class="faq-a">
+            <p>每条搭子都有约定时间，约定时间一过就自动失效，不会出现「说好七点结果放你鸽子」还挂在那里的情况。你自己发的搭子，随时能点「不找了」直接撤掉。</p>
+          </div>
+        </details>
+
+        <details class="faq-item" name="faq">
+          <summary class="faq-q">
+            <span>覆盖哪些城市？</span>
+            <svg class="faq-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+          </summary>
+          <div class="faq-a">
+            <p>目前已收录成都、德阳、绵阳、眉山、乐山、资阳、遂宁、内江、重庆、北京共 10 城。在这些城市里打开就能看到同城数据；其他地区也能用，只是需要大家陆续标注才能丰富起来。</p>
+          </div>
+        </details>
+
+        <details class="faq-item" name="faq">
+          <summary class="faq-q">
+            <span>怎么在微信里找到它？</span>
+            <svg class="faq-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+          </summary>
+          <div class="faq-a">
+            <p>在微信里搜小程序名「0元打球」，或者扫一扫页面底部的码即可进入。打开后自动定位到你所在城市，地图就是首页。</p>
+          </div>
+        </details>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= FINAL CTA ================= -->
+  <section class="section cta-section" id="cta" aria-labelledby="cta-title">
+    <div class="wrap">
+      <div class="cta-card reveal">
+        <div class="cta-bg" aria-hidden="true">
+          <span class="cta-block"></span>
+          <span class="cta-circle"></span>
+        </div>
+        <div class="cta-content">
+          <p class="cta-eyebrow">现在就开始</p>
+          <h2 class="cta-title" id="cta-title">下一次想打球，别再群里喊了</h2>
+          <p class="cta-sub">
+            何时打、在哪打、和谁打、跟什么样的人打 —— 打开地图，四个答案一次看全。<br />
+            顺手标一个，替后来的球友省一次问路。
+          </p>
+          <div class="cta-actions">
+            <a class="btn btn-primary btn-lg btn-invert" href="#top">
+              微信搜索「0元打球」
+            </a>
+            <a class="btn btn-outline btn-lg" href="#four-w">回看 4W</a>
+          </div>
+          <p class="cta-note">免注册 · 游客也能先逛逛 · 完全免费</p>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<!-- ================= FOOTER ================= -->
+<footer class="footer">
+  <div class="wrap footer-inner">
+    <div class="footer-brand">
+      <a class="brand brand-footer" href="#top" aria-label="0元打球 首页">
+        <span class="brand-zero" aria-hidden="true">0</span><span class="brand-unit" aria-hidden="true">元</span><span class="brand-name">打球</span>
+      </a>
+      <p class="footer-tag">身边球场、场馆与球搭子，一图全找到</p>
+    </div>
+
+    <nav class="footer-links" aria-label="页脚导航">
+      <div class="footer-col">
+        <h3>功能</h3>
+        <a href="#features">免费球场</a>
+        <a href="#features">找球搭子</a>
+        <a href="#features">训练场馆</a>
+        <a href="#features">随手标注</a>
+      </div>
+      <div class="footer-col">
+        <h3>了解</h3>
+        <a href="#how">怎么用</a>
+        <a href="#stories">球友说</a>
+        <a href="#rules">规则</a>
+        <a href="#faq">常见问题</a>
+      </div>
+      <div class="footer-col">
+        <h3>获取</h3>
+        <a href="#cta">立即体验</a>
+        <a href="#cta">微信搜索</a>
+      </div>
+    </nav>
+  </div>
+
+  <div class="wrap footer-bottom">
+    <p class="footer-copy">© 2026 0元打球 · 微信小程序</p>
+    <p class="footer-copy">球场与搭子信息由球友共建，请以实际场地情况为准</p>
+  </div>
+</footer>
+
+<script src="main.js"></script>
+</body>
+</html>

@@ -1,0 +1,3 @@
+<view class="video-wrap">
+  <video src="{{src}}" controls autoplay style="width:100%;"></video>
+</view>

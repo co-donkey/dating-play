@@ -1,0 +1,3605 @@
+/**index.wxss**/
+page {
+  height: 100%;
+  background: #f2f5f7;
+  font-family: -apple-system, BlinkMacSystemFont, 'Helvetica Neue', 'PingFang SC',
+    'Microsoft YaHei', sans-serif;
+}
+
+.page {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: #f2f5f7;
+}
+
+/* ---------------- 顶部 ---------------- */
+.toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 18rpx 28rpx 10rpx;
+  background: #ffffff;
+}
+
+.toolbar-left {
+  display: flex;
+  align-items: baseline;
+}
+
+.toolbar-title {
+  font-size: 34rpx;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.toolbar-count {
+  margin-left: 14rpx;
+  font-size: 24rpx;
+  color: #94a3b8;
+}
+
+.locate-btn {
+  display: flex;
+  align-items: center;
+  padding: 10rpx 22rpx;
+  border-radius: 999rpx;
+  background: #ecfdf5;
+  color: #059669;
+  font-size: 24rpx;
+  font-weight: 600;
+}
+
+.locate-btn.loading {
+  opacity: 0.6;
+}
+
+/* 重新定位按钮浮放在地图右上角（半透明） */
+.map-locate {
+  position: absolute;
+  top: 20rpx;
+  right: 24rpx;
+  z-index: 20;
+  opacity: 0.6;
+  box-shadow: 0 4rpx 14rpx rgba(15, 23, 42, 0.12);
+}
+
+.locate-dot {
+  width: 14rpx;
+  height: 14rpx;
+  border-radius: 50%;
+  background: #10b981;
+  margin-right: 10rpx;
+}
+
+.locate-btn.loading .locate-dot {
+  background: #f59e0b;
+}
+
+.hint-bar {
+  background: #ffffff;
+  padding: 0 28rpx 16rpx;
+}
+
+.hint-text {
+  font-size: 22rpx;
+  color: #94a3b8;
+}
+
+/* ---------------- 地图 ---------------- */
+.map-wrap {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+
+.map-box {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+}
+
+.map {
+  width: 100%;
+  height: 100%;
+}
+
+/* 选点模式提示条 */
+.pick-banner {
+  position: absolute;
+  left: 24rpx;
+  right: 24rpx;
+  top: 20rpx;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  padding: 16rpx 22rpx;
+  border-radius: 16rpx;
+  background: rgba(15, 23, 42, 0.85);
+}
+
+.pick-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 22rpx;
+  color: #ffffff;
+}
+
+.pick-cancel {
+  margin-left: 16rpx;
+  font-size: 22rpx;
+  font-weight: 600;
+  color: #93c5fd;
+}
+
+/* 拖动图标模式的透明遮罩：挡住地图手势 */
+.drag-mask {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 25;
+  background: transparent;
+}
+
+/* ---------------- 添加表单 ---------------- */
+.add-panel {
+  height: auto;
+}
+
+/* 球场位置 / 场馆位置：只读选点内容框，样式与名称输入框一致，靠左垂直居中，点击重新选点 */
+.pos-display {
+  flex: 1;
+  min-width: 0;
+  height: 76rpx;
+}
+
+.pos-display-text {
+  display: block;
+  height: 76rpx;
+  /* 水平居中；不垂直居中（取消 line-height 行高居中） */
+  text-align: center;
+  padding: 0 20rpx;
+  border-radius: 14rpx;
+  background: #f8fafc;
+  font-size: 24rpx;
+  color: #0f172a;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pos-display-text.ph {
+  color: #94a3b8;
+}
+
+.add-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 28rpx 12rpx;
+  flex-shrink: 0;
+}
+
+.add-title {
+  font-size: 28rpx;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.add-close {
+  font-size: 24rpx;
+  color: #94a3b8;
+}
+
+.add-body {
+  height: 46vh;
+  padding: 0 24rpx;
+  box-sizing: border-box;
+}
+
+.type-row {
+  display: flex;
+  flex-wrap: wrap;
+  padding: 4rpx 0 6rpx;
+}
+
+.type-chip {
+  display: flex;
+  align-items: center;
+  padding: 10rpx 20rpx;
+  margin: 0 12rpx 12rpx 0;
+  border-radius: 999rpx;
+  background: #f1f5f9;
+  border: 1rpx solid #f1f5f9;
+}
+
+.type-chip.active {
+  background: #eff6ff;
+  border-color: #3b82f6;
+}
+
+.type-dot {
+  width: 12rpx;
+  height: 12rpx;
+  border-radius: 50%;
+  margin-right: 8rpx;
+}
+
+.type-text {
+  font-size: 24rpx;
+  font-weight: 600;
+  color: #64748b;
+}
+
+.type-chip.active .type-text {
+  color: #1d4ed8;
+}
+
+.field {
+  display: flex;
+  align-items: flex-start;
+  margin-bottom: 14rpx;
+}
+
+.field-label {
+  flex-shrink: 0;
+  /* 标签宽度按 5 个字符预留，不换行 */
+  width: 5em;
+  white-space: nowrap;
+  padding-top: 20rpx;
+  font-size: 23rpx;
+  color: #64748b;
+}
+
+.field-input {
+  flex: 1;
+  min-width: 0;
+  height: 76rpx;
+  padding: 0 20rpx;
+  border-radius: 14rpx;
+  background: #f8fafc;
+  font-size: 24rpx;
+  color: #0f172a;
+}
+
+.field-textarea {
+  flex: 1;
+  min-width: 0;
+  height: 150rpx;
+  padding: 14rpx 20rpx;
+  border-radius: 14rpx;
+  background: #f8fafc;
+  font-size: 24rpx;
+  color: #0f172a;
+  box-sizing: border-box;
+}
+
+.pos-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2rpx 0 16rpx;
+}
+
+.pos-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 21rpx;
+  color: #94a3b8;
+}
+
+.pos-btn {
+  flex-shrink: 0;
+  margin-left: 16rpx;
+  font-size: 22rpx;
+  font-weight: 600;
+  color: #0ea5e9;
+}
+
+.add-actions {
+  display: flex;
+  padding: 4rpx 14rpx 8rpx;
+}
+
+/* ---------------- 长按选点下拉菜单 ---------------- */
+.pick-menu {
+  height: auto;
+  padding-bottom: 12rpx;
+}
+
+.pm-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 0 28rpx 14rpx;
+}
+
+.pm-title {
+  font-size: 26rpx;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.pm-coord {
+  font-size: 21rpx;
+  color: #94a3b8;
+}
+
+.pm-item {
+  display: flex;
+  align-items: center;
+  padding: 18rpx 22rpx;
+  margin: 0 20rpx 12rpx;
+  border-radius: 18rpx;
+  background: #f8fafc;
+}
+
+.pm-icon {
+  flex-shrink: 0;
+  width: 48rpx;
+  height: 48rpx;
+  border-radius: 14rpx;
+  margin-right: 18rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 24rpx;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.pm-icon.route {
+  background: #0ea5e9;
+}
+
+.pm-icon.free {
+  background: #16a34a;
+}
+
+.pm-icon.paid {
+  background: #dc2626;
+}
+
+.pm-icon.buddy {
+  background: #db2777;
+}
+
+.pm-text {
+  flex: 1;
+  font-size: 28rpx;
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.pm-arrow {
+  flex-shrink: 0;
+  font-size: 32rpx;
+  color: #cbd5e1;
+}
+
+.pm-cancel {
+  margin: 4rpx 20rpx 0;
+  padding: 20rpx 0;
+  border-radius: 18rpx;
+  background: #f1f5f9;
+  text-align: center;
+  font-size: 26rpx;
+  color: #64748b;
+}
+
+/* ---------------- 描述页面的图片上传 ---------------- */
+.gender-row {
+  display: flex;
+  margin-top: 10rpx;
+}
+
+/* 搭子表单：昵称非「游客」开头时，昵称 / 性别 / 头像锁定 */
+.gender-row.locked {
+  opacity: 0.55;
+}
+
+/* 约定位置：整块纵向排列（标题行在上，按钮行在下并居中） */
+.loc-field {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+/* 约定位置：单独一行标题 + 已选内容追加其后 */
+.loc-head {
+  display: flex;
+  align-items: center;
+  width: 100%;
+}
+
+.loc-head-label {
+  width: auto;
+  padding-top: 0;
+  margin-right: 16rpx;
+}
+
+.loc-head-value {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 24rpx;
+  font-weight: 600;
+  color: #ec4899;
+}
+
+/* 约定位置尚未选择时的占位提示 */
+.loc-head-ph {
+  font-weight: 400;
+  color: #94a3b8;
+}
+
+/* 约定位置：三个按钮在标题行下方横向排列并居中 */
+.loc-btn-row {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  width: 100%;
+  margin-top: 12rpx;
+}
+
+.loc-btn {
+  flex: 0 0 auto;
+  min-width: 0;
+  padding: 14rpx 34rpx;
+  margin-right: 16rpx;
+  border-radius: 14rpx;
+  background: #f1f5f9;
+  color: #64748b;
+  font-size: 23rpx;
+  font-weight: 600;
+  text-align: center;
+  /* 按钮文字横向单行显示，不换行 / 不竖排 */
+  white-space: nowrap;
+  transition: all 0.15s;
+}
+
+.loc-btn:last-child {
+  margin-right: 0;
+}
+
+.loc-btn.active {
+  background: #ec4899;
+  color: #ffffff;
+}
+
+.loc-custom-row {
+  display: flex;
+  align-items: center;
+  margin-top: 12rpx;
+}
+
+.loc-custom-label {
+  flex-shrink: 0;
+  margin-right: 12rpx;
+  font-size: 23rpx;
+  color: #64748b;
+}
+
+.loc-custom-input {
+  flex: 1;
+  min-width: 0;
+}
+
+/* 约定时间行：与「手动输入」行同列，右侧两个按钮分别选日期 / 时间 */
+.meet-row {
+  display: flex;
+  align-items: center;
+  margin-top: 12rpx;
+}
+
+.meet-btns {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+}
+
+.meet-btns picker {
+  flex: 1;
+  min-width: 0;
+}
+
+.meet-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 64rpx;
+  margin-right: 14rpx;
+  padding: 0 20rpx;
+  border-radius: 14rpx;
+  background: #f1f5f9;
+  color: #0f172a;
+  font-size: 23rpx;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.meet-btns picker:last-child .meet-btn {
+  margin-right: 0;
+}
+
+/* 约定位置：免费球场 / 训练场馆 下拉列表 */
+.loc-list {
+  margin-top: 12rpx;
+  max-height: 360rpx;
+  overflow-y: auto;
+  border-radius: 14rpx;
+  background: #f8fafc;
+  border: 2rpx solid #e2e8f0;
+}
+
+.loc-opt {
+  padding: 18rpx 20rpx;
+  border-bottom: 2rpx solid #eef2f7;
+}
+
+.loc-opt:last-child {
+  border-bottom: none;
+}
+
+.loc-opt-text {
+  font-size: 25rpx;
+  color: #0f172a;
+}
+
+.loc-opt.active {
+  background: #fdf2f8;
+}
+
+.loc-opt.active .loc-opt-text {
+  color: #ec4899;
+  font-weight: 600;
+}
+
+.loc-opt-empty {
+  padding: 18rpx 20rpx;
+  font-size: 24rpx;
+  color: #94a3b8;
+}
+
+/* 点击自己的昵称可取消搭子 */
+.name-wrap {
+  width: 100%;
+}
+
+/* 邀请搭子：标题下第一行 头像 + 昵称 + 性别 */
+.profile-row {
+  display: flex;
+  align-items: center;
+  padding: 20rpx 0 8rpx;
+}
+
+.profile-avatar {
+  position: relative;
+  width: 96rpx;
+  height: 96rpx;
+  border-radius: 50%;
+  background: #f1f5f9;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  overflow: visible;
+}
+
+.profile-avatar-img {
+  width: 96rpx;
+  height: 96rpx;
+  border-radius: 50%;
+}
+
+.profile-avatar-add {
+  color: #94a3b8;
+  font-size: 44rpx;
+  line-height: 1;
+}
+
+.profile-avatar-del {
+  position: absolute;
+  top: -8rpx;
+  right: -8rpx;
+  width: 36rpx;
+  height: 36rpx;
+  border-radius: 50%;
+  background: rgba(15, 23, 42, 0.65);
+  color: #ffffff;
+  font-size: 26rpx;
+  line-height: 34rpx;
+  text-align: center;
+}
+
+.profile-row .name-wrap {
+  width: auto;
+  flex: 1;
+  min-width: 0;
+  margin: 0 20rpx;
+}
+
+.profile-name {
+  width: 100%;
+  height: 56rpx;
+  line-height: 56rpx;
+  padding: 0;
+  font-size: 30rpx;
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.profile-name.locked {
+  color: #64748b;
+}
+
+.profile-row .gender-row {
+  margin-top: 0;
+  flex-shrink: 0;
+  align-items: center;
+}
+
+.profile-row .gender-chip {
+  padding: 8rpx 20rpx;
+  margin-right: 10rpx;
+  font-size: 22rpx;
+  line-height: 1.4;
+}
+
+/* 邀请搭子第二行：简介内容（紧贴头像行下方） */
+.profile-sub {
+  padding: 0 4rpx 14rpx;
+}
+
+.profile-sub-input {
+  width: 100%;
+  font-size: 25rpx;
+  color: #475569;
+}
+
+.field-input.locked {
+  background: #eef2f7;
+  color: #64748b;
+}
+
+.gender-chip {
+  padding: 10rpx 34rpx;
+  margin-right: 16rpx;
+  border-radius: 999rpx;
+  background: #f1f5f9;
+  color: #64748b;
+  font-size: 24rpx;
+  font-weight: 600;
+  transition: all 0.15s;
+}
+
+.gender-chip.active {
+  background: #1f2937;
+  color: #ffffff;
+}
+
+.gender-chip.active.male {
+  background: #2563eb;
+}
+
+.gender-chip.active.female {
+  background: #db2777;
+}
+
+/* 搭子：头像 */
+.avatar-row {
+  display: flex;
+  align-items: center;
+  margin-top: 6rpx;
+}
+
+.avatar-box {
+  position: relative;
+  width: 140rpx;
+  height: 140rpx;
+}
+
+.avatar-img {
+  width: 140rpx;
+  height: 140rpx;
+  border-radius: 50%;
+}
+
+.avatar-add {
+  width: 136rpx;
+  height: 136rpx;
+  border-radius: 50%;
+  border: 2rpx dashed #cbd5e1;
+  background: #f8fafc;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+/* 搭子：语音 / 视频 */
+.msg-row {
+  display: flex;
+  margin-top: 10rpx;
+}
+
+/* 媒体区：只有按钮行 + 语音按钮右上角菜单 + 提示框 */
+.media-field {
+  position: relative;
+  margin-bottom: 14rpx;
+}
+
+/* 语音按钮定位基准：播放 / 删除菜单锚定在它右上角；
+   与「取消」同列等宽（flex:1 + 相同外边距），内部按钮撑满 */
+.voice-wrap {
+  position: relative;
+  flex: 1;
+  margin: 0 10rpx;
+  display: flex;
+}
+
+.voice-wrap .media-btn {
+  flex: 1;
+  margin: 0;
+}
+
+/* 已有语音：「播放 / 删除」菜单在「重录语音」按钮右上角水平排列显示 */
+.media-menu {
+  position: absolute;
+  bottom: 100%;
+  right: -8rpx;
+  margin-bottom: 10rpx;
+  z-index: 5;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  padding: 8rpx 14rpx;
+  border-radius: 14rpx;
+  background: rgba(15, 23, 42, 0.08);
+}
+
+.media-menu-item {
+  margin-left: 14rpx;
+  padding: 2rpx 0;
+  font-size: 22rpx;
+  color: #475569;
+  opacity: 0.9;
+  white-space: nowrap;
+}
+
+.media-menu-item:first-child {
+  margin-left: 0;
+}
+
+.media-menu-item {
+  padding: 2rpx 0;
+  font-size: 22rpx;
+  color: #475569;
+  opacity: 0.9;
+}
+
+.media-menu-item.danger {
+  color: #dc2626;
+}
+
+/* 统一媒体按钮：语音留言 / 照片/视频（尺寸与「取消」「保存」一致并左右对齐） */
+.media-row {
+  display: flex;
+  margin: 10rpx 14rpx 0;
+}
+
+.media-btn {
+  flex: 1;
+  margin: 0 10rpx;
+  height: 84rpx;
+  border-radius: 20rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #f1f5f9;
+  box-sizing: border-box;
+}
+
+/* 单击「语音留言」按钮：右上角浮现的半透明提示框 */
+.voice-tip {
+  position: absolute;
+  bottom: 100%;
+  right: -8rpx;
+  margin-bottom: 10rpx;
+  z-index: 6;
+  padding: 8rpx 22rpx;
+  border-radius: 999rpx;
+  background: rgba(15, 23, 42, 0.72);
+  color: #ffffff;
+  font-size: 23rpx;
+  white-space: nowrap;
+}
+
+/* 照片 / 视频缩略图预览层（可删除） */
+.media-review {
+  position: fixed;
+  left: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 200;
+  display: flex;
+  align-items: flex-end;
+}
+
+.media-review-mask {
+  position: absolute;
+  left: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(15, 23, 42, 0.5);
+}
+
+.media-review-panel {
+  position: relative;
+  width: 100%;
+  max-height: 60vh;
+  background: #ffffff;
+  border-radius: 28rpx 28rpx 0 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.media-review-head {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  padding: 24rpx 28rpx 12rpx;
+}
+
+.media-review-title {
+  flex: 1;
+  font-size: 28rpx;
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.media-review-add {
+  flex-shrink: 0;
+  margin-right: 24rpx;
+  padding: 6rpx 20rpx;
+  border-radius: 999rpx;
+  background: #fdf2f8;
+  color: #ec4899;
+  font-size: 23rpx;
+}
+
+.media-review-close {
+  flex-shrink: 0;
+  width: 48rpx;
+  height: 48rpx;
+  border-radius: 50%;
+  background: rgba(15, 23, 42, 0.45);
+  color: #ffffff;
+  font-size: 32rpx;
+  line-height: 46rpx;
+  text-align: center;
+}
+
+.media-review-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: 16rpx;
+  padding: 16rpx 28rpx 40rpx;
+  overflow-y: auto;
+}
+
+.review-item {
+  position: relative;
+  width: 200rpx;
+  height: 200rpx;
+}
+
+.review-thumb {
+  width: 100%;
+  height: 100%;
+  border-radius: 14rpx;
+  background: #f1f5f9;
+}
+
+.review-thumb-video {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #64748b;
+  font-size: 24rpx;
+}
+
+.review-del {
+  position: absolute;
+  top: -12rpx;
+  right: -12rpx;
+  width: 44rpx;
+  height: 44rpx;
+  border-radius: 50%;
+  background: rgba(220, 38, 38, 0.9);
+  color: #ffffff;
+  font-size: 30rpx;
+  line-height: 42rpx;
+  text-align: center;
+}
+
+.review-empty {
+  width: 100%;
+  padding: 60rpx 0;
+  text-align: center;
+  font-size: 24rpx;
+  color: #94a3b8;
+}
+
+.media-btn-text {
+  font-size: 28rpx;
+  font-weight: 600;
+  color: #475569;
+  white-space: nowrap;
+}
+
+.media-btn.recording .media-btn-text {
+  color: #dc2626;
+}
+
+.msg-btn {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20rpx 0;
+  margin-right: 16rpx;
+  border-radius: 18rpx;
+  background: #f1f5f9;
+}
+
+.msg-btn:last-child {
+  margin-right: 0;
+}
+
+.msg-btn.recording {
+  background: #fee2e2;
+}
+
+.msg-btn-text {
+  font-size: 26rpx;
+  font-weight: 600;
+  color: #475569;
+}
+
+.msg-btn.recording .msg-btn-text {
+  color: #dc2626;
+}
+
+.msg-line {
+  display: flex;
+  align-items: center;
+  margin-top: 12rpx;
+}
+
+.msg-label {
+  flex: 1;
+  font-size: 24rpx;
+  color: #64748b;
+}
+
+.msg-link {
+  margin-left: 20rpx;
+  font-size: 24rpx;
+  font-weight: 600;
+  color: #0ea5e9;
+}
+
+.msg-link.danger {
+  color: #ef4444;
+}
+
+/* 详情面板里的语音留言 */
+.voice-line {
+  display: flex;
+  align-items: center;
+  padding: 12rpx 18rpx;
+  margin-top: 12rpx;
+  border-radius: 14rpx;
+  background: #f1f5f9;
+}
+
+.voice-label {
+  flex: 1;
+  font-size: 23rpx;
+  color: #64748b;
+}
+
+.voice-play {
+  font-size: 23rpx;
+  font-weight: 700;
+  color: #0ea5e9;
+}
+
+.upload-row {
+  display: flex;
+  flex-wrap: wrap;
+  padding: 6rpx 0 14rpx;
+}
+
+.img-item {
+  position: relative;
+  width: 140rpx;
+  height: 140rpx;
+  margin: 0 14rpx 14rpx 0;
+}
+
+.img-thumb {
+  width: 140rpx;
+  height: 140rpx;
+  border-radius: 14rpx;
+}
+
+.img-del {
+  position: absolute;
+  right: -6rpx;
+  top: -6rpx;
+  width: 36rpx;
+  height: 36rpx;
+  border-radius: 50%;
+  background: rgba(15, 23, 42, 0.75);
+  color: #ffffff;
+  font-size: 24rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.img-add {
+  width: 136rpx;
+  height: 136rpx;
+  border-radius: 14rpx;
+  border: 2rpx dashed #cbd5e1;
+  background: #f8fafc;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+.img-add-plus {
+  font-size: 34rpx;
+  color: #94a3b8;
+  line-height: 1;
+}
+
+.img-add-text {
+  margin-top: 6rpx;
+  font-size: 20rpx;
+  color: #94a3b8;
+}
+
+/* 地图下方横滑的附近卡片 */
+.near-list {
+  flex-shrink: 0;
+  background: #f2f5f7;
+  padding: 16rpx 0;
+}
+
+.near-inner {
+  display: flex;
+  flex-direction: row;
+  padding: 0 20rpx;
+}
+
+.near-card {
+  flex-shrink: 0;
+  width: 300rpx;
+  margin: 0 12rpx;
+  padding: 16rpx;
+  border-radius: 22rpx;
+  background: #ffffff;
+  box-shadow: 0 6rpx 20rpx rgba(15, 23, 42, 0.06);
+  display: flex;
+  flex-direction: column;
+}
+
+.near-thumb {
+  height: 110rpx;
+  border-radius: 14rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 12rpx;
+}
+
+.near-thumb-text {
+  color: #ffffff;
+  font-size: 40rpx;
+  font-weight: 700;
+  opacity: 0.9;
+}
+
+.near-name {
+  font-size: 26rpx;
+  font-weight: 600;
+  color: #0f172a;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.near-sub {
+  margin-top: 6rpx;
+  font-size: 22rpx;
+  color: #64748b;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 训练场馆 / 附近搭子：竖直列表（由近到远） */
+.venue-list {
+  flex: 0 0 46%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: #f2f5f7;
+  border-top: 1rpx solid #e2e8f0;
+}
+
+.list-head {
+  flex-shrink: 0;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 16rpx 28rpx 10rpx;
+}
+
+.list-head-title {
+  font-size: 26rpx;
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.list-head-sub {
+  font-size: 22rpx;
+  color: #94a3b8;
+}
+
+.list-scroll {
+  flex: 1;
+  min-height: 0;
+  padding: 0 20rpx;
+  box-sizing: border-box;
+}
+
+.venue-row {
+  display: flex;
+  align-items: center;
+  padding: 18rpx;
+  margin-bottom: 14rpx;
+  border-radius: 20rpx;
+  background: #ffffff;
+  box-shadow: 0 4rpx 14rpx rgba(15, 23, 42, 0.05);
+}
+
+.row-thumb {
+  flex-shrink: 0;
+  width: 96rpx;
+  height: 96rpx;
+  border-radius: 16rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-right: 18rpx;
+}
+
+.row-thumb-text {
+  color: #ffffff;
+  font-size: 36rpx;
+  font-weight: 700;
+  opacity: 0.9;
+}
+
+.row-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.row-title-line {
+  display: flex;
+  align-items: baseline;
+}
+
+.row-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 28rpx;
+  font-weight: 600;
+  color: #0f172a;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.row-distance {
+  flex-shrink: 0;
+  margin-left: 12rpx;
+  font-size: 24rpx;
+  font-weight: 600;
+  color: #0ea5e9;
+}
+
+.row-sub {
+  margin-top: 6rpx;
+  font-size: 22rpx;
+  color: #64748b;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 「我找搭子」行：简介 + 右侧「不用找了」按钮 */
+.row-sub-line {
+  display: flex;
+  align-items: center;
+}
+
+.row-sub-line .row-sub {
+  flex: 1;
+  min-width: 0;
+}
+
+.row-remove-btn {
+  flex-shrink: 0;
+  margin-left: 16rpx;
+  margin-top: 6rpx;
+  padding: 6rpx 20rpx;
+  border-radius: 999rpx;
+  background: #fee2e2;
+  color: #dc2626;
+  font-size: 22rpx;
+}
+
+.row-foot {
+  display: flex;
+  align-items: center;
+  margin-top: 10rpx;
+}
+
+.row-badge {
+  flex-shrink: 0;
+  padding: 2rpx 12rpx;
+  border-radius: 999rpx;
+  font-size: 20rpx;
+  font-weight: 600;
+}
+
+.row-addr {
+  flex: 1;
+  min-width: 0;
+  margin-left: 12rpx;
+  font-size: 20rpx;
+  color: #94a3b8;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 搭子：约定时间行 */
+.row-meet-line {
+  margin-top: 6rpx;
+}
+
+.row-meet {
+  font-size: 20rpx;
+  color: #db2777;
+  font-weight: 600;
+}
+
+/* ---------------- 附近搭子：日期 + 按场地分组表格 ---------------- */
+
+/* 按日期分组的区块：自适应屏幕宽度（左右留边，表格铺满可用宽度） */
+.bt-section {
+  margin: 0 16rpx 26rpx;
+}
+
+.bt-date-bar {
+  display: flex;
+  justify-content: center;
+  padding: 18rpx 0 10rpx;
+}
+
+.bt-date {
+  font-size: 30rpx;
+  font-weight: 700;
+  color: #1d4ed8;
+  letter-spacing: 1rpx;
+}
+
+.buddy-table {
+  width: 100%;
+  box-sizing: border-box;
+  border: 2rpx solid #cbd5e1;
+  border-radius: 16rpx;
+  overflow: hidden;
+  background: #ffffff;
+  box-shadow: 0 6rpx 20rpx rgba(15, 23, 42, 0.06);
+}
+
+.bt-row {
+  display: flex;
+  align-items: stretch;
+  border-bottom: 1rpx solid #e2e8f0;
+}
+
+.bt-row:last-child {
+  border-bottom: none;
+}
+
+/* 表头行 */
+.bt-head {
+  background: #f1f5f9;
+  border-bottom: 2rpx solid #e2e8f0;
+}
+
+.bt-row text {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  padding: 14rpx 4rpx;
+  font-size: 22rpx;
+  line-height: 1.35;
+  color: #334155;
+  text-align: center;
+  word-break: break-all;
+  overflow-wrap: anywhere;
+  border-right: 1rpx solid #e2e8f0;
+  box-sizing: border-box;
+}
+
+.bt-row text:last-child {
+  border-right: none;
+}
+
+.bt-head text {
+  font-weight: 700;
+  color: #1e293b;
+}
+
+/* 填充色：免费球场 → 浅绿；训练场馆 → 浅粉；自定位置 → 浅紫 */
+.bt-row-free {
+  background: #ecfdf5;
+}
+
+.bt-row-free .bt-c1 {
+  color: #15803d;
+  font-weight: 600;
+}
+
+.bt-row-training {
+  background: #fdf2f8;
+}
+
+.bt-row-training .bt-c1 {
+  color: #be185d;
+  font-weight: 600;
+}
+
+.bt-row-custom {
+  background: #f5f3ff;
+}
+
+.bt-row-custom .bt-c1 {
+  color: #6d28d9;
+  font-weight: 600;
+}
+
+.bt-c1 { width: 26%; }
+.bt-c2 { width: 18%; }
+.bt-c3 { width: 16%; }
+.bt-c4 { width: 20%; }
+.bt-c5 { width: 20%; }
+
+.bt-link {
+  color: #2563eb;
+  text-decoration: underline;
+}
+
+/* 场地名称：可点击打开场地详情（保持分组配色，仅加下划线提示可点） */
+.bt-name-link {
+  text-decoration: underline;
+}
+
+/* 自己的搭子：昵称右侧红色「不找了」 */
+.bt-remove {
+  margin-left: 8rpx;
+  font-size: 20rpx;
+  color: #dc2626;
+  font-weight: 700;
+  text-decoration: underline;
+}
+
+/* 管理员：表头第一行「删除」列（第六列） */
+.bt-c6 {
+  width: 12%;
+}
+
+.bt-table-admin .bt-c1 {
+  width: 22%;
+}
+
+.bt-table-admin .bt-c2 {
+  width: 15%;
+}
+
+.bt-table-admin .bt-c3 {
+  width: 15%;
+}
+
+.bt-table-admin .bt-c4 {
+  width: 18%;
+}
+
+.bt-table-admin .bt-c5 {
+  width: 18%;
+}
+
+.bt-head .bt-head-del {
+  color: #dc2626;
+  font-weight: 700;
+  text-decoration: underline;
+}
+
+/* 搭子详情：第二部分个人信息（头像 + 昵称 + 简介） */
+.bd-profile {
+  display: flex;
+  align-items: center;
+  padding: 20rpx 24rpx 8rpx;
+}
+
+.bd-avatar {
+  flex-shrink: 0;
+  width: 96rpx;
+  height: 96rpx;
+  margin-right: 20rpx;
+  border-radius: 50%;
+  background: #f1f5f9;
+}
+
+.bd-avatar-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 40rpx;
+  font-weight: 600;
+  color: #94a3b8;
+}
+
+.bd-pinfo {
+  flex: 1;
+  min-width: 0;
+}
+
+/* 第三部分：约定信息列表 */
+.bd-meet {
+  margin-top: 16rpx;
+}
+
+/* 发送信息：已附加的照片 / 视频缩略图 */
+.msg-attach {
+  display: flex;
+  flex-wrap: wrap;
+  margin-top: 16rpx;
+}
+
+.msg-attach-item {
+  position: relative;
+  margin: 0 16rpx 16rpx 0;
+}
+
+.msg-attach-thumb {
+  width: 160rpx;
+  height: 160rpx;
+  border-radius: 12rpx;
+  background: #f1f5f9;
+}
+
+.msg-attach-video {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 26rpx;
+  color: #64748b;
+}
+
+/* 收到的信息：卡片 */
+.inbox-card {
+  margin: 0 24rpx 20rpx;
+  padding: 20rpx;
+  border: 1rpx solid #e2e8f0;
+  border-radius: 20rpx;
+  background: #ffffff;
+}
+
+.inbox-top {
+  display: flex;
+  align-items: center;
+}
+
+.inbox-avatar {
+  flex-shrink: 0;
+  width: 88rpx;
+  height: 88rpx;
+  margin-right: 16rpx;
+  border-radius: 50%;
+  background: #f1f5f9;
+}
+
+.inbox-avatar-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 36rpx;
+  font-weight: 600;
+  color: #94a3b8;
+}
+
+.inbox-who {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.inbox-name {
+  font-size: 28rpx;
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.inbox-intro {
+  margin-top: 4rpx;
+  font-size: 22rpx;
+  color: #64748b;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.inbox-time {
+  margin-top: 4rpx;
+  font-size: 20rpx;
+  color: #94a3b8;
+}
+
+.inbox-text {
+  display: block;
+  margin-top: 14rpx;
+  font-size: 26rpx;
+  line-height: 1.5;
+  color: #334155;
+  word-break: break-all;
+}
+
+.inbox-media {
+  display: flex;
+  flex-wrap: wrap;
+  margin-top: 14rpx;
+}
+
+.inbox-img {
+  width: 160rpx;
+  height: 160rpx;
+  margin: 0 12rpx 12rpx 0;
+  border-radius: 12rpx;
+  background: #f1f5f9;
+}
+
+.inbox-video {
+  width: 100%;
+  height: 320rpx;
+  margin-top: 14rpx;
+  border-radius: 12rpx;
+}
+
+/* 「我」页面：我找搭子 / 联系搭子列表 */
+.my-buddy-group {
+  padding: 8rpx 0;
+}
+
+.my-buddy-row {
+  display: flex;
+  align-items: center;
+  padding: 16rpx 24rpx;
+  border-bottom: 1rpx solid #f1f5f9;
+}
+
+.my-buddy-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.my-buddy-line {
+  display: flex;
+  margin-top: 6rpx;
+}
+
+.my-buddy-line:first-child {
+  margin-top: 0;
+}
+
+.my-buddy-label {
+  flex-shrink: 0;
+  width: 170rpx;
+  font-size: 24rpx;
+  color: #94a3b8;
+}
+
+.my-buddy-value {
+  flex: 1;
+  min-width: 0;
+  font-size: 24rpx;
+  color: #0f172a;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.my-buddy-msg {
+  flex: 1;
+  min-width: 0;
+  font-size: 24rpx;
+  color: #ec4899;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.my-sent-row {
+  background: #f8fafc;
+}
+
+/* 管理员：行末复选框单元格 */
+.bt-c6-cell {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 12%;
+  border-right: none;
+  box-sizing: border-box;
+}
+
+.bt-check {
+  width: 32rpx;
+  height: 32rpx;
+  border: 2rpx solid #cbd5e1;
+  border-radius: 6rpx;
+  font-size: 22rpx;
+  line-height: 28rpx;
+  text-align: center;
+  color: #ffffff;
+  box-sizing: border-box;
+}
+
+.bt-check.on {
+  background: #2563eb;
+  border-color: #2563eb;
+}
+
+
+
+.bt-empty {
+  padding: 30rpx 0;
+  text-align: center;
+  font-size: 24rpx;
+  color: #94a3b8;
+}
+
+.list-bottom-space {
+  height: 20rpx;
+}
+
+/* 列表底部中间：半透明灰色圆形 + 按钮（点击关闭列表进行地图选点） */
+.list-fab {
+  flex-shrink: 0;
+  margin: 8rpx auto 24rpx;
+  width: 96rpx;
+  height: 96rpx;
+  border-radius: 50%;
+  background: rgba(100, 116, 139, 0.4);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.list-fab-plus {
+  color: #ffffff;
+  font-size: 56rpx;
+  font-weight: 600;
+  line-height: 1;
+}
+
+/* ---------------- 面板通用 ---------------- */
+.panel {
+  position: relative;
+  flex-shrink: 0;
+  height: 54vh;
+  background: #ffffff;
+  border-radius: 28rpx 28rpx 0 0;
+  box-shadow: 0 -8rpx 30rpx rgba(15, 23, 42, 0.12);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* 二级内联页面（发送信息 / 规划路线）打开时：上一级详情面板整体置灰 */
+.panel-dim {
+  opacity: 0.45;
+}
+
+/* 置灰状态下的按钮：视觉禁用 + 不可点击（处理函数另有二次拦截） */
+.btn-disabled {
+  opacity: 0.5;
+  pointer-events: none;
+}
+
+/* 二级表单（详情页）右上角关闭按钮 */
+.panel-close {
+  position: absolute;
+  top: 16rpx;
+  right: 20rpx;
+  z-index: 30;
+  width: 52rpx;
+  height: 52rpx;
+  border-radius: 50%;
+  background: rgba(15, 23, 42, 0.45);
+  color: #ffffff;
+  font-size: 36rpx;
+  line-height: 50rpx;
+  text-align: center;
+}
+
+.panel-handle {
+  align-self: center;
+  width: 72rpx;
+  height: 8rpx;
+  border-radius: 4rpx;
+  background: #e2e8f0;
+  margin: 14rpx 0 10rpx;
+  flex-shrink: 0;
+}
+
+/* 媒体区 */
+.media {
+  position: relative;
+  flex-shrink: 0;
+  margin: 0 20rpx;
+  border-radius: 20rpx;
+  overflow: hidden;
+}
+
+.swiper,
+.video {
+  width: 100%;
+  height: 320rpx;
+}
+
+.slide {
+  width: 100%;
+  height: 320rpx;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.slide-img {
+  width: 100%;
+  height: 100%;
+}
+
+.slide-caption {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 40rpx 24rpx 18rpx;
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, 0.55) 100%);
+}
+
+.slide-caption-text {
+  color: #ffffff;
+  font-size: 24rpx;
+}
+
+.media-count {
+  position: absolute;
+  right: 16rpx;
+  top: 16rpx;
+  padding: 6rpx 16rpx;
+  border-radius: 999rpx;
+  background: rgba(15, 23, 42, 0.45);
+  color: #ffffff;
+  font-size: 20rpx;
+}
+
+.media-switch {
+  position: absolute;
+  left: 16rpx;
+  top: 16rpx;
+  padding: 6rpx 18rpx;
+  border-radius: 999rpx;
+  background: rgba(255, 255, 255, 0.92);
+  color: #0f172a;
+  font-size: 22rpx;
+  font-weight: 600;
+}
+
+.video-empty {
+  justify-content: center;
+}
+
+.play-icon {
+  width: 0;
+  height: 0;
+  border-left: 26rpx solid rgba(255, 255, 255, 0.95);
+  border-top: 16rpx solid transparent;
+  border-bottom: 16rpx solid transparent;
+  margin-left: 10rpx;
+}
+
+/* 信息区 */
+.panel-body {
+  flex: 1;
+  min-height: 0;
+  padding: 20rpx 28rpx 0;
+  box-sizing: border-box;
+}
+
+.title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.v-name {
+  font-size: 34rpx;
+  font-weight: 700;
+  color: #0f172a;
+  flex: 1;
+  margin-right: 16rpx;
+}
+
+.v-badge {
+  flex-shrink: 0;
+  padding: 8rpx 18rpx;
+  border-radius: 999rpx;
+  font-size: 22rpx;
+  font-weight: 600;
+}
+
+.v-sub {
+  display: block;
+  margin-top: 10rpx;
+  font-size: 24rpx;
+  color: #64748b;
+}
+
+.v-desc {
+  display: block;
+  margin-top: 14rpx;
+  font-size: 24rpx;
+  line-height: 1.6;
+  color: #334155;
+}
+
+.meta-list {
+  margin-top: 18rpx;
+  background: #f8fafc;
+  border-radius: 16rpx;
+  padding: 8rpx 20rpx;
+}
+
+.meta-row {
+  display: flex;
+  justify-content: space-between;
+  padding: 12rpx 0;
+  border-bottom: 1rpx solid #eef2f6;
+}
+
+.meta-row:last-child {
+  border-bottom: none;
+}
+
+.meta-label {
+  font-size: 23rpx;
+  color: #94a3b8;
+  flex-shrink: 0;
+  margin-right: 24rpx;
+}
+
+.meta-value {
+  font-size: 23rpx;
+  color: #0f172a;
+  text-align: right;
+}
+
+.tag-list {
+  margin-top: 16rpx;
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.tag {
+  padding: 6rpx 18rpx;
+  margin: 0 12rpx 12rpx 0;
+  border-radius: 999rpx;
+  background: #ecfdf5;
+  color: #059669;
+  font-size: 21rpx;
+}
+
+.body-space {
+  height: 24rpx;
+}
+
+/* 操作按钮 */
+.panel-actions,
+.route-actions {
+  flex-shrink: 0;
+  display: flex;
+  padding: 16rpx 24rpx calc(16rpx + env(safe-area-inset-bottom) / 2);
+}
+
+.btn {
+  flex: 1;
+  margin: 0 10rpx;
+  height: 84rpx;
+  border-radius: 20rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 28rpx;
+  font-weight: 600;
+  box-sizing: border-box;
+}
+
+.btn::after {
+  border: none;
+}
+
+.btn.ghost {
+  background: #f1f5f9;
+  color: #0f172a;
+}
+
+.btn.primary {
+  background: #10b981;
+  color: #ffffff;
+}
+
+/* ---------------- 路线面板 ---------------- */
+.route-panel {
+  height: auto;
+  padding-bottom: 8rpx;
+}
+
+.route-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4rpx 28rpx 14rpx;
+}
+
+.route-title {
+  font-size: 32rpx;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.route-close {
+  font-size: 24rpx;
+  color: #94a3b8;
+  padding: 8rpx 12rpx;
+}
+
+.route-node {
+  display: flex;
+  align-items: flex-start;
+  padding: 12rpx 32rpx;
+}
+
+.node-dot {
+  width: 20rpx;
+  height: 20rpx;
+  border-radius: 50%;
+  margin-top: 10rpx;
+  margin-right: 20rpx;
+  flex-shrink: 0;
+}
+
+.node-dot.start {
+  background: #0ea5e9;
+}
+
+.node-dot.end {
+  background: #ef4444;
+}
+
+.node-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.node-label {
+  font-size: 21rpx;
+  color: #94a3b8;
+}
+
+.node-value {
+  margin-top: 4rpx;
+  font-size: 27rpx;
+  color: #0f172a;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.node-value.strong {
+  font-weight: 700;
+}
+
+.node-sub {
+  margin-top: 2rpx;
+  font-size: 22rpx;
+  color: #94a3b8;
+}
+
+.route-stats {
+  display: flex;
+  margin: 12rpx 28rpx;
+  padding: 20rpx 0;
+  border-radius: 18rpx;
+  background: #f8fafc;
+}
+
+.stat {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.stat-num {
+  font-size: 30rpx;
+  font-weight: 700;
+  color: #0ea5e9;
+}
+
+.stat-cap {
+  margin-top: 6rpx;
+  font-size: 21rpx;
+  color: #94a3b8;
+}
+
+.route-hint {
+  padding: 0 32rpx 20rpx;
+  font-size: 21rpx;
+  color: #94a3b8;
+  line-height: 1.5;
+}
+
+/* ---------------- 欢迎封面 ---------------- */
+/* 设计系统：Vibrant & Block-based（活力红 + 块面几何）
+   配色来自 ui-ux-pro-max --design-system 生成结果 */
+.splash {
+  position: fixed;
+  left: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 999;
+  background: #fef2f2;
+  display: flex;
+  flex-direction: column;
+  opacity: 1;
+  transition: opacity 700ms ease;
+  overflow: hidden;
+}
+
+.splash.hide {
+  opacity: 0;
+}
+
+/* ---------------- 顶部红色品牌区 ---------------- */
+.splash-hero {
+  position: relative;
+  flex-shrink: 0;
+  background: #dc2626;
+  padding: 0 48rpx 48rpx;
+  overflow: hidden;
+}
+
+/* 斜切块面几何：呼应「块面 + 高对比」风格。
+   切边压在标题下方（z-index 1），标题/品牌（z-index 2）始终在其上方，不被切割 */
+.splash-hero::after {
+  content: '';
+  position: absolute;
+  left: -20%;
+  bottom: -90rpx;
+  width: 140%;
+  height: 120rpx;
+  background: #fef2f2;
+  transform: rotate(-5deg);
+  z-index: 1;
+}
+
+/* 右上角装饰圆（半透明，不承载信息） */
+.splash-hero-dot {
+  position: absolute;
+  right: -100rpx;
+  top: 60rpx;
+  width: 320rpx;
+  height: 320rpx;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+/* 欢迎页顶部城市显示框：只显示定位所在城市名称（暂不支持选择） */
+.splash-city-picker {
+  position: relative;
+  z-index: 3;
+  padding-top: 80rpx;
+}
+
+.splash-city-inner {
+  display: flex;
+  align-items: center;
+  align-self: flex-start;
+  padding: 10rpx 26rpx;
+  border-radius: 999rpx;
+  background: rgba(255, 255, 255, 0.18);
+  border: 1rpx solid rgba(255, 255, 255, 0.4);
+}
+
+.splash-city-dot {
+  width: 12rpx;
+  height: 12rpx;
+  border-radius: 50%;
+  background: #ffffff;
+  margin-right: 12rpx;
+}
+
+.splash-city-name {
+  font-size: 26rpx;
+  font-weight: 600;
+  color: #ffffff;
+}
+
+.splash-city-loc {
+  margin-left: 12rpx;
+  padding: 2rpx 12rpx;
+  border-radius: 999rpx;
+  background: rgba(255, 255, 255, 0.22);
+  font-size: 19rpx;
+  color: #ffffff;
+}
+
+/* 品牌标识：0 元大字 + 角标，强化「免费」心智 */
+.splash-brand {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: flex-end;
+  margin-top: 28rpx;
+  color: #ffffff;
+}
+
+.splash-brand-mark {
+  display: flex;
+  align-items: flex-end;
+  line-height: 1;
+}
+
+.splash-brand-zero {
+  font-size: 116rpx;
+  font-weight: 800;
+  letter-spacing: -5rpx;
+  line-height: 0.86;
+}
+
+.splash-brand-unit {
+  font-size: 40rpx;
+  font-weight: 800;
+  line-height: 1;
+  margin-left: 4rpx;
+  margin-bottom: 14rpx;
+}
+
+.splash-brand-name {
+  font-size: 60rpx;
+  font-weight: 800;
+  letter-spacing: 6rpx;
+  line-height: 1;
+  margin-bottom: 10rpx;
+}
+
+/* 主标题：已注册显示欢迎语，未注册显示价值主张 */
+.splash-title {
+  position: relative;
+  z-index: 2;
+  display: block;
+  margin-top: 18rpx;
+  /* 下边距让标题与斜切边留出安全距离，切边不会压到文字 */
+  margin-bottom: 28rpx;
+  font-size: 25rpx;
+  line-height: 1.5;
+  /* 实心白：92% 半透明白在 #DC2626 上合成后仅 4.28:1，未达 WCAG AA 4.5:1 */
+  color: #ffffff;
+  text-align: left;
+}
+
+/* 欢迎 + 昵称 */
+.splash-title.welcome {
+  font-size: 34rpx;
+  font-weight: 700;
+  color: #ffffff;
+  text-align: left;
+}
+
+/* ---------------- 浅色功能区 ---------------- */
+/* 可滚动：小屏（iPhone SE 等）内容超高时可上下滑动，CTA 始终可达 */
+.splash-body {
+  position: relative;
+  z-index: 2;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 36rpx 44rpx calc(32rpx + env(safe-area-inset-bottom));
+  box-sizing: border-box;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* 四大核心功能卡片：2 × 2 块面网格 */
+.splash-features {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 16rpx;
+  width: 100%;
+  max-width: 660rpx;
+  flex-shrink: 0;
+}
+
+.splash-feature {
+  width: calc(50% - 8rpx);
+  box-sizing: border-box;
+  padding: 20rpx 18rpx;
+  border-radius: 20rpx;
+  background: #ffffff;
+  border: 2rpx solid #fecaca;
+  box-shadow: 0 8rpx 24rpx rgba(127, 29, 29, 0.08);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+/* 功能图标：纯 CSS 几何图形（无 emoji、无位图依赖） */
+.splash-feature-icon {
+  position: relative;
+  width: 48rpx;
+  height: 48rpx;
+  border-radius: 14rpx;
+  margin-bottom: 12rpx;
+}
+
+.feature-free {
+  background: #dc2626;
+}
+
+/* 免费球场：定位图钉 */
+.feature-free .fi-pin {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 20rpx;
+  height: 20rpx;
+  margin: -17rpx 0 0 -10rpx;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 0 0 5rpx rgba(255, 255, 255, 0.3);
+}
+
+.feature-buddy {
+  background: #1d4ed8;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding-bottom: 12rpx;
+}
+
+/* 找球搭子：双人形 */
+.feature-buddy .fi-person {
+  width: 12rpx;
+  height: 12rpx;
+  border-radius: 50%;
+  background: #ffffff;
+  margin: 0 3rpx;
+  position: relative;
+}
+
+.feature-buddy .fi-person::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 14rpx;
+  width: 19rpx;
+  height: 13rpx;
+  margin-left: -10rpx;
+  border-radius: 10rpx 10rpx 0 0;
+  background: #ffffff;
+}
+
+.feature-training {
+  background: #b45309;
+}
+
+/* 训练场馆：篮球框 */
+.feature-training .fi-hoop {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 28rpx;
+  height: 15rpx;
+  margin: -5rpx 0 0 -14rpx;
+  border: 4rpx solid #ffffff;
+  border-top: none;
+  border-radius: 0 0 10rpx 10rpx;
+}
+
+.feature-mark {
+  background: #059669;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* 随手标注：加号 */
+.feature-mark .fi-plus {
+  position: relative;
+  width: 24rpx;
+  height: 24rpx;
+}
+
+.feature-mark .fi-plus::before,
+.feature-mark .fi-plus::after {
+  content: '';
+  position: absolute;
+  background: #ffffff;
+  border-radius: 2rpx;
+}
+
+.feature-mark .fi-plus::before {
+  left: 0;
+  top: 10rpx;
+  width: 24rpx;
+  height: 5rpx;
+}
+
+.feature-mark .fi-plus::after {
+  left: 10rpx;
+  top: 0;
+  width: 5rpx;
+  height: 24rpx;
+}
+
+.splash-feature-title {
+  font-size: 25rpx;
+  font-weight: 700;
+  color: #7f1d1d;
+  line-height: 1.3;
+}
+
+.splash-feature-desc {
+  margin-top: 4rpx;
+  font-size: 19rpx;
+  color: #64748b;
+  line-height: 1.4;
+}
+
+/* 头像 / 注册入口 + 提示 + CTA：
+   固定间距（不留大空洞），整体再由 auto 顶到功能区底部，保证 CTA 始终可见 */
+.splash-avatar-wrap {
+  margin-top: auto;
+  padding-top: 40rpx;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.splash-avatar {
+  width: 104rpx;
+  height: 104rpx;
+  border-radius: 50%;
+  border: 5rpx solid #ffffff;
+  box-shadow: 0 8rpx 24rpx rgba(127, 29, 29, 0.18);
+  box-sizing: border-box;
+}
+
+.splash-avatar-empty {
+  background: #fee2e2;
+  border: 3rpx dashed #dc2626;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.splash-avatar-plus {
+  font-size: 22rpx;
+  font-weight: 700;
+  color: #dc2626;
+  line-height: 1.2;
+}
+
+.splash-tip {
+  margin-top: 14rpx;
+  font-size: 21rpx;
+  color: #991b1b;
+}
+
+/* 「进入」按钮：主色块面 CTA */
+.splash-enter {
+  margin-top: 18rpx;
+  padding: 0;
+  width: 320rpx;
+  height: 84rpx;
+  border-radius: 20rpx;
+  background: #dc2626;
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 10rpx 26rpx rgba(220, 38, 38, 0.32);
+  transition: transform 200ms ease, box-shadow 200ms ease, background 200ms ease;
+  flex-shrink: 0;
+}
+
+/* 按下反馈：不改变布局边界，只做颜色 / 阴影变化（避免点击时位移抖动） */
+.splash-enter:active {
+  background: #b91c1c;
+  box-shadow: 0 4rpx 12rpx rgba(220, 38, 38, 0.28);
+  transform: scale(0.98);
+}
+
+.splash-enter-text {
+  font-size: 30rpx;
+  font-weight: 700;
+  letter-spacing: 8rpx;
+  text-indent: 8rpx;
+  color: #ffffff;
+}
+
+.splash-enter-sub {
+  margin-top: 14rpx;
+  font-size: 20rpx;
+  color: #991b1b;
+  flex-shrink: 0;
+}
+
+/* 尊重系统「减弱动态效果」：去掉位移与阴影过渡，保留静态画面 */
+@media (prefers-reduced-motion: reduce) {
+  .splash-enter {
+    transition: none;
+  }
+
+  .splash-enter:active {
+    transform: none;
+    box-shadow: 0 10rpx 26rpx rgba(220, 38, 38, 0.32);
+  }
+}
+
+
+/* ---------------- 欢迎页右上角导航 ---------------- */
+.splash-nav {
+  position: absolute;
+  right: 34rpx;
+  top: 34rpx;
+  width: 64rpx;
+  height: 52rpx;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8rpx 0;
+  z-index: 30;
+}
+
+.nav-line {
+  width: 44rpx;
+  height: 5rpx;
+  border-radius: 3rpx;
+  background: #ffffff;
+}
+
+.nav-menu {
+  position: absolute;
+  right: 34rpx;
+  top: 104rpx;
+  width: 300rpx;
+  padding: 8rpx;
+  border-radius: 18rpx;
+  background: rgba(255, 255, 255, 0.96);
+  box-shadow: 0 10rpx 30rpx rgba(15, 23, 42, 0.25);
+  z-index: 10;
+}
+
+.nav-item {
+  padding: 22rpx 24rpx;
+  border-radius: 12rpx;
+  font-size: 26rpx;
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.nav-item:active {
+  background: #f1f5f9;
+}
+
+.nav-list {
+  margin: 4rpx 0;
+  padding: 6rpx;
+  border-radius: 12rpx;
+  background: #f8fafc;
+}
+
+.switch-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 20rpx 24rpx;
+  border-radius: 12rpx;
+  font-size: 26rpx;
+  color: #0f172a;
+}
+
+.switch-item.active {
+  background: #ecfdf5;
+  color: #059669;
+  font-weight: 700;
+}
+
+.switch-name {
+  max-width: 200rpx;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.switch-mark {
+  font-size: 26rpx;
+  font-weight: 700;
+  color: #059669;
+}
+
+/* ---------------- 菜单项数据列表 ---------------- */
+.list-panel {
+  height: 56vh;
+}
+
+.list-close {
+  flex-shrink: 0;
+  margin-left: 18rpx;
+  padding: 4rpx 20rpx;
+  border-radius: 999rpx;
+  background: #f1f5f9;
+  color: #64748b;
+  font-size: 22rpx;
+}
+
+/* 免费球场：绿色表头（含粗线）+ 白 / 浅绿隔行换色 */
+.list-panel.theme-free .list-scroll,
+.list-panel.theme-training .list-scroll {
+  /* 去掉两侧留白：分割线与色带铺满全屏宽 */
+  padding: 0;
+}
+
+.list-panel.theme-free .list-head {
+  padding: 20rpx 28rpx;
+  background: #5bbd7f;
+  border-bottom: 6rpx solid #53946d;
+  border-radius: 24rpx 24rpx 0 0;
+  align-items: center;
+}
+
+.list-panel.theme-free .list-head-title {
+  color: #ffffff;
+}
+
+.list-panel.theme-free .list-close,
+.list-panel.theme-free .admin-del-btn {
+  background: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+}
+
+.list-panel.theme-free .list-scroll {
+  background: #f0fdf4;
+}
+
+.list-panel.theme-free .venue-row {
+  background: transparent;
+  border: none;
+  border-bottom: 1rpx solid #bbf7d0;
+  border-radius: 0;
+  box-shadow: none;
+  margin-bottom: 0;
+  padding: 18rpx 28rpx;
+}
+
+.list-panel.theme-free .venue-row.stripe {
+  background: #dcfce7;
+}
+
+/* 训练场馆：红色表头（含粗线）+ 白 / 浅红隔行换色 */
+.list-panel.theme-training .list-head {
+  padding: 20rpx 28rpx;
+  background: #da4f4f;
+  border-bottom: 6rpx solid #bd1616;
+  border-radius: 24rpx 24rpx 0 0;
+  align-items: center;
+}
+
+.list-panel.theme-training .list-head-title {
+  color: #ffffff;
+}
+
+.list-panel.theme-training .list-close,
+.list-panel.theme-training .admin-del-btn {
+  background: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+}
+
+.list-panel.theme-training .list-scroll {
+  background: #fef2f2;
+}
+
+.list-panel.theme-training .venue-row {
+  background: transparent;
+  border: none;
+  border-bottom: 1rpx solid #fecaca;
+  border-radius: 0;
+  box-shadow: none;
+  margin-bottom: 0;
+  padding: 18rpx 28rpx;
+}
+
+.list-panel.theme-training .venue-row.stripe {
+  background: #fee2e2;
+}
+
+/* 附近搭子：蓝色表头（含粗线）+ 浅蓝底，与免费球场（绿）/ 训练场馆（红）同一套面板样式。
+   内容结构保持：第一行日期 → 第二行分类标题表头 → 按次序排列的搭子信息行 */
+.list-panel.theme-buddy .list-head {
+  padding: 20rpx 28rpx;
+  background: #3b82f6;
+  border-bottom: 6rpx solid #1d4ed8;
+  border-radius: 24rpx 24rpx 0 0;
+  align-items: center;
+}
+
+.list-panel.theme-buddy .list-head-title {
+  color: #ffffff;
+}
+
+.list-panel.theme-buddy .list-close,
+.list-panel.theme-buddy .admin-del-btn {
+  background: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+}
+
+.list-panel.theme-buddy .list-scroll {
+  background: #eff6ff;
+  /* 去掉两侧留白：分割线与色带铺满全屏宽（与 theme-free / theme-training 一致） */
+  padding: 0;
+}
+
+/* 第一行：日期条（居中显示） */
+.list-panel.theme-buddy .bt-section {
+  margin: 0;
+}
+
+.list-panel.theme-buddy .bt-date-bar {
+  justify-content: center;
+  padding: 20rpx 28rpx 8rpx;
+}
+
+.list-panel.theme-buddy .bt-date {
+  font-size: 28rpx;
+  color: #1d4ed8;
+}
+
+/* 第二行分类标题表头：浅蓝色带 + 粗体深蓝列标题（与表头风格一致） */
+.list-panel.theme-buddy .buddy-table {
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+}
+
+.list-panel.theme-buddy .bt-head {
+  background: #dbeafe;
+  border-bottom: 2rpx solid #bfdbfe;
+}
+
+.list-panel.theme-buddy .bt-head text {
+  color: #1e3a8a;
+}
+
+/* 搭子信息行：透明底 + 底部分割线（与 theme 面板的 venue-row 一致，去掉表格网格线） */
+.list-panel.theme-buddy .bt-row {
+  background: transparent;
+  border-bottom: 1rpx solid #bfdbfe;
+}
+
+.list-panel.theme-buddy .bt-row text {
+  border-right: none;
+  padding: 16rpx 10rpx;
+  font-size: 24rpx;
+  justify-content: flex-start;
+  text-align: left;
+  color: #1f2937;
+}
+
+.list-panel.theme-buddy .bt-row text:last-child {
+  border-right: none;
+}
+
+/* 分组填充色改为透明（分类信息由场地名称文字颜色区分，保持行样式统一） */
+.list-panel.theme-buddy .bt-row-free,
+.list-panel.theme-buddy .bt-row-training,
+.list-panel.theme-buddy .bt-row-custom {
+  background: transparent;
+}
+
+.list-panel.theme-buddy .bt-empty {
+  color: #64748b;
+  background: transparent;
+}
+
+/* ---------------- 管理员 ---------------- */
+
+/* 导航菜单里的管理员入口 */
+.nav-admin {
+  color: #dc2626;
+}
+
+/* 列表表头右侧：批量删除 + 关闭 */
+.list-head-right {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+}
+
+.admin-del-btn {
+  flex-shrink: 0;
+  margin-left: 18rpx;
+  padding: 4rpx 20rpx;
+  border-radius: 999rpx;
+  background: #fee2e2;
+  color: #dc2626;
+  font-size: 22rpx;
+  font-weight: 600;
+}
+
+/* 数据项第一行：复选框 + 删除按钮 */
+.row-check {
+  flex-shrink: 0;
+  margin-left: 16rpx;
+  width: 36rpx;
+  height: 36rpx;
+  border-radius: 50%;
+  border: 2rpx solid #cbd5e1;
+  color: transparent;
+  font-size: 22rpx;
+  line-height: 32rpx;
+  text-align: center;
+  box-sizing: border-box;
+}
+
+.row-check.on {
+  border-color: #ec4899;
+  background: #ec4899;
+  color: #ffffff;
+}
+
+.row-del {
+  flex-shrink: 0;
+  margin-left: 14rpx;
+  padding: 4rpx 16rpx;
+  border-radius: 999rpx;
+  background: #fee2e2;
+  color: #dc2626;
+  font-size: 22rpx;
+}
+
+/* 管理员登录框 */
+.admin-mask {
+  position: fixed;
+  left: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 300;
+  background: rgba(15, 23, 42, 0.5);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.admin-panel {
+  width: 560rpx;
+  padding: 40rpx 36rpx 30rpx;
+  border-radius: 24rpx;
+  background: #ffffff;
+}
+
+.admin-title {
+  display: block;
+  margin-bottom: 24rpx;
+  text-align: center;
+  font-size: 30rpx;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.admin-input {
+  height: 76rpx;
+  margin-bottom: 20rpx;
+  padding: 0 20rpx;
+  border-radius: 14rpx;
+  background: #f1f5f9;
+  font-size: 26rpx;
+  color: #0f172a;
+}
+
+.admin-actions {
+  display: flex;
+  margin-top: 8rpx;
+}
+
+.admin-act {
+  flex: 1;
+  margin: 0 10rpx;
+  height: 76rpx;
+  border-radius: 999rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 27rpx;
+  font-weight: 600;
+}
+
+.admin-act.ghost {
+  background: #f1f5f9;
+  color: #475569;
+}
+
+.admin-act.primary {
+  background: #ec4899;
+  color: #ffffff;
+}
+
+/* 用户注销页：昵称与警示文案 */
+.dereg-nick {
+  display: block;
+  margin-top: 4rpx;
+  font-size: 28rpx;
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.dereg-tip {
+  display: block;
+  margin: 14rpx 0 6rpx;
+  font-size: 24rpx;
+  line-height: 1.6;
+  color: #dc2626;
+}
+
+.admin-act.danger {
+  background: #dc2626;
+  color: #ffffff;
+}
+
+.list-empty {
+  padding: 60rpx 0;
+  text-align: center;
+  font-size: 24rpx;
+  color: #94a3b8;
+}
+
+/* ---------------- 底部 tab ---------------- */
+.tabbar {
+  flex-shrink: 0;
+  display: flex;
+  background: #ffffff;
+  border-top: 1rpx solid #eef2f6;
+  padding: 10rpx 0 calc(10rpx + env(safe-area-inset-bottom) / 2);
+}
+
+.tab {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 8rpx 0;
+}
+
+.tab-dot {
+  width: 18rpx;
+  height: 18rpx;
+  border-radius: 50%;
+  opacity: 0.35;
+  margin-bottom: 8rpx;
+  transition: all 0.2s;
+}
+
+.tab-label {
+  font-size: 23rpx;
+  color: #94a3b8;
+}
+
+.tab.active .tab-dot {
+  opacity: 1;
+  transform: scale(1.25);
+}
+
+.tab.active .tab-label {
+  color: #0f172a;
+  font-weight: 700;
+}
+
+/* ---------------- 场地搭子数量 / 速览 ---------------- */
+
+/* 列表行标题后的搭子数量角标（点击弹出简要信息） */
+.row-buddy-badge {
+  flex-shrink: 0;
+  margin-left: 12rpx;
+  padding: 2rpx 14rpx;
+  border-radius: 999rpx;
+  background: #fdf2f8;
+  color: #ec4899;
+  font-size: 20rpx;
+  font-weight: 600;
+}
+
+/* 搭子：接收到的信息数量数字 logo */
+.row-msg-badge {
+  flex-shrink: 0;
+  margin-left: 12rpx;
+  min-width: 36rpx;
+  height: 36rpx;
+  padding: 0 10rpx;
+  border-radius: 999rpx;
+  background: #ec4899;
+  color: #ffffff;
+  font-size: 22rpx;
+  font-weight: 600;
+  line-height: 36rpx;
+  text-align: center;
+}
+
+/* 含登录者发送的信息：闪烁提示 */
+.row-msg-badge.blink {
+  animation: msg-badge-blink 1s ease-in-out infinite;
+}
+
+@keyframes msg-badge-blink {
+  0%,
+  100% {
+    opacity: 1;
+    background: #ec4899;
+  }
+  50% {
+    opacity: 0.35;
+    background: #f9a8d4;
+  }
+}
+
+/* 球场 / 场馆位置框下方：点击重新选点提示 */
+.pos-hint {
+  display: block;
+  margin-top: 8rpx;
+  font-size: 20rpx;
+  color: #94a3b8;
+}
+
+/* ---------------- 游客注册提示页 ---------------- */
+
+.guest-tip {
+  position: fixed;
+  left: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 260;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.guest-tip-mask {
+  position: absolute;
+  left: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(15, 23, 42, 0.5);
+}
+
+.guest-tip-panel {
+  position: relative;
+  width: 78%;
+  padding: 44rpx 36rpx 32rpx;
+  border-radius: 24rpx;
+  background: #ffffff;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  box-shadow: 0 12rpx 40rpx rgba(15, 23, 42, 0.25);
+}
+
+.guest-tip-text {
+  font-size: 27rpx;
+  line-height: 42rpx;
+  color: #0f172a;
+  text-align: center;
+}
+
+/* 「注册账号」：单独一行，下划线超链接样式 */
+.guest-tip-link {
+  display: block;
+  margin-top: 30rpx;
+  font-size: 30rpx;
+  font-weight: 700;
+  color: #2563eb;
+  text-decoration: underline;
+  letter-spacing: 2rpx;
+}
+
+/* 「取消，继续使用游客身份」：另起一行，同样为超链接样式 */
+.guest-tip-cancel {
+  display: block;
+  margin-top: 26rpx;
+  font-size: 26rpx;
+  color: #64748b;
+  text-decoration: underline;
+}
+
+/* ---------------- 我的详情页 ---------------- */
+
+.profile-page-body {
+  padding: 20rpx 30rpx 40rpx;
+}
+
+.profile-page-top {
+  position: relative;
+  display: flex;
+  align-items: center;
+  padding: 20rpx 24rpx;
+  border-radius: 20rpx;
+  background: #f8fafc;
+}
+
+/* 管理员表单：昵称行右上角关闭按钮 */
+.profile-page-x {
+  position: absolute;
+  top: 8rpx;
+  right: 16rpx;
+  padding: 4rpx 10rpx;
+  font-size: 40rpx;
+  line-height: 1;
+  color: #64748b;
+}
+
+.profile-page-avatar {
+  flex-shrink: 0;
+  width: 120rpx;
+  height: 120rpx;
+  border-radius: 50%;
+  background: #e2e8f0;
+}
+
+.profile-page-avatar-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 44rpx;
+  font-weight: 700;
+  color: #64748b;
+}
+
+.profile-page-info {
+  flex: 1;
+  min-width: 0;
+  margin-left: 24rpx;
+}
+
+.profile-page-name {
+  display: block;
+  font-size: 32rpx;
+  font-weight: 700;
+  color: #0f172a;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.profile-page-intro {
+  display: block;
+  margin-top: 10rpx;
+  font-size: 24rpx;
+  color: #64748b;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* 管理员页：分组菜单（常规设置布局） */
+.admin-menu-group {
+  margin-top: 24rpx;
+  border: 1rpx solid #e2e8f0;
+  border-radius: 20rpx;
+  background: #ffffff;
+  overflow: hidden;
+}
+
+.admin-menu-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 28rpx 30rpx;
+  font-size: 28rpx;
+  color: #0f172a;
+  border-bottom: 1rpx solid #eef2f7;
+}
+
+.admin-menu-item:last-child {
+  border-bottom: none;
+}
+
+.admin-menu-item:active {
+  background: #f1f5f9;
+}
+
+.admin-menu-arrow {
+  font-size: 30rpx;
+  color: #cbd5e1;
+}
+
+.admin-menu-danger text:first-child {
+  color: #dc2626;
+}
+
+/* 用户管理：表格上方操作条 */
+.admin-user-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 24rpx 30rpx;
+  background: #f8fafc;
+  border-bottom: 1rpx solid #eef2f7;
+}
+
+.admin-user-count {
+  font-size: 24rpx;
+  color: #64748b;
+}
+
+.admin-user-del-all {
+  font-size: 26rpx;
+  font-weight: 600;
+  color: #dc2626;
+}
+
+/* 用户管理：用户列表行（勾选框 + 昵称） */
+.admin-user-row {
+  display: flex;
+  align-items: center;
+  padding: 24rpx 30rpx;
+  border-bottom: 1rpx solid #eef2f7;
+}
+
+.admin-user-check {
+  flex-shrink: 0;
+  width: 36rpx;
+  height: 36rpx;
+  margin-right: 20rpx;
+  border: 2rpx solid #cbd5e1;
+  border-radius: 8rpx;
+  font-size: 26rpx;
+  line-height: 32rpx;
+  text-align: center;
+  color: #ffffff;
+}
+
+.admin-user-check.on {
+  background: #2563eb;
+  border-color: #2563eb;
+}
+
+.admin-user-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 27rpx;
+  color: #334155;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.admin-user-empty {
+  padding: 30rpx 0;
+  text-align: center;
+  font-size: 24rpx;
+  color: #94a3b8;
+}
+
+.profile-page-logout {
+  margin-top: 30rpx;
+  padding: 20rpx 0;
+  border-radius: 999rpx;
+  background: #fee2e2;
+  color: #dc2626;
+  font-size: 28rpx;
+  font-weight: 600;
+  text-align: center;
+  letter-spacing: 2rpx;
+}
+
+/* 详情页搭子列表：表头「搭子昵称 / 约定时间」+ 数据行 + 「我找搭子」按钮 */
+.detail-buddy {
+  margin-top: 18rpx;
+  background: #f8fafc;
+  border-radius: 16rpx;
+  padding: 8rpx 20rpx 20rpx;
+}
+
+.detail-buddy-head,
+.detail-buddy-row {
+  display: flex;
+  align-items: center;
+  padding: 12rpx 0;
+}
+
+.detail-buddy-head {
+  border-bottom: 2rpx solid #e2e8f0;
+  font-size: 22rpx;
+  font-weight: 600;
+  color: #94a3b8;
+}
+
+.detail-buddy-row {
+  border-bottom: 1rpx solid #eef2f6;
+}
+
+.detail-buddy-col.name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.detail-buddy-col.meet {
+  flex-shrink: 0;
+  margin-left: 24rpx;
+  color: #ec4899;
+  font-weight: 600;
+}
+
+.detail-buddy-row .detail-buddy-col.name {
+  color: #0f172a;
+  font-size: 24rpx;
+}
+
+.detail-buddy-row .detail-buddy-col.meet {
+  font-size: 22rpx;
+}
+
+.detail-buddy-empty {
+  padding: 20rpx 0 8rpx;
+  font-size: 22rpx;
+  color: #94a3b8;
+}
+
+.detail-buddy-add {
+  margin-top: 18rpx;
+  padding: 16rpx 0;
+  border-radius: 999rpx;
+  background: #ec4899;
+  color: #ffffff;
+  font-size: 26rpx;
+  font-weight: 600;
+  text-align: center;
+  letter-spacing: 2rpx;
+}
+
+/* 搭子速览弹层：点「N个搭子」按约定时间先后显示简要信息 */
+.buddy-peek {
+  position: fixed;
+  left: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 250;
+  display: flex;
+  align-items: flex-end;
+}
+
+.buddy-peek-mask {
+  position: absolute;
+  left: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(15, 23, 42, 0.5);
+}
+
+.buddy-peek-panel {
+  position: relative;
+  width: 100%;
+  max-height: 60vh;
+  background: #ffffff;
+  border-radius: 28rpx 28rpx 0 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.buddy-peek-head {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 24rpx 28rpx 12rpx;
+}
+
+.buddy-peek-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 28rpx;
+  font-weight: 600;
+  color: #0f172a;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.buddy-peek-close {
+  flex-shrink: 0;
+  margin-left: 20rpx;
+  width: 48rpx;
+  height: 48rpx;
+  border-radius: 50%;
+  background: rgba(15, 23, 42, 0.45);
+  color: #ffffff;
+  font-size: 32rpx;
+  line-height: 46rpx;
+  text-align: center;
+}
+
+.buddy-peek-body {
+  max-height: 50vh;
+  padding: 8rpx 28rpx 40rpx;
+  box-sizing: border-box;
+}
+
+/* 速览条目：昵称 + 性别 + 约定时间（按约定时间先后排序），点条目进详情 */
+.peek-item {
+  padding: 18rpx 20rpx;
+  margin-bottom: 12rpx;
+  border-radius: 16rpx;
+  background: #f8fafc;
+}
+
+.peek-line {
+  display: flex;
+  align-items: center;
+}
+
+.peek-name {
+  flex-shrink: 0;
+  font-size: 26rpx;
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.peek-gender {
+  flex-shrink: 0;
+  margin-left: 12rpx;
+  padding: 2rpx 12rpx;
+  border-radius: 999rpx;
+  background: #eef2f7;
+  color: #64748b;
+  font-size: 20rpx;
+}
+
+.peek-meet {
+  flex: 1;
+  min-width: 0;
+  margin-left: 12rpx;
+  font-size: 22rpx;
+  font-weight: 600;
+  color: #ec4899;
+  text-align: right;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.peek-sub {
+  display: block;
+  margin-top: 6rpx;
+  font-size: 22rpx;
+  color: #64748b;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* ---------------- 约定位置二级列表表单（免费球场=绿 / 训练场馆=红） ---------------- */
+/* 居中卡片：高度自适应内容，超出约一屏（80vh）时列表区滚动 */
+.loc-sheet-mask {
+  position: fixed;
+  left: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 1200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 48rpx;
+  box-sizing: border-box;
+  background: rgba(15, 23, 42, 0.45);
+}
+
+.loc-sheet {
+  width: 100%;
+  max-height: 80vh;
+  display: flex;
+  flex-direction: column;
+  border-radius: 12rpx;
+  overflow: hidden;
+  background: #ffffff;
+  box-shadow: 0 12rpx 48rpx rgba(15, 23, 42, 0.3);
+}
+
+/* 表头 + 下方粗线：免费球场绿 / 训练场馆红 */
+.loc-sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 24rpx 28rpx;
+}
+
+.loc-sheet.court .loc-sheet-head {
+  background: #3ec06d;
+  border-bottom: 8rpx solid #14532d;
+}
+
+.loc-sheet.venue .loc-sheet-head {
+  background: #c53f3f;
+  border-bottom: 8rpx solid #7f1d1d;
+}
+
+.loc-sheet-title {
+  font-size: 34rpx;
+  font-weight: 800;
+  color: #ffffff;
+  letter-spacing: 2rpx;
+}
+
+.loc-sheet-close {
+  width: 48rpx;
+  height: 48rpx;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.22);
+  font-size: 34rpx;
+  line-height: 46rpx;
+  text-align: center;
+  color: #ffffff;
+}
+
+.loc-sheet-body {
+  /* scroll-view 需要确定高度才能滚动：父容器只有 max-height（高度自适应）时
+     flex:1 不会给 scroll-view 分配高度，条目超出会被裁掉且无法滚动 ——
+     因此给条目区固定高度 = 弹层上限 80vh - 表头高度（约 110rpx），超出部分内部滚动 */
+  height: calc(80vh - 110rpx);
+  padding: 0;
+}
+
+/* 数据行：与主菜单列表一致——透明底 / 隔行色带、行间一条分割线、通栏无边框 */
+.loc-sheet-row {
+  display: flex;
+  flex-direction: column;
+  padding: 18rpx 28rpx;
+  background: transparent;
+  border: none;
+  border-bottom: 1rpx solid #e2e8f0;
+  border-radius: 0;
+}
+
+/* 免费球场：淡绿底色 + 浅绿分割线，隔行浅绿 */
+.loc-sheet.court .loc-sheet-body {
+  background: #f0fdf4;
+}
+
+.loc-sheet.court .loc-sheet-row {
+  border-bottom-color: #bbf7d0;
+}
+
+.loc-sheet.court .loc-sheet-row.stripe {
+  background: #dcfce7;
+}
+
+.loc-sheet.court .loc-sheet-row.active {
+  background: #bbf7d0;
+}
+
+/* 训练场馆：淡红底色 + 浅红分割线，隔行浅红 */
+.loc-sheet.venue .loc-sheet-body {
+  background: #fef2f2;
+}
+
+.loc-sheet.venue .loc-sheet-row {
+  border-bottom-color: #fecaca;
+}
+
+.loc-sheet.venue .loc-sheet-row.stripe {
+  background: #fee2e2;
+}
+
+.loc-sheet.venue .loc-sheet-row.active {
+  background: #fecaca;
+}
+
+.loc-sheet-row-name {
+  font-size: 28rpx;
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.loc-sheet-row-sub {
+  margin-top: 6rpx;
+  font-size: 22rpx;
+  color: #64748b;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.loc-sheet-empty {
+  padding: 48rpx 0;
+  text-align: center;
+  font-size: 24rpx;
+  color: #94a3b8;
+}
+
+

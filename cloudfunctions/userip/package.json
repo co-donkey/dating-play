@@ -1,0 +1,9 @@
+{
+  "name": "userip",
+  "version": "1.0.0",
+  "description": "返回调用者公网 IP：用户登录时写入 user 表登录记录",
+  "main": "index.js",
+  "dependencies": {
+    "wx-server-sdk": "~2.6.3"
+  }
+}

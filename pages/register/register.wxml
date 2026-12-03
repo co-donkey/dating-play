@@ -1,0 +1,56 @@
+<view class="page">
+  <!-- 昵称 -->
+  <view class="card">
+    <text class="card-title">昵称</text>
+    <input
+      class="nick-input"
+      value="{{nickname}}"
+      bindinput="onNick"
+      placeholder="必填，2–16 个字符，如：小雨"
+      maxlength="16"
+    />
+    <text class="nick-tip" wx:if="{{nickTip}}">{{nickTip}}</text>
+    <text class="nick-tip ok" wx:elif="{{nickname.length >= 2}}">该昵称可用</text>
+  </view>
+
+  <!-- 头像：内置男 / 女 / 神秘 logo，或上传图片 -->
+  <view class="card">
+    <text class="card-title">头像（必选）</text>
+    <view class="preset-row">
+      <view
+        class="preset-item {{avatar === item.src ? 'active' : ''}}"
+        wx:for="{{presets}}"
+        wx:key="key"
+        data-key="{{item.key}}"
+        bindtap="selectPreset"
+      >
+        <image class="preset-img" src="{{item.src}}" mode="aspectFill" />
+        <text class="preset-label">{{item.label}}</text>
+      </view>
+
+      <view class="preset-item {{avatar && avatar.indexOf('/assets/avatar-') === -1 ? 'active' : ''}}" bindtap="chooseAvatar">
+        <view class="upload-box">
+          <image wx:if="{{avatar && avatar.indexOf('/assets/avatar-') === -1}}" class="upload-img" src="{{avatar}}" mode="aspectFill" />
+          <text wx:else class="upload-plus">＋</text>
+        </view>
+        <text class="preset-label">上传图片</text>
+      </view>
+    </view>
+    <text class="card-tip">选择男 / 女头像后，地图上的搭子人物 logo 会显示对应样式；「神秘」与上传图片显示黑色人物轮廓</text>
+  </view>
+
+  <!-- 个人简介 -->
+  <view class="card">
+    <text class="card-title">个人简介</text>
+    <textarea
+      class="intro-area"
+      value="{{intro}}"
+      bindinput="onIntro"
+      placeholder="水平、擅长位置、常打时间等（选填）"
+      maxlength="200"
+    ></textarea>
+  </view>
+
+  <view class="btn primary" bindtap="save">{{isNew ? '完成注册' : '保存修改'}}</view>
+  <text class="foot-tip">注册后，「等搭子来」描述页将自动填入以上资料，可随时修改</text>
+</view>
