@@ -28,6 +28,12 @@ const FORM_MARKER_ID = 9995
 const LOCATED_SCALE = 16
 /** 列表为空时地图自动缩放参考的距离（仅用于比例尺，不再限制显示范围） */
 const FREE_RADIUS = 10000
+/** 首屏与地图同时加载的中心附近场馆 / 搭子数量 */
+const INITIAL_LOAD = 50
+/** 后续每批渐进补齐的数量 */
+const LOAD_STEP = 50
+/** 每批之间的间隔（ms）：给地图渲染留时间，避免一次性 setData 大量 marker 卡顿 */
+const LOAD_INTERVAL = 120
 /** 单击/双击判定间隔（ms） */
 const TAP_INTERVAL = 300
 /** 三个菜单对应的添加入口文案 */
@@ -223,6 +229,10 @@ Page({
     // 地图上方说明：进入时无活动菜单，故为空；点菜单后显示该菜单内容说明
     hint: '',
     list: [],
+    // 渐进加载：已显示数量 / 目标总数 / 是否仍在补齐
+    loadedCount: 0,
+    loadTarget: 0,
+    loadingMore: false,
     markers: [],
     polyline: [],
     mapCenter: { latitude: CITY.latitude, longitude: CITY.longitude },
@@ -246,6 +256,12 @@ Page({
     this.routeDest = null // 当前路线终点
     this.selectedVenue = null // 当前详情面板的场地
     this._splashHidden = false
+    // 渐进加载运行时状态（首屏 50 条，随后分批补齐）
+    this._fullList = [] // 当前分类 / 城市 / 中心点下的全量有序数据
+    this._buddyOverviewVenues = [] // 搭子页地图概览要显示的同城场馆
+    this._loadCursor = 0 // 全量列表中已写入 data.list 的位置
+    this._shownCount = 0 // 已显示数量（列表 + 地图标记共用）
+    this._loadTimer = null
     // 初次进入小程序：先把管理员状态置空（管理员需每次重新登录）；
     // 上次以管理员身份退出时残留的 admin 登录资料一并清除
     try {
@@ -287,7 +303,11 @@ Page({
       })
     }
     // 启动即同步一次：推送本地新增 → 拉取远端搭子 / 留言合并到本地
-    cloudSync.syncAll().catch(() => {})
+    // 同步完成后主动刷新一次，避免 onSynced 回调尚未注册时拉取结果不渲染
+    cloudSync.syncAll().then(() => {
+      this._refreshList()
+      this._syncMarkers()
+    }).catch(() => {})
     // 欢迎封面停留 2 秒，期间后台定位所在城市
    // this._startSplash()
   },
@@ -312,6 +332,7 @@ Page({
   onUnload() {
     // 页面卸载（退出小程序）：补记本次登录会话的退出时间到云端 user 表
     cloudSync.userLogout().catch(() => {})
+    this._clearLoadTimer()
     if (this._expireTimer) clearInterval(this._expireTimer)
     this._expireTimer = null
     this._stopMeetTimer()
@@ -875,12 +896,29 @@ Page({
     return city ? city.name : null
   },
 
-  /** 构建列表 + 空态文案，并刷新标记 */
+  /**
+   * 构建列表 + 空态文案，并刷新标记。
+   * 渐进加载：首屏只放中心附近 INITIAL_LOAD 条（与地图同时出现），
+   * 剩余数据在后台按 LOAD_STEP 分批补齐，避免一次性 setData 大量 marker 卡顿。
+   */
   _applyList(key) {
     const cityName = this._resolveCity()
-    const list = this._buildList(key, cityName)
+    const full = this._buildList(key, cityName)
+    // 搭子页地图概览还要叠加同城场馆，一起纳入渐进计数
+    this._buddyOverviewVenues = key === 'buddy' ? this._collectOverviewVenues(cityName) : []
+    const target = Math.max(full.length, this._buddyOverviewVenues.length)
+    const first = full.slice(0, INITIAL_LOAD)
+    const shown = Math.min(INITIAL_LOAD, target)
+    // 数据变更 / 切分类 / 地图移动：取消上一轮补齐，从新数据重新开始
+    this._clearLoadTimer()
+    this._fullList = full
+    this._loadCursor = first.length
+    this._shownCount = shown
     this.setData({
-      list,
+      list: first,
+      loadedCount: shown,
+      loadTarget: target,
+      loadingMore: shown < target,
       cityName: cityName || '',
       addLabel: ADD_LABEL[key] || '添加',
       // 说明信息只在菜单列表 / 表单打开时显示
@@ -898,6 +936,63 @@ Page({
         .catch(() => {})
     }
     this._syncMarkers()
+    // 首屏渲染完成后再分批补齐剩余数据
+    if (shown < target) this._scheduleNextBatch()
+  },
+
+  /** 取消尚未完成的渐进加载 */
+  _clearLoadTimer() {
+    if (this._loadTimer) {
+      clearTimeout(this._loadTimer)
+      this._loadTimer = null
+    }
+  },
+
+  /**
+   * 搭子页地图概览的同城场馆（同城 + 未取消，按中心点距离由近到远）。
+   * 与 _appendBuddyOverview 共用，保证列表筛选与地图标记一致。
+   */
+  _collectOverviewVenues(cityName) {
+    const moves = this._venueMoves()
+    const hidden = this._venueHidden()
+    const center = this._centerPoint()
+    return VENUES.concat(table.allVenues())
+      .filter((v) => {
+        if (v.category !== 'free' && v.category !== 'training') return false
+        if (hidden[v.id]) return false
+        const vCity = this._venueCity(v)
+        return cityName ? vCity === cityName : vCity === ''
+      })
+      .map((v) => {
+        const base = moves[v.id] ? Object.assign({}, v, moves[v.id]) : v
+        return Object.assign({}, base, { distance: metersBetween(center, base) })
+      })
+      .sort((a, b) => a.distance - b.distance)
+  },
+
+  /** 分批补齐剩余场馆 / 搭子：每批 setData 后重绘标记 */
+  _scheduleNextBatch() {
+    if (this._loadTimer) return
+    const full = this._fullList || []
+    const target = Math.max(full.length, (this._buddyOverviewVenues || []).length)
+    if (this._shownCount >= target) {
+      this.setData({ loadingMore: false })
+      return
+    }
+    this._loadTimer = setTimeout(() => {
+      this._loadTimer = null
+      this._shownCount = Math.min(this._shownCount + LOAD_STEP, target)
+      const next = full.slice(this._loadCursor, this._loadCursor + LOAD_STEP)
+      this._loadCursor += next.length
+      const patch = {
+        loadedCount: this._shownCount,
+        loadingMore: this._shownCount < target
+      }
+      if (next.length) patch.list = this.data.list.concat(next)
+      this.setData(patch)
+      this._syncMarkers()
+      if (this._shownCount < target) this._scheduleNextBatch()
+    }, LOAD_INTERVAL)
   },
 
   /** 日期 → YYYY-MM-DD */
@@ -1145,6 +1240,17 @@ Page({
     return city + '同城 · 由近到远 · 长按地图任意点弹出添加菜单 · 长按地标查看详情'
   },
 
+  /** 场地所属城市：优先 city 字段；云端批量导入无 city 时按坐标匹配最近收录城市 */
+  _venueCity(v) {
+    if (!v) return ''
+    if (v.city !== undefined && v.city !== null && String(v.city).trim()) return v.city
+    if (v.latitude && v.longitude) {
+      const m = matchCity({ latitude: Number(v.latitude), longitude: Number(v.longitude) })
+      if (m) return m.name
+    }
+    return v.city === undefined ? CITY.name : ''
+  },
+
   /**
    * 按分类构建列表：
    * 免费球场 / 训练场馆 / 附近搭子 → 均只显示与地图选点同城的数据
@@ -1185,7 +1291,7 @@ Page({
       .filter((v) => v.category === key)
       .filter((v) => !hidden[v.id]) // 已取消的搭子不再显示
       .filter((v) => {
-        const vCity = v.city === undefined ? CITY.name : v.city
+        const vCity = this._venueCity(v)
         // 已收录城市：只显示同城；未收录城市：只显示在该区域添加的记录
         return city !== '' ? vCity === city : vCity === ''
       })
@@ -1201,8 +1307,6 @@ Page({
         const remarkOwner = sepIdx >= 0 ? remark.slice(0, sepIdx).trim() : ''
         const remarkMine = key !== 'buddy' && !!nick && !!remarkOwner && remarkOwner === nick
         if (remarkMine) remark = '我' + remark.slice(sepIdx)
-        tt = mine ? (base.address && base.address !== '未填写地址' ? base.address : '未设置约定位置') : base.subtitle
-        console.log('subtitle0', tt,'address',base.address,'subtitle',base.subtitle )
         return Object.assign({}, base, {
           distance: d,
           distanceText: formatDistance(d),
@@ -1284,26 +1388,23 @@ Page({
   },
 
   /**
-   * 「附近搭子」焦点模式的地图标注：
-   * 1. 所有同城球场 / 场馆地标常亮；
+   * 「附近搭子」焦点模式的地图标注（随渐进加载逐步补齐）：
+   * 1. 已加载的同城球场 / 场馆地标常亮；
    * 2. 有搭子的场地：地标图标与「搭子数量 logo」交替闪烁；
    * 3. 不在球场 / 场馆上的搭子：在其实际位置闪烁人物 logo
    */
   _appendBuddyOverview(markers) {
     const on = !!this._blinkOn
-    const cityName = this._resolveCity()
-     const hidden = this._venueHidden()
-    // 同城球场 / 场馆（与列表同一套过滤：同城 + 未被取消）
-    const venues = VENUES.concat(table.allVenues()).filter((v) => {
-      if (v.category !== 'free' && v.category !== 'training') return false
-      if (hidden[v.id]) return false
-      const vCity = v.city === undefined ? CITY.name : v.city
-      return cityName ? vCity === cityName : vCity === ''
-    })
-    const counts = this._buddyCountMap()
+    const all = this._buddyOverviewVenues || []
+    // 归属判定用全量场馆，避免尚未加载到的场馆被误判为「自定位置」
     const venueIds = {}
-    venues.forEach((v, i) => {
+    all.forEach((v) => {
       venueIds[v.id] = true
+    })
+    // 渐进显示：只渲染已加载的前 loadedCount 个场馆
+    const venues = all.slice(0, this.data.loadedCount || all.length)
+    const counts = this._buddyCountMap()
+    venues.forEach((v, i) => {
       const base = {
         latitude: v.latitude,
         longitude: v.longitude,
@@ -1314,7 +1415,7 @@ Page({
       if (!count) {
         // 无搭子：地标常亮
         markers.push(Object.assign(base, {
-          id: 8000 + i,
+          id: 20000 + i,
           iconPath: this._markerIcon(v),
           width: 30,
           height: 30,
@@ -1324,14 +1425,14 @@ Page({
       }
       // 有搭子：地标与数量 logo 交替闪烁（相位互补）
       markers.push(Object.assign(base, {
-        id: 8000 + i,
+        id: 20000 + i,
         iconPath: this._markerIcon(v),
         width: 30,
         height: 30,
         alpha: on ? 1 : 0
       }))
       markers.push(Object.assign({}, base, {
-        id: 9000 + i,
+        id: 30000 + i,
         iconPath: ICON.buddy,
         width: 30,
         height: 30,
@@ -1349,7 +1450,7 @@ Page({
       }))
     })
     // 不在球场 / 场馆上的搭子：在实际位置闪烁人物 logo
-    let loneId = 7000
+    let loneId = 40000
     this.data.list.forEach((v) => {
       if (v.category !== 'buddy') return
       if (v.locId && venueIds[v.locId]) return // 已计入场地数量，由场地交替闪烁
@@ -1478,7 +1579,8 @@ Page({
   _fitToList() {
     if (!this.mapCtx) return
     const center = this._centerPoint()
-    const list = this.data.list
+    // 比例尺按全量数据统计，避免首屏只加载 50 条时视野被缩得过小
+    const list = this._fullList || this.data.list
     const max = list.reduce((m, v) => Math.max(m, metersBetween(center, v)), 0)
     const scale = list.length ? this._scaleFor(max) : this._scaleFor(FREE_RADIUS)
     this._ignoreRegion()
@@ -2494,7 +2596,7 @@ Page({
   _sameCityBuddy(v) {
     if (!v) return false
     const myCity = this.data.cityName || (this.startCity && this.startCity.name) || CITY.name
-    const vCity = !v.city ? CITY.name : v.city
+    const vCity = this._venueCity(v) || CITY.name
     return vCity === myCity
   },
 
@@ -2591,7 +2693,7 @@ Page({
     let bestD = 100
     VENUES.concat(table.allVenues()).forEach((v) => {
       if (v.category !== 'free' && v.category !== 'training') return
-      const vCity = v.city === undefined ? CITY.name : v.city
+      const vCity = this._venueCity(v)
       if (cityName ? vCity !== cityName : vCity !== '') return
       const d = metersBetween(point, v)
       if (d < bestD) {

@@ -304,8 +304,24 @@ function isValidDoc(d) {
 async function pullRecords() {
   if (!ready()) return null
   try {
-    const res = await db().collection('buddy_records').limit(1000).get()
-    return (res.data || []).map((d) => Object.assign({}, d, { id: d._id }))
+    // 小程序端单次 get 最多返回 20 条（limit(1000) 会被截断），必须分页拉取
+    const PAGE = 20
+    const all = []
+    let skip = 0
+    while (skip < 2000) {
+      const res = await db()
+        .collection('buddy_records')
+        .orderBy('_id', 'asc')
+        .skip(skip)
+        .limit(PAGE)
+        .get()
+      const data = res.data || []
+      all.push.apply(all, data)
+      if (data.length < PAGE) break
+      skip += PAGE
+    }
+    cloudLog('拉取 buddy_records 完成：' + all.length + ' 条')
+    return all.map((d) => Object.assign({}, d, { id: d._id }))
   } catch (e) {
     cloudLog('拉取 buddy_records 失败：' + (e && e.errMsg ? e.errMsg : e && e.message), e)
     return null
@@ -646,8 +662,23 @@ async function pushMsg(msg) {
 async function pullMsgs() {
   if (!ready()) return null
   try {
-    const res = await db().collection('messages').limit(1000).get()
-    return (res.data || []).map((d) => Object.assign({}, d, { id: d._id }))
+    // 与记录一致：小程序端单次 get 上限 20 条，分页拉取全部留言
+    const PAGE = 20
+    const all = []
+    let skip = 0
+    while (skip < 2000) {
+      const res = await db()
+        .collection('messages')
+        .orderBy('_id', 'asc')
+        .skip(skip)
+        .limit(PAGE)
+        .get()
+      const data = res.data || []
+      all.push.apply(all, data)
+      if (data.length < PAGE) break
+      skip += PAGE
+    }
+    return all.map((d) => Object.assign({}, d, { id: d._id }))
   } catch (e) {
     cloudLog('拉取 messages 失败：' + (e && e.errMsg ? e.errMsg : e && e.message), e)
     return null

@@ -100,7 +100,6 @@ function toVenue(row) {
     media.push({ type: 'image', url, title: '上传图片 ' + (i + 1), bg: style.bg })
   })
   //if (!media.length) media.push({ type: 'image', url: '', title: '地图选点位置', bg: style.bg })
-  console.log('row',row.subtitle)
   return {
     id: row.id,
     category: row.category,
@@ -161,7 +160,6 @@ function allVenues() {
   Object.keys(TABLES).forEach((category) => {
     rows(category).forEach((row) => {
       out.push(toVenue(Object.assign({ category }, row)))
-      console.log('allrow',row.subtitle)
     })
   })
   cache = out

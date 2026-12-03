@@ -75,7 +75,8 @@
       <view class="splash-brand">
         <view class="splash-brand-mark">
           <text class="splash-brand-zero">约</text>
-          <text class="splash-brand-unit">球</text>
+          <image class = "splash-avatar" src="/assets/ppq.jpg" mode="aspectFill"></image>
+          <!-- <text class="splash-brand-unit">球</text> -->
         </view>
         <text class="splash-brand-name">么</text>
       </view>
@@ -93,34 +94,35 @@
           <view class="splash-feature-icon feature-free">
             <view class="fi-pin"></view>
           </view>
-          <text class="splash-feature-title">when</text>
-          <text class="splash-feature-desc">什么时候打</text>
+           <text class="splash-feature-title">when</text>
+          <text class="splash-feature-desc">哪一天几点几分</text>
         </view>
         <view class="splash-feature">
           <view class="splash-feature-icon feature-buddy">
             <view class="fi-person"></view>
             <view class="fi-person"></view>
           </view>
+
           <text class="splash-feature-title">where</text>
-          <text class="splash-feature-desc">在哪里打</text>
+          <text class="splash-feature-desc">哪个球场</text>
         </view>
         <view class="splash-feature">
           <view class="splash-feature-icon feature-training">
             <view class="fi-hoop"></view>
           </view>
           <text class="splash-feature-title">who</text>
-          <text class="splash-feature-desc">跟谁打</text>
+          <text class="splash-feature-desc">哪个球友</text>
         </view>
         <view class="splash-feature">
           <view class="splash-feature-icon feature-mark">
             <view class="fi-plus"></view>
           </view>
           <text class="splash-feature-title">what</text>
-          <text class="splash-feature-desc">找什么样的搭子</text>
+          <text class="splash-feature-desc">哪种水平的搭子</text>
         </view>
       </view>
 
-      <!-- 头像 / 注册入口 -->
+      <!-- 头像 / 注册入口 + 状态提示：紧跟功能区，不再沉底 -->
       <view class="splash-avatar-wrap" bindtap="onAvatarTap">
         <image
           wx:if="{{profileAvatar}}"
@@ -132,8 +134,9 @@
           <text class="splash-avatar-plus">点击注册</text>
         </view>
       </view>
-
-      <text class="splash-tip" wx:if="{{splashTip}}">{{splashTip}}</text>
+      <text class="splash-user-name" wx:if="{{hasProfile}}">{{profileName}}</text>
+      <!-- <text class="splash-tip" wx:if="{{!splashCity && splashTip}}">{{splashTip}}</text>
+      <text class="splash-tip" wx:else>{{hasProfile ? '已登录，可直接进入' : '注册后解锁全部功能'}}</text> -->
 
       <!-- 进入按钮：已注册直接进入；未注册走游客进入 -->
       <view class="splash-enter" bindtap="onEnterTap">
@@ -141,7 +144,7 @@
       </view>
       <!-- 副文案：已注册强调「继续找搭子」，未注册降低注册门槛 -->
       <text class="splash-enter-sub" wx:if="{{hasProfile}}">继续查看附近球场与搭子</text>
-      <text class="splash-enter-sub" wx:else>免注册 · 游客也能先逛逛</text>
+      <text class="splash-enter-sub" wx:else>游客 · 只能约当天</text>
     </view>
   </view>
 
@@ -313,6 +316,7 @@
         </view>
       </view>
       <view class="bt-empty" wx:if="{{!buddySections.length}}">三个月内暂无搭子记录</view>
+      <view class="list-loading" wx:if="{{loadingMore}}">正在加载更多 · {{loadedCount}}/{{loadTarget}}</view>
       <view class="list-bottom-space"></view>
     </scroll-view>
 
@@ -377,6 +381,7 @@
         </view>
       </view>
       <view class="list-empty" wx:if="{{!list.length}}">附近暂无数据，点下方 ＋ 选点添加</view>
+      <view class="list-loading" wx:if="{{loadingMore}}">正在加载更多 · {{loadedCount}}/{{loadTarget}}</view>
       <view class="list-bottom-space"></view>
     </scroll-view>
 
