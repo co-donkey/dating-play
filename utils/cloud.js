@@ -2,18 +2,20 @@
  * 微信云开发数据层：把本地搭子信息 / 留言 / 上传的音视频等保存到远端微信云服务器
  *
  * 云数据库集合（数据表）：
- *   buddy_records —— 搭子 / 免费球场 / 训练场馆三张表的运行时新增记录（_id = 本地记录 id）
- *   messages      —— 搭子留言（_id = 留言 id）
- *   sync_flags    —— 多客户端同步标志：doc 'db' = { rev: 自增版本号, at: 最近更改时间 }
- *                    （权限需设为「所有用户可读写」，仅存一个数字，多端据此感知云端有更改）
- *   admin_config  —— 后端管理员配置：
- *                     doc 'password' = { value: '123' }（管理员密码，缺省 123）
- *                     doc 'openids'  = { list: [...] }（已登录过云端的管理员 openid）
+ *   free_records     —— 免费球场（free）运行时新增记录（_id = 本地记录 id）
+ *   training_records —— 训练场馆（training）运行时新增记录
+ *   buddy_records    —— 搭子（buddy）运行时新增记录
+ *   messages         —— 搭子留言（_id = 留言 id）
+ *   sync_flags       —— 多客户端同步标志：doc 'db' = { rev: 自增版本号, at: 最近更改时间 }
+ *                        （权限需设为「所有用户可读写」，仅存一个数字，多端据此感知云端有更改）
+ *   admin_config     —— 后端管理员配置：
+ *                        doc 'password' = { value: '123' }（管理员密码，缺省 123）
+ *                        doc 'openids'  = { list: [...] }（已登录过云端的管理员 openid）
  * 云存储：头像 / 语音 / 视频 / 照片等媒体文件（fileID 可直接用于 image / video / audio 组件）
  *
  * 集合权限（云开发控制台手动设置）：
- *   buddy_records / messages：「所有用户可读，仅创建者可写」—— 本人可读写 / 标记无效自己的记录，
- *   别人的记录只能读；admin_config 仅由云函数（服务端）读写。
+ *   free_records / training_records / buddy_records / messages：「所有用户可读，仅创建者可写」
+ *   —— 本人可读写 / 标记无效自己的记录，别人的记录只能读；admin_config 仅由云函数（服务端）读写。
  *
  * 无效数据（历史数据）策略：
  *   普通用户的删除 / 不找了 / 数据过期 → 云端只打 isHistory 标记（保留数据，不硬删除）；
@@ -35,6 +37,27 @@ const tableMod = require('./table')
 
 /** 三张数据表的本地缓存 key（与 data/table-*.js 的 storageKey 一致） */
 const TABLE_KEYS = ['table_free', 'table_training', 'table_buddy']
+
+/** 三类运行期记录分别写入的云端集合 */
+const COL_FREE = 'free_records'
+const COL_TRAINING = 'training_records'
+const COL_BUDDY = 'buddy_records'
+const RECORD_COLLECTIONS = { free: COL_FREE, training: COL_TRAINING, buddy: COL_BUDDY }
+
+/** 从记录内容或 id（u-<category>-...）推断分类 */
+function recordCategory(row) {
+  if (row && (row.category === 'free' || row.category === 'training' || row.category === 'buddy')) {
+    return row.category
+  }
+  const m = row && String(row.id || '').match(/^u-(free|training|buddy)-/)
+  return m ? m[1] : 'buddy'
+}
+
+/** 分类对应的云端集合 */
+function recordCollection(category) {
+  return RECORD_COLLECTIONS[category] || COL_BUDDY
+}
+
 /** 留言本地缓存 key（与 pages/index/index.js 的 MSG_KEY 一致） */
 const MSG_KEY = 'buddy_messages'
 /**
@@ -280,10 +303,11 @@ async function pushRecord(row) {
   try {
     const data = await uploadRowMedia(row)
     data.cloudSynced = true
-    await db().collection('buddy_records').doc(row.id).set({ data })
+    const col = recordCollection(recordCategory(row))
+    await db().collection(col).doc(row.id).set({ data })
     // 同步过程内部不再 markDirty / 抬远端 rev（避免同步自身触发下一轮同步形成循环）；
     // 其他端的通知由 syncAll 成功后统一 bump 一次
-    cloudLog('记录已写入云端 buddy_records：' + row.id, row.category)
+    cloudLog('记录已写入云端 ' + col + '：' + row.id, row.category)
     return true
   } catch (e) {
     cloudLog('记录推送失败（' + row.id + '）：' + (e && e.errMsg ? e.errMsg : e && e.message), e)
@@ -299,70 +323,112 @@ function isValidDoc(d) {
   return true
 }
 
-/** 拉取云端全部记录（含历史标记，供多端删除同步；新增合并时再按有效性过滤）。
- * 拉取失败返回 null（调用方跳过合并，绝不能当作"远端为空"误删本地已同步数据） */
-async function pullRecords() {
-  if (!ready()) return null
+/**
+ * 分页拉取整个集合：小程序端单次 get 上限 20 条。
+ * 先取第一页：数据少时一次请求即结束；数据多时按 8 页并发推进，
+ * 1800 条记录的网络往返由 90 轮压缩到约 12 轮。
+ * 拉取失败返回 null（调用方跳过合并，绝不能当作"远端为空"误删本地已同步数据）。
+ */
+async function pullAll(collectionName) {
+  const PAGE = 20
+  const CONCURRENCY = 8
+  const MAX = 2000
+  const all = []
+  const query = (s) =>
+    db().collection(collectionName).orderBy('_id', 'asc').skip(s).limit(PAGE).get()
   try {
-    // 小程序端单次 get 最多返回 20 条（limit(1000) 会被截断），必须分页拉取
-    const PAGE = 20
-    const all = []
-    let skip = 0
-    while (skip < 2000) {
-      const res = await db()
-        .collection('buddy_records')
-        .orderBy('_id', 'asc')
-        .skip(skip)
-        .limit(PAGE)
-        .get()
-      const data = res.data || []
-      all.push.apply(all, data)
-      if (data.length < PAGE) break
-      skip += PAGE
+    const first = await query(0)
+    const firstData = (first && first.data) || []
+    all.push.apply(all, firstData)
+    if (firstData.length < PAGE) return all.map((d) => Object.assign({}, d, { id: d._id }))
+    let skip = PAGE
+    while (skip < MAX) {
+      const skips = []
+      for (let i = 0; i < CONCURRENCY && skip + i * PAGE < MAX; i++) skips.push(skip + i * PAGE)
+      const batches = await Promise.all(skips.map(query))
+      let short = false
+      batches.forEach((res) => {
+        const data = (res && res.data) || []
+        all.push.apply(all, data)
+        if (data.length < PAGE) short = true
+      })
+      if (short) break
+      skip += CONCURRENCY * PAGE
     }
-    cloudLog('拉取 buddy_records 完成：' + all.length + ' 条')
     return all.map((d) => Object.assign({}, d, { id: d._id }))
   } catch (e) {
-    cloudLog('拉取 buddy_records 失败：' + (e && e.errMsg ? e.errMsg : e && e.message), e)
+    cloudLog('拉取 ' + collectionName + ' 失败：' + (e && e.errMsg ? e.errMsg : e && e.message), e)
     return null
   }
 }
 
+/** 拉取云端全部记录（含历史标记，供多端删除同步；新增合并时再按有效性过滤）
+ * 三张记录表分别拉取。 */
+async function pullRecords() {
+  if (!ready()) return null
+  const cols = [COL_FREE, COL_TRAINING, COL_BUDDY]
+  const all = []
+  const seen = {}
+  const counts = {}
+  for (const col of cols) {
+    const rows = await pullAll(col)
+    if (!rows) return null // 任一集合拉取失败都不能当作远端为空
+    counts[col] = rows.length
+    rows.forEach((d) => {
+      if (!seen[d.id]) {
+        seen[d.id] = true
+        all.push(d)
+      }
+    })
+  }
+  cloudLog(
+    '拉取记录完成：free ' + (counts[COL_FREE] || 0) +
+      ' / training ' + (counts[COL_TRAINING] || 0) +
+      ' / buddy ' + (counts[COL_BUDDY] || 0) +
+      ' 条，去重后 ' + all.length + ' 条'
+  )
+  return all
+}
+
 /** 标记云端记录无效（历史数据保留，不删除；创建者有写权限） */
-async function invalidateRecord(id) {
+async function invalidateRecord(id, category) {
   if (!ready() || !id) return false
+  const col = recordCollection(category || recordCategory({ id }))
   try {
-    await db()
-      .collection('buddy_records')
-      .doc(id)
-      .update({ data: { isHistory: true, invalidAt: Date.now() } })
+    await db().collection(col).doc(id).update({ data: { isHistory: true, invalidAt: Date.now() } })
     // 同步过程内部不再 markDirty / 抬远端 rev（理由同 pushRecord）
     return true
   } catch (e) {
-    cloudLog('记录标记无效失败（' + id + '）：' + (e && e.errMsg ? e.errMsg : e && e.message))
+    if (!isDocNotFound(e)) {
+      cloudLog('记录标记无效失败（' + col + '/' + id + '）：' + (e && e.errMsg ? e.errMsg : e && e.message))
+    }
     return false
   }
 }
 
 /** 检查云端单条记录是否有效：存在、未标记历史（isHistory）、未过期（expireAt）。
  * 返回 true = 有效（或无法判定，不阻断操作）；false = 云端已删除 / 标记历史 / 已过期 */
-async function checkRecordValid(id) {
+async function checkRecordValid(id, category) {
   if (!ready() || !id) return true
+  const col = recordCollection(category || recordCategory({ id }))
   try {
-    const res = await db().collection('buddy_records').doc(id).get()
+    const res = await db().collection(col).doc(id).get()
     const d = res && res.data
-    if (!d) return false
+    if (!d) {
+      cloudLog('云端记录不存在（' + col + '/' + id + '）→ 视为无效')
+      return false
+    }
     if (d.isHistory === true) return false
     if (d.expireAt && Number(d.expireAt) <= Date.now()) return false
     return true
   } catch (e) {
     // 文档不存在（已被删除）→ 无效；其他错误（网络 / 权限）→ 不阻断，按有效处理
     if (isDocNotFound(e)) {
-      cloudLog('云端记录不存在（' + id + '）→ 视为无效')
+      cloudLog('云端记录不存在（' + col + '/' + id + '）→ 视为无效')
       return false
     }
     cloudLog(
-      '云端记录有效性查询失败（' + id + '）：' + ((e && (e.errMsg || e.message)) || '') + '（按有效处理）',
+      '云端记录有效性查询失败（' + col + '/' + id + '）：' + ((e && (e.errMsg || e.message)) || '') + '（按有效处理）',
       e
     )
     return true
@@ -370,7 +436,8 @@ async function checkRecordValid(id) {
 }
 
 /**
- * 保存搭子前刷新：拉取云端 buddy_records（全部类别记录）并把搭子类有效数据合并到本地缓存。
+ * 保存搭子前刷新：拉取云端三张记录表，只把搭子类有效数据合并到本地缓存；
+ * 场馆有效性映射来自 free/training 两张表。
  * 校验（同一用户 2 小时约定间隔等）以云端有效数据为准 —— 本地缓存可能落后于其他端的发布。
  * 返回 true = 已按云端刷新本地；false = 云端不可用 / 拉取失败（本地数据保留，调用方中止发布）
  */
@@ -386,7 +453,7 @@ async function refreshBuddies() {
     const local = readStorage('table_buddy', [])
     let rows = Array.isArray(local) ? local.slice() : []
     if (!remote.length) {
-      cloudLog('云端 buddy_records 为空（拉取成功）→ 以云端为准，移除本地已同步搭子缓存')
+      cloudLog('云端三张记录表均为空（拉取成功）→ 以云端为准，移除本地已同步搭子缓存')
     }
     // 场馆有效性映射：搭子关联的场馆记录丢失（云端不存在）或已标记历史 → 该搭子等同无效记录
     // （内置场地 id 非 u- 前缀、自定义选点无 locId，始终视为有效）
@@ -661,28 +728,7 @@ async function pushMsg(msg) {
 /** 拉取云端全部留言；失败返回 null（与记录一致，避免误判远端为空） */
 async function pullMsgs() {
   if (!ready()) return null
-  try {
-    // 与记录一致：小程序端单次 get 上限 20 条，分页拉取全部留言
-    const PAGE = 20
-    const all = []
-    let skip = 0
-    while (skip < 2000) {
-      const res = await db()
-        .collection('messages')
-        .orderBy('_id', 'asc')
-        .skip(skip)
-        .limit(PAGE)
-        .get()
-      const data = res.data || []
-      all.push.apply(all, data)
-      if (data.length < PAGE) break
-      skip += PAGE
-    }
-    return all.map((d) => Object.assign({}, d, { id: d._id }))
-  } catch (e) {
-    cloudLog('拉取 messages 失败：' + (e && e.errMsg ? e.errMsg : e && e.message), e)
-    return null
-  }
+  return pullAll('messages')
 }
 
 /** 标记云端留言无效（历史数据保留，不删除） */
@@ -734,11 +780,14 @@ function writeStorage(key, value) {
   }
 }
 
-/** 本地删除记录：加入待标记无效队列，下次同步时在云端打 isHistory 标记 */
-function markRecordInvalid(id) {
+/** 本地删除记录：加入待标记无效队列，下次同步时在云端打 isHistory 标记
+ * 队列项带 category，确保本地行已删除后仍能定位到对应的云端集合；兼容旧版纯 id 队列项 */
+function markRecordInvalid(id, category) {
   if (!id) return
+  const cat = category || recordCategory({ id })
   const list = readStorage(PENDING_INVALIDS, []) || []
-  if (list.indexOf(id) < 0) list.push(id)
+  const exists = list.some((x) => (typeof x === 'string' ? x : x && x.id) === id)
+  if (!exists) list.push({ id, category: cat })
   writeStorage(PENDING_INVALIDS, list)
   markDirty()
 }
@@ -898,9 +947,11 @@ async function doSyncAll(out) {
   const invIds = readStorage(PENDING_INVALIDS, [])
   if (invIds.length) {
     const rest = []
-    for (const id of invIds) {
-      if (await invalidateRecord(id)) out.invalidated++
-      else rest.push(id)
+    for (const item of invIds) {
+      const id = typeof item === 'string' ? item : item && item.id
+      const cat = typeof item === 'string' ? recordCategory({ id }) : item && item.category
+      if (await invalidateRecord(id, cat)) out.invalidated++
+      else rest.push(item)
     }
     writeStorage(PENDING_INVALIDS, rest)
   }
@@ -919,13 +970,15 @@ async function doSyncAll(out) {
   //  - 远端有效记录：按 id 与内容去重合并；新增只收有效数据（历史 / 过期不进本机）
   //  - 拉取失败（网络）→ 跳过合并，本地数据保留
   //  - 拉取成功但远端为空（如云端数据被清空）→ 以云端为准：本地已同步记录全部移除
+  // 记录与留言互不依赖：并发拉取，省掉一段串行网络往返
+  const remoteMsgsPromise = pullMsgs()
   const remote = await pullRecords()
   if (!remote) {
     cloudLog('跳过记录合并（拉取失败，本地数据保留）')
     return
   }
   if (!remote.length) {
-    cloudLog('云端 buddy_records 为空（拉取成功）→ 以云端为准，移除本地已同步缓存记录')
+    cloudLog('云端三张记录表均为空（拉取成功）→ 以云端为准，移除本地已同步缓存记录')
   }
   const remoteMap = {}
   remote.forEach((d) => {
@@ -993,7 +1046,7 @@ async function doSyncAll(out) {
 
   // 5. 拉取云端留言合并到本地（按 id 与内容去重，仅新增 / 变化的写入；跨端删除同步）
   //    拉取失败 → 跳过留言合并（本地数据保留）
-  const remoteMsgs = await pullMsgs()
+  const remoteMsgs = await remoteMsgsPromise
   if (!remoteMsgs) {
     cloudLog('跳过留言合并（拉取失败，本地数据保留）')
     return
@@ -1061,8 +1114,9 @@ function adminLogin(password) {
       data: { action: 'login', password },
       success: (res) => resolve(res.result || { ok: false }),
       fail: (e) => {
-        cloudLog('云函数 admin 未部署或调用失败：' + (e && e.errMsg ? e.errMsg : '未知'))
-        resolve({ ok: false, msg: '云函数调用失败' })
+        const err = (e && (e.errMsg || e.message)) || '未知错误'
+        cloudLog('云函数 admin 未部署或调用失败：' + err)
+        resolve({ ok: false, msg: '云函数调用失败：' + err })
       }
     })
   })
@@ -1073,15 +1127,16 @@ function adminSetPassword(password) {
   return callAdmin('setPassword', { password })
 }
 
-/** 管理员把云端任意搭子 / 球场 / 场馆记录标记为历史数据（不删除） */
-function adminMarkVenueInvalid(id) {
-  return callAdmin('markVenueInvalid', { id })
+/** 管理员把云端任意球场 / 场馆 / 搭子记录标记为历史数据（不删除）
+ * category 决定操作哪张云端记录表；缺省时按 id 前缀推断 */
+function adminMarkVenueInvalid(id, category) {
+  return callAdmin('markVenueInvalid', { id, category: category || recordCategory({ id }) })
 }
 
 /** 管理员把云端任意搭子记录标记为历史数据（含关联留言标记，不删除） */
 function adminMarkBuddyInvalid(id) {
   return callAdmin('markMsgsInvalidByBuddy', { buddyId: id }).then(() =>
-    callAdmin('markVenueInvalid', { id })
+    callAdmin('markVenueInvalid', { id, category: 'buddy' })
   )
 }
 
@@ -1127,8 +1182,9 @@ function callAdmin(action, data) {
         resolve(result)
       },
       fail: (e) => {
-        cloudLog('云函数调用失败（' + action + '）：' + (e && e.errMsg ? e.errMsg : '未知') + ' —— 请确认已在开发者工具部署 cloudfunctions/admin')
-        resolve({ ok: false, msg: '云函数调用失败' })
+        const err = (e && (e.errMsg || e.message)) || '未知错误'
+        cloudLog('云函数调用失败（' + action + '）：' + err + ' —— 请确认已在开发者工具部署 cloudfunctions/admin')
+        resolve({ ok: false, msg: '云函数调用失败：' + err })
       }
     })
   })

@@ -1,0 +1,25 @@
+# 依赖包
+node_modules/
+packge_lock.json
+yarn.lock
+pnpm-lock.yaml
+# 环境密钥、配置
+.env
+.env.local
+.env.development
+.env.production
+# 日志
+*.log
+#编辑器和IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+Thumbs.db
+# 临时文件
+*.tmp
+*.bak
+#大文件、本地私有配置
+venue*.json
+*.zip
+*.psd

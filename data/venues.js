@@ -9,9 +9,9 @@
 const { metersBetween } = require('../utils/geo')
 
 const CITY = {
-  name: '成都',
-  latitude: 30.6572,
-  longitude: 104.0658
+  name: '北京',
+  latitude: 39.9042,
+  longitude: 116.4074
 }
 
 /**
@@ -425,8 +425,8 @@ module.exports = {
   matchCity,
   VENUES,
   TABS: [
-    { key: 'buddy', label: '附近搭子', color: '#db2777' },
+    { key: 'buddy', label: '附近搭子', color: '#2563eb' },
     { key: 'free', label: '免费球场', color: '#16a34a' },
-    { key: 'training', label: '训练场馆', color: '#2563eb' }
+    { key: 'training', label: '训练场馆', color: '#db2777' }
   ]
 }

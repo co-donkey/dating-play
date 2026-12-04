@@ -1,4 +1,11 @@
 <!--index.wxml-->
+<!-- 顶部标题行 / 信息提示行只在第一级列表页显示；详情页、表单及更深子页面一律隐藏 -->
+<wxs module="topbar">
+function firstLevel(showList, selected, route, showForm, showMenu, buddyPeek, showProfile, showMsgPanel, showInbox, showGuestTip, showAdminLogin) {
+  return !!(showList && !selected && !route && !showForm && !showMenu && !buddyPeek && !showProfile && !showMsgPanel && !showInbox && !showGuestTip && !showAdminLogin)
+}
+module.exports.firstLevel = firstLevel
+</wxs>
 <view class="page">
 
   <!-- 欢迎封面：点头像 / 昵称 / 「进入」按钮进入（不再自动进入）；右上角导航菜单可切换用户/游客进入 -->
@@ -75,14 +82,15 @@
       <view class="splash-brand">
         <view class="splash-brand-mark">
           <text class="splash-brand-zero">约</text>
-          <image class = "splash-avatar" src="/assets/ppq.jpg" mode="aspectFill"></image>
-          <!-- <text class="splash-brand-unit">球</text> -->
+          <view wx:if="{{selectedTheme.name}}" class="splash-brand-theme" style="background:{{selectedTheme.color}}">{{selectedTheme.logo}}</view>
+          <image wx:else class="splash-avatar" src="/assets/ppq.jpg" mode="aspectFill"></image>
         </view>
         <text class="splash-brand-name">么</text>
       </view>
 
-      <!-- 主标题：已注册显示欢迎语，未注册显示价值主张 -->
-      <text class="splash-title welcome" wx:if="{{hasProfile}}" bindtap="onWelcomeTap">欢迎回来，{{profileName}}</text>
+      <!-- 主标题：选中主题后显示「约X么」，否则沿用欢迎语 / 价值主张 -->
+      <text class="splash-title" wx:if="{{selectedTheme.name}}" bindtap="onWelcomeTap">约{{selectedTheme.name}}么 · 何时何地轻松约</text>
+      <text class="splash-title welcome" wx:elif="{{hasProfile}}" bindtap="onWelcomeTap">欢迎回来，{{profileName}}</text>
       <text class="splash-title" wx:else bindtap="onWelcomeTap">何时、何地、何人、何种打法轻松约</text>
     </view>
 
@@ -90,37 +98,68 @@
     <view class="splash-body">
       <!-- 四大核心功能：免费球场 / 找球搭子 / 训练场馆 / 用户自行标注 -->
       <view class="splash-features">
-        <view class="splash-feature">
+        <view class="splash-feature" hover-class="splash-feature-hover" hover-stay-time="120">
           <view class="splash-feature-icon feature-free">
             <view class="fi-pin"></view>
           </view>
            <text class="splash-feature-title">when</text>
-          <text class="splash-feature-desc">哪一天几点几分</text>
+          <text class="splash-feature-desc">{{featureHints[0]}}</text>
         </view>
-        <view class="splash-feature">
+        <view class="splash-feature" hover-class="splash-feature-hover" hover-stay-time="120">
           <view class="splash-feature-icon feature-buddy">
             <view class="fi-person"></view>
             <view class="fi-person"></view>
           </view>
 
           <text class="splash-feature-title">where</text>
-          <text class="splash-feature-desc">哪个球场</text>
+          <text class="splash-feature-desc">{{featureHints[1]}}</text>
         </view>
-        <view class="splash-feature">
+        <view class="splash-feature" hover-class="splash-feature-hover" hover-stay-time="120">
           <view class="splash-feature-icon feature-training">
             <view class="fi-hoop"></view>
           </view>
           <text class="splash-feature-title">who</text>
-          <text class="splash-feature-desc">哪个球友</text>
+          <text class="splash-feature-desc">{{featureHints[2]}}</text>
         </view>
-        <view class="splash-feature">
+        <view class="splash-feature" hover-class="splash-feature-hover" hover-stay-time="120">
           <view class="splash-feature-icon feature-mark">
             <view class="fi-plus"></view>
           </view>
           <text class="splash-feature-title">what</text>
-          <text class="splash-feature-desc">哪种水平的搭子</text>
+          <text class="splash-feature-desc">{{featureHints[3]}}</text>
         </view>
       </view>
+
+      <!-- 主题轮播：从右向左自动轮播；鼠标/手指划过暂停并弹起，不点击 3 秒后恢复 -->
+      <swiper
+        class="theme-swiper"
+        autoplay="{{carouselPlaying}}"
+        circular="{{true}}"
+        interval="2200"
+        duration="450"
+        display-multiple-items="3"
+        previous-margin="30rpx"
+        next-margin="30rpx"
+        bindchange="onThemeSwiperChange"
+      >
+        <swiper-item wx:for="{{themeCards}}" wx:key="name">
+          <view
+            class="theme-card {{index === centerThemeIndex ? 'theme-card-center' : ''}}"
+            hover-class="theme-card-hover"
+            hover-stay-time="120"
+            data-index="{{index}}"
+            bindtap="onThemeCardTap"
+            bindtouchstart="pauseThemeCarousel"
+            bindtouchend="scheduleThemeResume"
+            bindtouchcancel="scheduleThemeResume"
+            bindmouseenter="pauseThemeCarousel"
+            bindmouseleave="scheduleThemeResume"
+          >
+            <view class="theme-logo" style="background:{{item.color}}">{{item.logo}}</view>
+            <text class="theme-name">{{item.name}}</text>
+          </view>
+        </swiper-item>
+      </swiper>
 
       <!-- 头像 / 注册入口 + 状态提示：紧跟功能区，不再沉底 -->
       <view class="splash-avatar-wrap" bindtap="onAvatarTap">
@@ -144,21 +183,21 @@
       </view>
       <!-- 副文案：已注册强调「继续找搭子」，未注册降低注册门槛 -->
       <text class="splash-enter-sub" wx:if="{{hasProfile}}">继续查看附近球场与搭子</text>
-      <text class="splash-enter-sub" wx:else>游客 · 只能约当天</text>
+      <text class="splash-enter-sub" wx:else>游客只能约当天 ·  注册随心约</text>
     </view>
   </view>
 
   <!-- 顶部工具栏 -->
   <view class="toolbar">
-    <!-- 标题只在该菜单被打开（列表/表单）时显示，进入时没有默认活动菜单 -->
-    <view class="toolbar-left" wx:if="{{showList || showForm}}">
+    <!-- 标题只在第一级列表页显示：详情 / 表单 / 速览 / 消息等子页面一律隐藏 -->
+    <view class="toolbar-left" wx:if="{{topbar.firstLevel(showList, selected, route, showForm, showMenu, buddyPeek, showProfile, showMsgPanel, showInbox, showGuestTip, showAdminLogin)}}">
       <text class="toolbar-title">{{activeLabel}}</text>
       <text class="toolbar-count">{{list.length}} 个{{cityName ? ' · ' + cityName + '同城' : ''}}</text>
     </view>
     <view class="toolbar-left" wx:else></view>
   </view>
-  <!-- 地图上方说明：仅在打开某个菜单项（列表/表单）时显示 -->
-  <view class="hint-bar" wx:if="{{hint}}">
+  <!-- 地图上方说明：同样只在第一级列表页显示 -->
+  <view class="hint-bar" wx:if="{{hint && topbar.firstLevel(showList, selected, route, showForm, showMenu, buddyPeek, showProfile, showMsgPanel, showInbox, showGuestTip, showAdminLogin)}}">
     <text class="hint-text">{{hint}}</text>
   </view>
 
@@ -1114,6 +1153,10 @@
             </view>
             <view class="admin-menu-item" bindtap="onAdminUserManage">
               <text>用户管理</text>
+              <text class="admin-menu-arrow">›</text>
+            </view>
+            <view class="admin-menu-item" bindtap="onHistoryOpen">
+              <text>历史数据</text>
               <text class="admin-menu-arrow">›</text>
             </view>
           </view>

@@ -28,6 +28,10 @@ const FORM_MARKER_ID = 9995
 const LOCATED_SCALE = 16
 /** 列表为空时地图自动缩放参考的距离（仅用于比例尺，不再限制显示范围） */
 const FREE_RADIUS = 10000
+/** 三个菜单首次进入时统一的地图缩放级别：先给一个较远视野，之后再按实际数据计算 */
+const FIRST_TAB_SCALE = 11
+/** 选中场地 / 搭子后地图放大的目标比例 */
+const DETAIL_SCALE = 18
 /** 首屏与地图同时加载的中心附近场馆 / 搭子数量 */
 const INITIAL_LOAD = 50
 /** 后续每批渐进补齐的数量 */
@@ -106,6 +110,19 @@ const FORM_LABEL = {
   }
 }
 
+/** 欢迎页下方主题轮播卡片：logo 用单字简化，hints 对应四张提示卡（when/where/who/what） */
+const THEME_CARDS = [
+  { name: '撸铁', logo: '铁', color: '#dc2626', hints: ['哪天几点练', '哪个铁馆', '哪个搭子', '练哪个部位'] },
+  { name: '骑行', logo: '骑', color: '#0284c7', hints: ['哪天几点骑', '哪条路线', '哪个骑友', '骑多少公里'] },
+  { name: '登山', logo: '山', color: '#059669', hints: ['哪天几点爬', '哪座山头', '哪个山友', '爬多高'] },
+  { name: 'K歌', logo: '歌', color: '#7c3aed', hints: ['哪天几点唱', '哪家 KTV', '哪个麦友', '唱什么歌'] },
+  { name: '掼蛋', logo: '蛋', color: '#ea580c', hints: ['哪天几点打', '哪个牌局', '哪个牌友', '打几局'] },
+  { name: '聚餐', logo: '餐', color: '#db2777', hints: ['哪天几点吃', '哪家餐馆', '哪个饭友', '吃什么'] },
+  { name: '定制', logo: '定', color: '#475569', hints: ['哪天什么时候', '在什么地方', '和谁一起', '做什么'] }
+]
+/** 默认（约球）四张提示卡文案 */
+const DEFAULT_HINTS = ['哪一天几点几分', '哪个球场', '哪个球友', '哪种水平的搭子']
+
 /** 分类 → 标记类型（免费 free / 收费 paid） */
 function priceOfCategory(category) {
   if (category === 'free') return 'free'
@@ -129,6 +146,12 @@ Page({
     showSplash: true,
     splashHide: false,
     splashTip: '正在定位所在城市…',
+    // 欢迎页主题轮播：未选中时显示默认「约球么」，选中后四张提示卡随主题变化
+    themeCards: THEME_CARDS,
+    selectedTheme: { name: '', logo: '', color: '' },
+    featureHints: DEFAULT_HINTS,
+    carouselPlaying: true,
+    centerThemeIndex: 1,
     hasProfile: false,
     profileName: '',
     profileAvatar: '',
@@ -262,6 +285,10 @@ Page({
     this._loadCursor = 0 // 全量列表中已写入 data.list 的位置
     this._shownCount = 0 // 已显示数量（列表 + 地图标记共用）
     this._loadTimer = null
+    // 三个菜单是否已被点击过：首次统一用 FIRST_TAB_SCALE，之后按数据计算
+    this._tabVisited = {}
+    // 从详情页打开下一级页面时保存父详情，取消后返回
+    this._parentDetail = null
     // 初次进入小程序：先把管理员状态置空（管理员需每次重新登录）；
     // 上次以管理员身份退出时残留的 admin 登录资料一并清除
     try {
@@ -297,8 +324,8 @@ Page({
     if (cloudSync.onSynced) {
       cloudSync.onSynced((res) => {
         if (res && (res.pulled || res.msgsPulled || res.removed)) {
+          // _refreshList 内部已重建列表与标记，不再重复 setData 全量 marker
           this._refreshList()
-          this._syncMarkers()
         }
       })
     }
@@ -306,7 +333,6 @@ Page({
     // 同步完成后主动刷新一次，避免 onSynced 回调尚未注册时拉取结果不渲染
     cloudSync.syncAll().then(() => {
       this._refreshList()
-      this._syncMarkers()
     }).catch(() => {})
     // 欢迎封面停留 2 秒，期间后台定位所在城市
    // this._startSplash()
@@ -344,6 +370,8 @@ Page({
     this._regionTimer = null
     if (this._splashTimer) clearTimeout(this._splashTimer)
     this._splashTimer = null
+    if (this._themeResumeTimer) clearTimeout(this._themeResumeTimer)
+    this._themeResumeTimer = null
     if (this._fadeTimer) clearTimeout(this._fadeTimer)
     this._fadeTimer = null
     if (this._voiceTipTimer) clearTimeout(this._voiceTipTimer)
@@ -583,6 +611,52 @@ Page({
     this.onAvatarTap()
   },
 
+  /** swiper 同时显示 3 项：current 为最左项，中间项 = (current + 1) % 总数 */
+  onThemeSwiperChange(e) {
+    const cur = Number(e && e.detail && e.detail.current) || 0
+    const total = this.data.themeCards.length
+    if (!total) return
+    const center = (cur + 1) % total
+    if (center !== this.data.centerThemeIndex) this.setData({ centerThemeIndex: center })
+  },
+
+  /** 鼠标 / 手指划过主题卡片：暂停轮播，卡片由 hover-class 上浮弹起 */
+  pauseThemeCarousel() {
+    if (this.data.selectedTheme.name) return
+    if (this._themeResumeTimer) {
+      clearTimeout(this._themeResumeTimer)
+      this._themeResumeTimer = null
+    }
+    if (this.data.carouselPlaying) this.setData({ carouselPlaying: false })
+  },
+
+  /** 划过但未点击：3 秒后恢复从右向左轮播 */
+  scheduleThemeResume() {
+    if (this.data.selectedTheme.name) return
+    if (this._themeResumeTimer) clearTimeout(this._themeResumeTimer)
+    this._themeResumeTimer = setTimeout(() => {
+      this._themeResumeTimer = null
+      if (!this.data.selectedTheme.name) this.setData({ carouselPlaying: true })
+    }, 3000)
+  },
+
+  /** 点击主题卡片：品牌「约X么」中间换成该项目，四张提示卡同步换文案，轮播停止 */
+  onThemeCardTap(e) {
+    const idx = Number(e.currentTarget.dataset.index)
+    const item = this.data.themeCards[idx]
+    if (!item) return
+    if (this._themeResumeTimer) {
+      clearTimeout(this._themeResumeTimer)
+      this._themeResumeTimer = null
+    }
+    this.setData({
+      selectedTheme: { name: item.name, logo: item.logo, color: item.color },
+      featureHints: item.hints.slice(),
+      carouselPlaying: false
+    })
+    wx.showToast({ title: '已切换到' + item.name, icon: 'none' })
+  },
+
   /** 点「进入」按钮：已注册 → 进入地图；未注册 → 游客进入 */
   onEnterTap() {
     if (this.data.hasProfile) {
@@ -632,7 +706,7 @@ Page({
         //    未同步过的记录先入待标记队列，syncAll 推送后再打 isHistory
         table.allVenues().forEach((v) => {
           if (String(v.loginNick || '').trim() === nick) {
-            cloudSync.markRecordInvalid(v.id)
+            cloudSync.markRecordInvalid(v.id, v.category)
           }
         })
         // 3) 云端级联：该用户发送的留言标记历史
@@ -869,7 +943,7 @@ Page({
 
     this.selectedVenue = null
     this.routeDest = null
-    this.setData({
+    const extra = {
       activeTab: tab.key,
       activeLabel: tab.label,
       selected: null,
@@ -877,9 +951,10 @@ Page({
       mediaIndex: 0,
       route: null,
       polyline: []
-    })
-    this._applyList(tab.key)
-    if (!opt || opt.fit !== false) this._fitToList()
+    }
+    // 逻辑状态先行（供 _syncMarkers 判定），视觉状态随列表 / 标记一起提交
+    Object.assign(this.data, extra)
+    this._applyList(tab.key, !opt || opt.fit !== false, extra)
   },
 
   /** 距离计算基准点：地图当前中心 → 我的位置 → 默认城市 */
@@ -901,7 +976,7 @@ Page({
    * 渐进加载：首屏只放中心附近 INITIAL_LOAD 条（与地图同时出现），
    * 剩余数据在后台按 LOAD_STEP 分批补齐，避免一次性 setData 大量 marker 卡顿。
    */
-  _applyList(key) {
+  _applyList(key, fit, extraPatch) {
     const cityName = this._resolveCity()
     const full = this._buildList(key, cityName)
     // 搭子页地图概览还要叠加同城场馆，一起纳入渐进计数
@@ -914,7 +989,7 @@ Page({
     this._fullList = full
     this._loadCursor = first.length
     this._shownCount = shown
-    this.setData({
+    const patch = Object.assign({}, extraPatch || {}, {
       list: first,
       loadedCount: shown,
       loadTarget: target,
@@ -924,6 +999,29 @@ Page({
       // 说明信息只在菜单列表 / 表单打开时显示
       hint: this.data.showList || this.data.showForm ? this._hintFor(cityName) : ''
     })
+    let center = null
+    if (fit) {
+      center = this._centerPoint()
+      const firstVisit = !this._tabVisited[key]
+      const max = first.reduce((m, v) => Math.max(m, metersBetween(center, v)), 0)
+      patch.mapCenter = { latitude: center.latitude, longitude: center.longitude }
+      // 三个菜单首次进入统一用较远视野（默认 scale 16 看不到数据），之后按实际距离计算
+      patch.mapScale = firstVisit
+        ? FIRST_TAB_SCALE
+        : (first.length ? this._scaleFor(max) : this._scaleFor(FREE_RADIUS))
+      if (firstVisit) this._tabVisited[key] = true
+      this._ignoreRegion()
+    }
+    // 列表、视野、标记合并为同一次 setData：点击菜单当帧即可看到地标
+    this._syncMarkers(patch, first)
+    if (fit && center && this.mapCtx) {
+      setTimeout(() => {
+        this.mapCtx.moveToLocation(center)
+        // 原生地图改变视野会重建标记图层：移动后必须整数组重设一次，
+        // 否则标记数据虽在 this.data.markers 里，地图上却看不到。
+        this._syncMarkers()
+      }, 60)
+    }
     // 附近搭子：先按本地数据重建表格；云端数据到达后再重建一次
     if (key === 'buddy') {
       this._buildBuddyTable()
@@ -935,7 +1033,6 @@ Page({
         })
         .catch(() => {})
     }
-    this._syncMarkers()
     // 首屏渲染完成后再分批补齐剩余数据
     if (shown < target) this._scheduleNextBatch()
   },
@@ -970,7 +1067,22 @@ Page({
       .sort((a, b) => a.distance - b.distance)
   },
 
-  /** 分批补齐剩余场馆 / 搭子：每批 setData 后重绘标记 */
+  /**
+   * 分批补齐剩余场馆 / 搭子。
+   * 列表可按路径追加；原生 map 组件只认完整 markers 数组，按 markers[N] 追加
+   * 不会触发地图重绘（表现为「数据已加载但地图没有地标」），必须整数组重设。
+   */
+  _appendBatchToView(next, more) {
+    const listStart = this.data.list.length
+    const patch = { loadedCount: this._shownCount, loadingMore: more }
+    next.forEach((v, i) => {
+      patch['list[' + (listStart + i) + ']'] = v
+    })
+    this.setData(patch)
+    this._syncMarkers()
+  },
+
+  /** 分批补齐剩余场馆 / 搭子 */
   _scheduleNextBatch() {
     if (this._loadTimer) return
     const full = this._fullList || []
@@ -984,13 +1096,7 @@ Page({
       this._shownCount = Math.min(this._shownCount + LOAD_STEP, target)
       const next = full.slice(this._loadCursor, this._loadCursor + LOAD_STEP)
       this._loadCursor += next.length
-      const patch = {
-        loadedCount: this._shownCount,
-        loadingMore: this._shownCount < target
-      }
-      if (next.length) patch.list = this.data.list.concat(next)
-      this.setData(patch)
-      this._syncMarkers()
+      this._appendBatchToView(next, this._shownCount < target)
       if (this._shownCount < target) this._scheduleNextBatch()
     }, LOAD_INTERVAL)
   },
@@ -1020,13 +1126,14 @@ Page({
     // 有效场馆集合：搭子关联的场馆记录丢失（不在本地列表）→ 该条搭子等同无效记录
     // （本地已同步场馆被标记历史 / 物理删除后即从列表移除，故"找不到"涵盖两种情况；
     //   内置场地 id 非 u- 前缀、自定义选点无 locId，始终有效）
-    const venueIds = {}
+    // id → 场馆：一次建索引，避免下面对每条搭子做 all.find() 的 O(n²) 扫描
+    const venueById = {}
     all.forEach((v) => {
-      if (v.category !== 'buddy') venueIds[v.id] = true
+      if (v.category !== 'buddy') venueById[v.id] = v
     })
     const locValid = (locId) => {
       if (!locId || String(locId).indexOf('u-') !== 0) return true
-      return !!venueIds[locId]
+      return !!venueById[locId]
     }
     const sections = []
     const dateMap = {}
@@ -1070,9 +1177,7 @@ Page({
         sections.push(sec)
       }
       // 有关联场地（locId）→ 归入该场地；否则按自定位置坐标归组
-      const venue = v.locId
-        ? all.find((x) => x.id === v.locId && x.category !== 'buddy')
-        : null
+      const venue = v.locId ? venueById[v.locId] || null : null
       const gKey = venue
         ? venue.id
         : 'addr-' + Math.round((v.latitude || 0) * 1000) + ',' + Math.round((v.longitude || 0) * 1000)
@@ -1215,7 +1320,7 @@ Page({
     if (table.removeById('buddy', id)) {
       // 删除搭子信息：与其关联的留言随之删除；云端记录一并删除
       this._deleteMsgsByBuddy(id)
-      cloudSync.markRecordInvalid(id)
+      cloudSync.markRecordInvalid(id, 'buddy')
       cloudSync.syncAll().catch(() => {})
       this._refreshList()
       this._syncMarkers()
@@ -1361,6 +1466,22 @@ Page({
     this._ignoreRegionUntil = Date.now() + 1200
   },
 
+  /**
+   * 选中球场 / 场馆或地图选点后：地图快速居中到该点并放到最大显示比例。
+   * 原生地图改变视野会重建标记图层，移动后需整数组重设一次。
+   */
+  _focusOnPoint(point) {
+    if (!point || point.latitude == null || point.longitude == null) return
+    const target = { latitude: Number(point.latitude), longitude: Number(point.longitude) }
+    if (!target.latitude || !target.longitude) return
+    this._ignoreRegion()
+    // 已是目标比例就不再写入，避免先拉远再拉近的抖动；标记只重设一次
+    const patch = { mapCenter: target }
+    if (this.data.mapScale !== DETAIL_SCALE) patch.mapScale = DETAIL_SCALE
+    this.setData(patch)
+    this._syncMarkers()
+  },
+
   /** 标记图标：收费（红）/ 免费（绿）/ 搭子人物（男蓝 / 女粉 / 未知黑），其余按分类 */
   _markerIcon(v) {
     if (v.category === 'buddy') {
@@ -1393,7 +1514,7 @@ Page({
    * 2. 有搭子的场地：地标图标与「搭子数量 logo」交替闪烁；
    * 3. 不在球场 / 场馆上的搭子：在其实际位置闪烁人物 logo
    */
-  _appendBuddyOverview(markers) {
+  _appendBuddyOverview(markers, listOverride) {
     const on = !!this._blinkOn
     const all = this._buddyOverviewVenues || []
     // 归属判定用全量场馆，避免尚未加载到的场馆被误判为「自定位置」
@@ -1451,7 +1572,7 @@ Page({
     })
     // 不在球场 / 场馆上的搭子：在实际位置闪烁人物 logo
     let loneId = 40000
-    this.data.list.forEach((v) => {
+    ;(listOverride || this.data.list).forEach((v) => {
       if (v.category !== 'buddy') return
       if (v.locId && venueIds[v.locId]) return // 已计入场地数量，由场地交替闪烁
       markers.push({
@@ -1468,8 +1589,13 @@ Page({
     })
   },
 
-  /** 重建 markers（含路线的起点/终点标记） */
-  _syncMarkers() {
+  /**
+   * 重建 markers（含路线的起点/终点标记）。
+   * basePatch / listOverride：菜单点击时把列表、视野和标记合并为同一次 setData，
+   * 保证点击当帧就出地标，而不是分多次提交造成延迟。
+   */
+  _syncMarkers(basePatch, listOverride) {
+    const list = listOverride || this.data.list
     const selId = this.selectedVenue && this.selectedVenue.id
     const hasPanel = !!(this.data.selected || this.data.route)
     const markers = []
@@ -1500,7 +1626,7 @@ Page({
       !this.data.route
     this._ensureBlinkTimer(buddyOverview)
     if (!buddyOverview) {
-      this.data.list.forEach((v, i) => {
+      list.forEach((v, i) => {
         const sel = !!selId && v.id === selId
         const dragging = this.data.dragMode && i + 1 === this._dragMarkerId
         markers.push({
@@ -1516,7 +1642,7 @@ Page({
         })
       })
     } else {
-      this._appendBuddyOverview(markers)
+      this._appendBuddyOverview(markers, list)
     }
     // 添加表单打开期间：在选点位置显示对应分类的 logo（搭子为男/女/神秘人物图标）
     if (this.data.showForm && this.data.form && this.data.form.latitude) {
@@ -1572,15 +1698,15 @@ Page({
         zIndex: 101
       })
     }
-    this.setData({ markers })
+    this.setData(Object.assign({}, basePatch || {}, { markers }))
   },
 
-  /** 以当前中心点居中，并按最远点的距离调整比例，让所有点都在视野内 */
+  /** 以当前中心点居中，并按最远点的距离调整比例，让已显示的地标都在视野内 */
   _fitToList() {
     if (!this.mapCtx) return
     const center = this._centerPoint()
-    // 比例尺按全量数据统计，避免首屏只加载 50 条时视野被缩得过小
-    const list = this._fullList || this.data.list
+    // 按当前已加载的列表计算：全量数据可能远在视野之外，按其缩放会把中心附近地标挤成一点
+    const list = this.data.list
     const max = list.reduce((m, v) => Math.max(m, metersBetween(center, v)), 0)
     const scale = list.length ? this._scaleFor(max) : this._scaleFor(FREE_RADIUS)
     this._ignoreRegion()
@@ -1588,7 +1714,12 @@ Page({
       mapCenter: { latitude: center.latitude, longitude: center.longitude },
       mapScale: scale
     })
-    setTimeout(() => this.mapCtx.moveToLocation(center), 60)
+    this._syncMarkers()
+    setTimeout(() => {
+      this.mapCtx.moveToLocation(center)
+      // 地图视野变化会让原生图层重建标记，移动后再整数组重设一次
+      this._syncMarkers()
+    }, 60)
   },
 
   _fitRoute() {
@@ -1652,6 +1783,7 @@ Page({
     if (!this.mapCtx) return
     setTimeout(() => {
       this.mapCtx.moveToLocation({ latitude: loc.latitude, longitude: loc.longitude })
+      this._syncMarkers()
     }, 80)
   },
 
@@ -1716,6 +1848,10 @@ Page({
     // 再点当前菜单：收起 / 展开该分类的数据列表
     if (key === this.data.activeTab) {
       const showList = !this.data.showList
+      // 默认 activeTab 就是 free：首次点「免费球场」走的就是这条分支。
+      // 必须和切换菜单一样重建列表并调整视野，否则地图停留在进入时的定位缩放
+      // （scale 16），球场标记虽已写入但全在视野之外，表现为「地图不显示」。
+      this._applyList(key, true)
       this.setData({
         showList,
         // 展开才显示该菜单的内容说明，收起则隐藏
@@ -1851,7 +1987,7 @@ Page({
             if (table.removeById('buddy', id)) {
               this._deleteMsgsByBuddy(id)
               // 本地移除后云端标记为无效（历史数据保留，仅管理员可最终处理）
-              cloudSync.markRecordInvalid(id)
+              cloudSync.markRecordInvalid(id, 'buddy')
               removed++
             }
           } else {
@@ -2275,11 +2411,10 @@ Page({
           // 「球场位置 / 场馆位置」框显示地图选点第一行内容（地点名称），居中显示
           'form.locationText': (res.name || res.address || '').trim(),
           'form.latitude': res.latitude,
-          'form.longitude': res.longitude,
-          mapCenter: { latitude: res.latitude, longitude: res.longitude }
+          'form.longitude': res.longitude
         })
-        // 地图上的球场 / 场馆 logo 移到所选地点
-        this._syncMarkers()
+        // 地图快速定位到所选地点并放到最大比例
+        this._focusOnPoint({ latitude: res.latitude, longitude: res.longitude })
       },
       fail: () => {
         /* 用户取消选择 */
@@ -2357,7 +2492,6 @@ Page({
         longitude: Number(point.longitude.toFixed(6))
       }
     )
-    console.log('form.subtitle', form.subtitle,' intro',profile.intro)
     // 搭子：位置单选（免费球场 / 训练场馆 / 自定位置）
     const d = new Date()
     const pad = (n) => (n < 10 ? '0' + n : '' + n)
@@ -2668,21 +2802,42 @@ Page({
   onDetailBuddyTap(e) {
     const idx = Number(e.currentTarget.dataset.index)
     const buddy = (this._detailBuddies || [])[idx]
-    console.log('onDetailBuddyTap', buddy.subtitle)
-    if (buddy) this.openDetail(buddy)
+    if (buddy) {
+      this._saveParentDetail()
+      this.openDetail(buddy, true)
+    }
   },
 
   /** 详情页「我找搭子」：打开邀请搭子表单并预选当前球场 / 场馆 */
   onDetailFindBuddy() {
     const venue = this.data.selected
     if (!venue || venue.category === 'buddy') return
-    const point = { latitude: venue.latitude, longitude: venue.longitude }
-    this._openDescribe('buddy', '', point)
-    // 预选该场地：切到对应位置模式并选中（locVenueId / 位置文本 / 坐标一并写入表单）
+    const lat = Number(Number(venue.latitude).toFixed(6))
+    const lng = Number(Number(venue.longitude).toFixed(6))
+    const point = { latitude: lat, longitude: lng }
+    this._saveParentDetail()
+    // 表单、位置选项、选中态一次性构造好，避免「详情 → 表单 → 二级列表 → 关闭列表」
+    // 多次 setData 造成整屏闪烁；地图中心 / 比例 / 标记保持详情状态不变
+    const form = this._makeForm('buddy', '', point, null)
     const mode = venue.category === 'free' ? 'court' : 'venue'
-    this.onLocMode({ currentTarget: { dataset: { mode } } })
-    const idx = this.data.locOptions.findIndex((o) => o.id === venue.id)
-    if (idx >= 0) this._applyLocOption(idx)
+    form.locMode = mode
+    form.locVenueId = venue.id
+    form.locationText = venue.name + (venue.address ? '（' + venue.address + '）' : '')
+    form.latitude = lat
+    form.longitude = lng
+    form.locEmpty = false
+    const options = this._buildLocOptions(mode === 'court' ? 'free' : 'training')
+    const idx = options.findIndex((o) => o.id === venue.id)
+    this._openDescribe('buddy', '', point, null, {
+      form,
+      locOptions: options,
+      locIndex: idx,
+      locSheetTitle: mode === 'court' ? '免费球场' : '训练场馆',
+      locSheetTone: mode,
+      skipLocOptions: true,
+      skipFillLocation: true,
+      skipRedraw: true
+    })
   },
 
   /** 距离 point 最近且在 100 米内的球场 / 场馆（同城），没有返回 null */
@@ -2704,13 +2859,9 @@ Page({
     return best
   },
 
-  /** 表单打开后：已预选球场 / 场馆（10 米内自动匹配）时，同步位置选项列表与选中下标 */
-  _syncFormLocOptions() {
-    const form = this.data.form
-    if (!form || form.category !== 'buddy' || form.locMode === 'custom' || !form.locVenueId) return
-    const cat = form.locMode === 'court' ? 'free' : 'training'
-    const list = this._buildList(cat, this._resolveCity())
-    const options = list.map((v) => ({
+  /** 位置单选项：免费球场 / 训练场馆 → 同城场地列表（名称 / 距离 / 地址 / 坐标） */
+  _buildLocOptions(key) {
+    return this._buildList(key, this._resolveCity()).map((v) => ({
       id: v.id,
       name: v.name,
       label: v.name + '（' + v.distanceText + '）',
@@ -2718,6 +2869,13 @@ Page({
       latitude: v.latitude,
       longitude: v.longitude
     }))
+  },
+
+  /** 表单打开后：已预选球场 / 场馆（10 米内自动匹配）时，同步位置选项列表与选中下标 */
+  _syncFormLocOptions() {
+    const form = this.data.form
+    if (!form || form.category !== 'buddy' || form.locMode === 'custom' || !form.locVenueId) return
+    const options = this._buildLocOptions(form.locMode === 'court' ? 'free' : 'training')
     const idx = options.findIndex((o) => o.id === form.locVenueId)
     this.setData({ locOptions: options, locIndex: idx })
   },
@@ -2735,7 +2893,7 @@ Page({
     }
     const cat = mode === 'court' ? 'free' : 'training'
     // 直接复用主菜单列表数据：行内容（名称/距离/描述/备注/搭子数）与主菜单完全一致
-    const options = this._buildList(cat, this._resolveCity())
+    const options = this._buildLocOptions(cat)
     // 已选场地仍在列表里时保留选中态；切换类别时清除
     const idx = mode === form.locMode ? options.findIndex((o) => o.id === form.locVenueId) : -1
     this.setData({
@@ -2767,7 +2925,7 @@ Page({
   },
 
   /** 选定球场 / 场馆：搭子位置与位置信息更新为所选场地，并关闭二级列表表单 */
-  _applyLocOption(idx) {
+  _applyLocOption(idx, keepMap) {
     const opt = this.data.locOptions[idx]
     if (!opt) return
     this.setData({
@@ -2778,8 +2936,8 @@ Page({
       'form.latitude': opt.latitude,
       'form.longitude': opt.longitude
     })
-    // 地图上的搭子 logo 移到所选场地位置
-    this._syncMarkers()
+    // 从详情页「我找搭子」预选场地时，表单打开已重绘过标记，这里不再触碰地图
+    if (!keepMap) this._focusOnPoint({ latitude: opt.latitude, longitude: opt.longitude })
   },
 
   /**
@@ -2956,16 +3114,22 @@ Page({
     // 选点模式：长按地图直接打开当前菜单项的添加表单
     if (this.data.pickMode) {
       if (hasPoint || x == null || y == null) {
+        this._focusOnPoint(fallbackPoint)
         this._openAddForm(fallbackPoint)
         return
       }
       this._hitTestMarker(x, y, (markerId) => {
         const marker = markerId ? this.data.markers.find((m) => m.id === markerId) : null
         if (marker) {
-          this._openAddForm({ latitude: marker.latitude, longitude: marker.longitude })
+          const point = { latitude: marker.latitude, longitude: marker.longitude }
+          this._focusOnPoint(point)
+          this._openAddForm(point)
           return
         }
-        this._latLngFromScreen(x, y, (point) => this._openAddForm(point))
+        this._latLngFromScreen(x, y, (point) => {
+          this._focusOnPoint(point)
+          this._openAddForm(point)
+        })
       })
       return
     }
@@ -3191,14 +3355,23 @@ Page({
     wx.showToast({ title: '「' + venue.name + '」位置已更新', icon: 'none' })
   },
 
+  /** 小块配置 storage 的读取缓存：这类数据只在页面内部写入，写后缓存对象即被更新 */
+  _cachedStorage(key, cacheName) {
+    if (this[cacheName] !== undefined) return this[cacheName]
+    let value = {}
+    try {
+      const raw = wx.getStorageSync(key)
+      value = raw && typeof raw === 'object' ? raw : {}
+    } catch (e) {
+      value = {}
+    }
+    this[cacheName] = value
+    return value
+  },
+
   /** 内置示例数据被拖动后的位置覆盖 */
   _venueMoves() {
-    try {
-      const moves = wx.getStorageSync(VENUE_MOVES_KEY)
-      return moves && typeof moves === 'object' ? moves : {}
-    } catch (e) {
-      return {}
-    }
+    return this._cachedStorage(VENUE_MOVES_KEY, '_movesCache')
   },
 
   _saveVenueMove(id, point) {
@@ -3267,12 +3440,16 @@ Page({
     else if (action === 'buddy') this._pickThenOpenForm('buddy', '', point)
   },
 
-  /** 描述页面：标注免费 / 标注收费 / 添加搭子（poi：微信地图选点结果，可空） */
-  _openDescribe(category, price, point, poi) {
+  /** 描述页面：标注免费 / 标注收费 / 添加搭子（poi：微信地图选点结果，可空）
+   *  opts.form / locOptions / locIndex：详情页「我找搭子」预构造，合并为同一次 setData；
+   *  skip* 跳过二次写入、逆地理编码回填和标记重绘，避免整屏闪烁。
+   */
+  _openDescribe(category, price, point, poi, opts) {
+    opts = opts || {}
     this._draft = null
     this.selectedVenue = null
     this.routeDest = null
-    const form = this._makeForm(category, price, point, null)
+    const form = opts.form || this._makeForm(category, price, point, null)
     if (poi && (poi.name || poi.address)) {
       // 位置编辑框显示微信地图选点的 POI 内容；搭子表单视为自定位置
       if (category === 'buddy') {
@@ -3281,25 +3458,39 @@ Page({
       }
       form.locationText = (poi.name || poi.address || '').trim()
     }
-    this.setData({
+    const patch = {
       showMenu: false,
       showForm: true,
       showList: false,
       pickMode: false,
+      showLocSheet: false,
       hint: this._hintFor(this.data.cityName),
       selected: null,
       route: null,
       polyline: [],
       menuPoint: null,
       form
-    })
+    }
+    if (opts.locOptions) {
+      patch.locOptions = opts.locOptions
+      patch.locIndex = opts.locIndex == null ? -1 : opts.locIndex
+      if (opts.locSheetTitle) patch.locSheetTitle = opts.locSheetTitle
+      if (opts.locSheetTone) patch.locSheetTone = opts.locSheetTone
+    }
+    this.setData(patch)
     // 约定位置自动匹配到球场 / 场馆时，同步位置选项列表与选中态
-    this._syncFormLocOptions()
+    if (!opts.skipLocOptions) this._syncFormLocOptions()
     // 未带微信选点结果时：位置内容由逆地理编码回填附近 POI（取 pois[0].title，取不到提示「手动输入」）
-    if (!(poi && (poi.name || poi.address))) this._fillFormLocation(point)
+    if (!opts.skipFillLocation && !(poi && (poi.name || poi.address))) this._fillFormLocation(point)
     // 搭子表单：时间选择框下限每分钟刷新
-    if (category === 'buddy') this._startMeetTimer()
-    this._syncMarkers()
+    if (category === 'buddy') {
+      this._startMeetTimer()
+      if (!opts.skipRedraw) this._syncMarkers()
+    } else {
+      // 免费球场 / 训练场馆：一级菜单加号 → 微信地图选点后打开表单，
+      // 地图同样快速定位到选点并放到最大比例
+      this._focusOnPoint(point)
+    }
   },
 
   /* ---------------- 描述页面的图片上传 ---------------- */
@@ -3576,6 +3767,10 @@ Page({
       this._voiceTipTimer = null
     }
     this.setData({ showForm: false, showLocSheet: false, hint: '', voiceTip: false, mediaReview: false })
+    // 从详情页「我找搭子」进来的表单：取消后返回父详情（地图不重绘，避免抖动）
+    if (this._restoreParentDetail(true)) return
+    // 关闭表单后「附近搭子」要恢复场馆 + 搭子概览标记，其余分类移除表单选点图标
+    this._syncMarkers()
   },
 
   /**
@@ -3688,7 +3883,8 @@ Page({
       if (conflict) {
         // 不关闭表单，让用户重新输入约定时间（meetAt 直接显示，避免旧格式解析异常）
         wx.showToast({
-          title: '您在' + (conflict.meetAt || '之前的约定') + '已约，两次约定间隔不得少于两小时',
+          title: '您在' + (conflict.meetAt.match(/\d{1,2}:\d{1,2}$/) || '之前') + '已约，两次约定间隔少于两小时',
+          // title: '您在' + (conflict.meetAt|| '之前') + '已约，两次约定间隔少于两小时',
           icon: 'none'
         })
         return
@@ -3737,6 +3933,8 @@ Page({
     this._draft = null
     this.viewCenter = point
     this._ignoreRegion()
+    // 保存后进入新记录展示，不再返回父详情
+    this._parentDetail = null
     // 表单关闭：菜单项 / 二级列表表单与地图上方说明一并取消
     this.setData({ showForm: false, showLocSheet: false, hint: '' })
     // 切到对应菜单，并把地图移到新位置，立即看到新标记
@@ -3745,7 +3943,13 @@ Page({
       mapCenter: { latitude: point.latitude, longitude: point.longitude },
       mapScale: LOCATED_SCALE
     })
-    if (this.mapCtx) setTimeout(() => this.mapCtx.moveToLocation(point), 60)
+    this._syncMarkers()
+    if (this.mapCtx) {
+      setTimeout(() => {
+        this.mapCtx.moveToLocation(point)
+        this._syncMarkers()
+      }, 60)
+    }
     wx.showToast({
       title: '已保存到「' + table.labelOf(form.category) + '」表格',
       icon: 'none'
@@ -3807,7 +4011,7 @@ Page({
     // 云端：过期数据标记为无效（历史数据保留，不删除）；标记失败的留在队列由管理员处理
     if (removed > 0) {
       removedRows.forEach((r) => {
-        if (r && r.id) cloudSync.markRecordInvalid(r.id)
+        if (r && r.id) cloudSync.markRecordInvalid(r.id, 'buddy')
       })
       cloudSync.syncAll().catch(() => {})
       this._refreshList()
@@ -4016,7 +4220,7 @@ Page({
         cloudSync.adminMarkBuddyInvalid(b.id).catch(() => {})
       })
       // 场地本身也标记为历史数据
-      cloudSync.adminMarkVenueInvalid(venue.id).catch(() => {})
+      cloudSync.adminMarkVenueInvalid(venue.id, venue.category).catch(() => {})
     }
     if (!silent) {
       this._refreshList()
@@ -4033,7 +4237,7 @@ Page({
       table.removeById('buddy', venue.id)
       // 本机记录删除后同步删除云端记录与关联留言
       this._deleteMsgsByBuddy(venue.id)
-      cloudSync.markRecordInvalid(venue.id)
+      cloudSync.markRecordInvalid(venue.id, 'buddy')
       cloudSync.syncAll().catch(() => {})
     } else this._hideVenue(venue.id) // 内置示例数据：包内文件不可写，标记隐藏
     this._draft = null
@@ -4079,8 +4283,7 @@ Page({
   /** 隐藏内置示例数据里的某条（包内文件不可写，存 storage） */
   _hideVenue(id) {
     try {
-      const hidden = wx.getStorageSync(VENUE_HIDDEN_KEY) || {}
-      const map = hidden && typeof hidden === 'object' ? hidden : {}
+      const map = this._venueHidden()
       map[id] = 1
       wx.setStorageSync(VENUE_HIDDEN_KEY, map)
     } catch (e) {
@@ -4089,12 +4292,7 @@ Page({
   },
 
   _venueHidden() {
-    try {
-      const hidden = wx.getStorageSync(VENUE_HIDDEN_KEY)
-      return hidden && typeof hidden === 'object' ? hidden : {}
-    } catch (e) {
-      return {}
-    }
+    return this._cachedStorage(VENUE_HIDDEN_KEY, '_hiddenCache')
   },
 
   /** 点附近搭子表单里自己的昵称：确认取消搭子 */
@@ -4184,7 +4382,8 @@ Page({
       // 当前位置图标更新到点按的位置
       this.meOverride = { latitude: point.latitude, longitude: point.longitude }
       this.setData({ pickPoint: point })
-      this._syncMarkers()
+      // 地图快速定位到选中的点并放到最大比例
+      this._focusOnPoint(point)
       return
     }
     // key 固定为 'map'：双击时地图可能缩放导致两次坐标不同，以第一次点击的坐标为准
@@ -4239,11 +4438,13 @@ Page({
 
   /* ---------------- 详情面板（轮播图 / 视频） ---------------- */
 
-  async openDetail(venue) {
+  async openDetail(venue, asChild) {
+    // 非从父详情进入：清空返回栈，避免残留的父详情被误恢复
+    if (!asChild) this._parentDetail = null
     // 运行时记录（u- 前缀，云端有对应文档）：打开详情前先检查云端该记录是否仍有效
     // 无效（已被删除 / 标记历史 / 已过期）→ 提示并阻止打开；内置示例记录不查云端直接打开
     if (venue && venue.id && String(venue.id).indexOf('u-') === 0) {
-      const valid = await cloudSync.checkRecordValid(venue.id)
+      const valid = await cloudSync.checkRecordValid(venue.id, venue.category)
       if (!valid) {
         wx.showToast({
           title: venue.category === 'buddy' ? '这条找搭子记录已无效' : '该场地已不能正常使用',
@@ -4355,12 +4556,8 @@ Page({
         if (ctx && ctx.play) ctx.play()
       }, 320)
     }
-    if (this.mapCtx) {
-      this._ignoreRegion()
-      setTimeout(() => {
-        this.mapCtx.moveToLocation({ latitude: venue.latitude, longitude: venue.longitude })
-      }, 260)
-    }
+    // 选中场地 / 搭子：地图快速定位到该点并放大（原来只调用 moveToLocation，没有缩放）
+    this._focusOnPoint({ latitude: venue.latitude, longitude: venue.longitude })
   },
 
   /* ---------------- 搭子留言：发送 / 收件箱（本机多用户模拟收发） ---------------- */
@@ -4657,7 +4854,7 @@ Page({
     if (table.removeById('buddy', v.id)) {
       // 删除搭子信息：与其关联的留言随之删除；云端记录一并删除
       this._deleteMsgsByBuddy(v.id)
-      cloudSync.markRecordInvalid(v.id)
+      cloudSync.markRecordInvalid(v.id, 'buddy')
       cloudSync.syncAll().catch(() => {})
       this.closeAll()
       this._refreshList()
@@ -4677,8 +4874,48 @@ Page({
     }
   },
 
+  /** 打开下一级页面前保存当前详情，供取消后返回 */
+  _saveParentDetail() {
+    const parent = this.data.selected
+    if (!parent) return
+    this._parentDetail = {
+      selected: Object.assign({}, parent),
+      buddies: (this._detailBuddies || []).slice()
+    }
+  },
+
+  /** 存在父详情则恢复并返回 true；skipRedraw 用于避免地图标记重复重绘抖动 */
+  _restoreParentDetail(skipRedraw) {
+    const parent = this._parentDetail
+    if (!parent) return false
+    this._parentDetail = null
+    this._detailBuddies = parent.buddies
+    this.selectedVenue = parent.selected
+    this.setData({
+      selected: Object.assign({}, parent.selected),
+      selectedBuddies: parent.buddies.map((v) => ({
+        id: v.id,
+        name: v.name,
+        meetAt: v.meetTs ? table.formatTime(v.meetTs) : v.meetAt || '时间未定'
+      })),
+      showForm: false,
+      showLocSheet: false,
+      showMsgPanel: false,
+      showList: false,
+      route: null,
+      polyline: [],
+      showVideo: false,
+      detailDimmed: false,
+      hint: ''
+    })
+    if (!skipRedraw) this._syncMarkers()
+    return true
+  },
+
   closeAll() {
     if (!this.data.selected && !this.data.route && !this.data.showList) return
+    // 从详情页进入的下一级页面：取消 / 关闭时回到父详情，而不是主地图
+    if (this._restoreParentDetail()) return
     const fromDetail = !!this.data.selected
     this.selectedVenue = null
     this.routeDest = null
