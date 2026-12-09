@@ -19,6 +19,8 @@
  *   markExpired           —— 过期数据不删除：标记为历史数据保留（isHistory / historyAt）
  *   historyStats          —— 历史数据统计（free / training / buddy / message）
  *   deleteHistory         —— 按分类一键清除历史数据（event.cat = free|training|buddy|message|all）
+ *   importVenueRecords    —— 批量导入 / 更新球场场馆（event.records：name / latitude / longitude / category）
+ *   updateVenueRecord     —— 管理员直接更新正式场馆记录，场地条件压缩为 12 位 venueCode
  *
  * 除 login 外的所有操作：调用者 openid 必须已在管理员名单中，否则拒绝。
  */
@@ -45,6 +47,167 @@ function recordCol(category) {
 function categoryOfId(id) {
   const m = String(id || '').match(/^u-(free|training|buddy)-/)
   return m ? m[1] : 'buddy'
+}
+
+/** 经纬度统一到 6 位小数作为场地唯一键 */
+function coordKey(lat, lng) {
+  return Number(lat).toFixed(6) + ',' + Number(lng).toFixed(6)
+}
+
+/** 地址是否为空 / null / 未填写地址 */
+function missingVenueAddress(address) {
+  const raw = String(address == null ? '' : address).trim()
+  return !raw || /^(null|未填写地址|暂无地址|批量导入)$/i.test(raw)
+}
+
+/** 由 venueCode 指针决定是否写入云端的可选字段 */
+const VENUE_OPTIONAL_FIELDS = [
+  'images', 'video', 'videoThumb', 'voice', 'voiceDuration', 'desc',
+  'openStart', 'openEnd', 'openStart2', 'openEnd2', 'openTime'
+]
+
+/** 统一提取图片 / 视频，兼容 images、media 与字符串视频 */
+function venueMediaInfo(v) {
+  const src = v || {}
+  let images = Array.isArray(src.images) ? src.images.filter(Boolean).slice() : []
+  if (!images.length) {
+    images = (src.media || [])
+      .filter((m) => {
+        if (!m) return false
+        if (typeof m === 'string') return !!m
+        return !!m.url && m.type !== 'video'
+      })
+      .map((m) => (typeof m === 'string' ? m : m.url))
+  }
+  const rawVideo = src.video && typeof src.video === 'object' ? src.video.url : src.video
+  const videoUrl = String(rawVideo || '').trim()
+  return { images, videoUrl, hasVideo: !!videoUrl, hasMedia: images.length > 0 || !!videoUrl }
+}
+
+/**
+ * 12 位场地特征字符串：室内/户外、灯光/围挡/地胶/球网、开放模式、球台数量、
+ * 图片数、视频、语音留言、文字信息。云端正式记录只存该字符串，前端读取后还原。
+ */
+function encodeVenueCode(v) {
+  const src = v || {}
+  const bit = (key) => (src[key] === 'yes' ? '1' : '0')
+  const type = src.venueType === 'indoor' ? '0' : '1'
+  const openMode = src.openMode === 'allday' ? '0' : '1'
+  const raw = Number(src.courtCount)
+  const count = Math.min(99, Math.max(0, isFinite(raw) ? Math.round(raw) : 0))
+  const media = venueMediaInfo(src)
+  const imageCount = Math.min(9, Math.max(0, media.images.length))
+  const videoUrl = media.videoUrl
+  const desc = String(src.desc || '').trim()
+  const hasText = !!desc && desc !== '暂未填写描述'
+  return type + bit('hasLight') + bit('hasFence') + bit('hasCourt') + bit('hasNet') +
+    openMode + ('0' + count).slice(-2) + String(imageCount) +
+    (videoUrl ? '1' : '0') + (src.voice ? '1' : '0') + (hasText ? '1' : '0')
+}
+
+/** 特征值 → 需要写入 / 检索的可选字段指针 */
+function venueCodeFields(code) {
+  const s = String(code || '')
+  if (!/^\d{12}$/.test(s)) return []
+  const fields = []
+  if (s[5] === '1') fields.push('openStart', 'openEnd', 'openStart2', 'openEnd2', 'openTime')
+  if (Number(s[8]) > 0) fields.push('images')
+  if (s[9] === '1') fields.push('video', 'videoThumb')
+  if (s[10] === '1') fields.push('voice', 'voiceDuration')
+  if (s[11] === '1') fields.push('desc')
+  return fields
+}
+
+/** 批量导入记录的 doc id：按经纬度生成，同一坐标不会重复写入 */
+function importDocId(category, lat, lng) {
+  return 'imp-' + category + '-' + encodeURIComponent(coordKey(lat, lng))
+}
+
+/** 云端是否已有同一经纬度的有效场地（免费球场 + 训练场馆） */
+async function coordExists(lat, lng) {
+  const counts = await Promise.all(
+    [COL_FREE, COL_TRAINING].map((col) =>
+      db
+        .collection(col)
+        .where({ latitude: Number(lat), longitude: Number(lng), isHistory: _.neq(true) })
+        .count()
+        .catch(() => ({ total: 0 }))
+    )
+  )
+  return counts.some((res) => ((res && res.total) || 0) > 0)
+}
+
+/** 同坐标云端记录地址缺失时，用导入行补全地址；返回更新条数 */
+async function fillExistingAddresses(row) {
+  if (!row || !row.address || missingVenueAddress(row.address)) return 0
+  let updated = 0
+  for (const col of [COL_FREE, COL_TRAINING]) {
+    const res = await db
+      .collection(col)
+      .where({
+        latitude: Number(row.latitude),
+        longitude: Number(row.longitude),
+        isHistory: _.neq(true)
+      })
+      .get()
+      .catch(() => ({ data: [] }))
+    const docs = (res && res.data) || []
+    for (const doc of docs) {
+      if (!missingVenueAddress(doc.address)) continue
+      try {
+        await db.collection(col).doc(doc._id).update({
+          data: { address: row.address, updatedAt: Date.now() }
+        })
+        updated++
+      } catch (e) {
+        /* 单条更新失败不影响整批导入 */
+      }
+    }
+  }
+  return updated
+}
+
+/** 规范化导入字段；返回 null 表示跳过 */
+function normalizeImportRow(row) {
+  if (!row || typeof row !== 'object') return null
+  const name = String(row.name || '').trim()
+  const lat = Number(row.latitude)
+  const lng = Number(row.longitude)
+  const cat = String(row.category || '').trim()
+  if (!name || !isFinite(lat) || !isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) return null
+  if (cat !== 'free' && cat !== 'training') return null
+  const flat = Number(lat.toFixed(6))
+  const flng = Number(lng.toFixed(6))
+  const now = Date.now()
+  return {
+    id: importDocId(cat, flat, flng),
+    category: cat,
+    price: cat === 'free' ? 'free' : 'paid',
+    name,
+    subtitle: '批量导入',
+    desc: '',
+    address: missingVenueAddress(row.address) ? '' : String(row.address).trim(),
+    latitude: flat,
+    longitude: flng,
+    city: String(row.city || ''),
+    images: [],
+    avatar: '',
+    voice: '',
+    voiceDuration: 0,
+    video: '',
+    videoThumb: '',
+    locId: '',
+    meetAt: '',
+    meetTs: 0,
+    expireAt: 0,
+    creator: 'admin',
+    loginNick: 'admin',
+    createdAt: now,
+    updatedAt: now,
+    isHistory: false,
+    cloudSynced: true,
+    importSource: String(row.importSource || '批量导入')
+  }
 }
 
 /** 读取管理员配置文档（不存在时返回 null） */
@@ -77,6 +240,31 @@ async function handle(event) {
     return { ok: true, msg: '管理员已登录后端' }
   }
 
+  // 场馆地址回填：普通用户也可在同步时补全缺失地址，且只允许写入原本为空的地址
+  if (action === 'updateVenueAddress') {
+    const id = String(event.id || '').trim()
+    const category = String(event.category || '')
+    const address = String(event.address || '').trim()
+    if (!id || !address || missingVenueAddress(address)) {
+      return { ok: false, msg: '缺少记录 id 或有效地址' }
+    }
+    if (category !== 'free' && category !== 'training') {
+      return { ok: false, msg: '只支持球场 / 场馆地址回填' }
+    }
+    try {
+      const res = await db.collection(recordCol(category)).doc(id).get()
+      const doc = res && res.data
+      if (!doc) return { ok: false, msg: '云端记录不存在' }
+      if (!missingVenueAddress(doc.address)) return { ok: true, updated: false }
+      await db.collection(recordCol(category)).doc(id).update({
+        data: { address, updatedAt: Date.now() }
+      })
+      return { ok: true, updated: true }
+    } catch (e) {
+      return { ok: false, msg: (e && (e.message || e.errMsg)) || '地址回填失败' }
+    }
+  }
+
   // 其余操作：仅管理员 openid（后端只能 admin 登录并管理）
   const openDoc = await getConfigDoc('openids')
   const admins = (openDoc && openDoc.list) || []
@@ -85,6 +273,76 @@ async function handle(event) {
   }
 
   switch (action) {
+    case 'updateVenueRecord': {
+      // 管理员保存场馆资料：只写 8 位特征字符串，正式云端记录不再冗余存条件明细
+      const id = String(event.id || '').trim()
+      const category = String(event.category || '')
+      const patch = event.patch && typeof event.patch === 'object' ? event.patch : {}
+      if (!id || (category !== 'free' && category !== 'training')) {
+        return { ok: false, msg: '缺少记录 id 或场馆分类' }
+      }
+      try {
+        const col = db.collection(recordCol(category))
+        const exist = await col.doc(id).get().catch(() => null)
+        const old = (exist && exist.data) || {}
+        const merged = Object.assign({}, old, patch)
+        const conditionKeys = [
+          'venueType', 'courtCount', 'hasFence', 'hasLight', 'hasCourt', 'hasNet',
+          'openMode', 'openStart', 'openEnd', 'openStart2', 'openEnd2', 'openTime'
+        ]
+        const hasConditionPatch = conditionKeys.some((k) =>
+          Object.prototype.hasOwnProperty.call(patch, k)
+        )
+        const oldCodeValid = /^\d{12}$/.test(String(old.venueCode || ''))
+        const venueCode = hasConditionPatch || !oldCodeValid
+          ? encodeVenueCode(merged)
+          : old.venueCode
+        const data = {
+          category,
+          name: String(merged.name || '').trim(),
+          address: String(merged.address || '').trim(),
+          desc: String(merged.desc || '').trim(),
+          voice: merged.voice || '',
+          voiceDuration: Number(merged.voiceDuration) || 0,
+          images: Array.isArray(merged.images) ? merged.images : [],
+          video: merged.video || '',
+          videoThumb: merged.videoThumb || '',
+          venueCode,
+          latitude: Number(merged.latitude),
+          longitude: Number(merged.longitude),
+          isHistory: false,
+          cloudSynced: true,
+          updatedAt: Date.now()
+        }
+        conditionKeys.forEach((key) => { delete data[key] })
+        // 可选字段按 venueCode 指针写入，避免云端存储无意义空字段
+        const pointer = venueCodeFields(venueCode)
+        const optional = {}
+        VENUE_OPTIONAL_FIELDS.forEach((key) => {
+          optional[key] = data[key]
+          delete data[key]
+        })
+        pointer.forEach((key) => {
+          if (optional[key] !== undefined) data[key] = optional[key]
+        })
+        if (!data.name || !isFinite(data.latitude) || !isFinite(data.longitude)) {
+          return { ok: false, msg: '场馆名称或坐标无效' }
+        }
+        if (exist && exist.data) {
+          await col.doc(id).update({ data })
+        } else {
+          await col.doc(id).set({
+            data: Object.assign(
+              { creator: 'admin', loginNick: 'admin', createdAt: Date.now() },
+              data
+            )
+          })
+        }
+        return { ok: true, updated: true, venueCode }
+      } catch (e) {
+        return { ok: false, msg: (e && (e.message || e.errMsg)) || '正式记录写入失败' }
+      }
+    }
     case 'setPassword': {
       const pwd = String(event.password || '').trim()
       if (!pwd) return { ok: false, msg: '密码不能为空' }
@@ -236,6 +494,67 @@ async function handle(event) {
         removed += await rm(recordCol(cat), { isHistory: true })
       }
       return { ok: true, msg: '已删除历史数据 ' + removed + ' 条' }
+    }
+    case 'importVenueRecords': {
+      // 批量导入 / 更新：数据文件字段 name / latitude / longitude / category（categorie）
+      const rows = Array.isArray(event.records) ? event.records : []
+      if (!rows.length) return { ok: false, msg: '没有可导入的数据' }
+      if (rows.length > 500) return { ok: false, msg: '单次最多导入 500 条，请分批上传' }
+      const valid = []
+      const skipped = []
+      rows.forEach((r, i) => {
+        const row = normalizeImportRow(r)
+        if (row) valid.push(row)
+        else skipped.push(i + 1)
+      })
+      if (!valid.length) return { ok: false, msg: '文件中没有有效记录（需包含 name / latitude / longitude / category）' }
+      let imported = 0
+      let existing = 0
+      let addressFilled = 0
+      const failed = []
+      const seen = {}
+      // 经纬度相同视为同一场地：不重复写入；但云端已有记录地址缺失时，用最近 POI 地址补全。
+      // 客户端已按 10 条一批调用，这里仍按 10 条并发兜底。
+      for (let i = 0; i < valid.length; i += 10) {
+        const chunk = valid.slice(i, i + 10)
+        const results = await Promise.all(
+          chunk.map(async (row) => {
+            const key = coordKey(row.latitude, row.longitude)
+            if (seen[key]) {
+              existing++
+              addressFilled += await fillExistingAddresses(row)
+              return false
+            }
+            seen[key] = true
+            try {
+              if (await coordExists(row.latitude, row.longitude)) {
+                existing++
+                addressFilled += await fillExistingAddresses(row)
+                return false
+              }
+              const data = Object.assign({}, row, { updatedAt: Date.now() })
+              await db.collection(recordCol(row.category)).doc(row.id).set({ data })
+              return true
+            } catch (e) {
+              failed.push(row.name)
+              return false
+            }
+          })
+        )
+        imported += results.filter(Boolean).length
+      }
+      return {
+        ok: true,
+        imported,
+        skipped: skipped.length + existing,
+        existing,
+        failed: failed.length,
+        addressFilled,
+        msg:
+          '云端导入完成：成功 ' + imported + ' 条，跳过 ' + (skipped.length + existing) +
+          ' 条（经纬度重复 ' + existing + ' 条），失败 ' + failed.length +
+          ' 条，补全地址 ' + addressFilled + ' 条'
+      }
     }
     default:
       return { ok: false, msg: '未知操作：' + action }

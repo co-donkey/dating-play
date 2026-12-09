@@ -1,0 +1,41 @@
+<view class="gym-page">
+  <map
+    id="gymMap"
+    class="gym-map"
+    latitude="{{center.latitude}}"
+    longitude="{{center.longitude}}"
+    scale="{{scale}}"
+    markers="{{markers}}"
+    show-location="{{true}}"
+    bindmarkertap="onMarkerTap"
+  ></map>
+
+  <view class="gym-topbar">
+    <view class="gym-back" bindtap="onBack">‹ 返回</view>
+    <view class="gym-title">同城健身馆 · {{list.length}} 家</view>
+  </view>
+
+  <view wx:if="{{loading}}" class="gym-tip">正在搜索{{city}}健身馆…</view>
+  <view wx:elif="{{!list.length}}" class="gym-tip">未找到{{city}}的健身馆</view>
+
+  <view wx:if="{{selected}}" class="gym-detail">
+    <view class="gym-detail-head">
+      <text class="gym-detail-name">{{selected.name}}</text>
+      <text class="gym-detail-close" bindtap="closeDetail">×</text>
+    </view>
+    <view class="gym-detail-addr">{{selected.address || '地址未提供'}}</view>
+  </view>
+
+  <scroll-view wx:if="{{list.length}}" class="gym-list" scroll-x enable-flex>
+    <view
+      class="gym-item"
+      wx:for="{{list}}"
+      wx:key="id"
+      data-index="{{index}}"
+      bindtap="onGymItemTap"
+    >
+      <text class="gym-item-name">{{item.name}}</text>
+      <text class="gym-item-addr">{{item.address || '地址未提供'}}</text>
+    </view>
+  </scroll-view>
+</view>

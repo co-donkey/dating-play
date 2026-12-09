@@ -20,10 +20,10 @@ function metersBetween(a, b) {
   return 2 * R * Math.asin(Math.min(1, Math.sqrt(s)))
 }
 
-/** 距离文案：980m / 2.4km */
+/** 距离文案：100 米以内显示米数，其余统一用 km（如 80m / 0.1km / 2.4km） */
 function formatDistance(m) {
   if (m == null) return ''
-  if (m < 1000) return Math.round(m) + 'm'
+  if (m < 100) return Math.round(m) + 'm'
   return (m / 1000).toFixed(1) + 'km'
 }
 

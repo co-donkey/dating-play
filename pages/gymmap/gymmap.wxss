@@ -1,0 +1,137 @@
+.gym-page {
+  width: 100%;
+  min-height: 100vh;
+  background: #f1f5f9;
+}
+
+.gym-map {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 100vw;
+  height: 100vh;
+}
+
+.gym-topbar {
+  position: fixed;
+  left: 24rpx;
+  right: 24rpx;
+  top: 24rpx;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 18rpx 24rpx;
+  border-radius: 18rpx;
+  background: rgba(255, 255, 255, 0.96);
+  box-shadow: 0 8rpx 24rpx rgba(15, 23, 42, 0.14);
+}
+
+.gym-back {
+  font-size: 28rpx;
+  color: #dc2626;
+  font-weight: 600;
+}
+
+.gym-title {
+  font-size: 30rpx;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.gym-tip {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  z-index: 9;
+  transform: translate(-50%, -50%);
+  padding: 20rpx 32rpx;
+  border-radius: 16rpx;
+  background: rgba(15, 23, 42, 0.78);
+  color: #ffffff;
+  font-size: 26rpx;
+}
+
+.gym-detail {
+  position: fixed;
+  left: 24rpx;
+  right: 24rpx;
+  bottom: 250rpx;
+  z-index: 10;
+  padding: 22rpx 24rpx;
+  border-radius: 18rpx;
+  background: #ffffff;
+  box-shadow: 0 12rpx 32rpx rgba(15, 23, 42, 0.18);
+}
+
+.gym-detail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.gym-detail-name {
+  font-size: 30rpx;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.gym-detail-close {
+  font-size: 36rpx;
+  line-height: 1;
+  color: #94a3b8;
+  padding: 0 8rpx;
+}
+
+.gym-detail-addr {
+  margin-top: 8rpx;
+  font-size: 24rpx;
+  color: #64748b;
+  line-height: 1.5;
+}
+
+.gym-list {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 10;
+  height: 220rpx;
+  padding: 20rpx 24rpx 32rpx;
+  box-sizing: border-box;
+  background: #ffffff;
+  box-shadow: 0 -8rpx 28rpx rgba(15, 23, 42, 0.12);
+  white-space: nowrap;
+}
+
+.gym-item {
+  display: inline-flex;
+  width: 280rpx;
+  height: 148rpx;
+  margin-right: 18rpx;
+  padding: 18rpx;
+  box-sizing: border-box;
+  border-radius: 16rpx;
+  border: 2rpx solid #e2e8f0;
+  background: #f8fafc;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.gym-item-name {
+  font-size: 26rpx;
+  font-weight: 700;
+  color: #0f172a;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gym-item-addr {
+  margin-top: 8rpx;
+  font-size: 21rpx;
+  color: #64748b;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

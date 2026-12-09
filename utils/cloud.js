@@ -2,10 +2,12 @@
  * 微信云开发数据层：把本地搭子信息 / 留言 / 上传的音视频等保存到远端微信云服务器
  *
  * 云数据库集合（数据表）：
- *   free_records     —— 免费球场（free）运行时新增记录（_id = 本地记录 id）
- *   training_records —— 训练场馆（training）运行时新增记录
+ *   free_records     —— 免费球场（free）运行时新增记录（场地条件压缩为 12 位 venueCode）
+ *   training_records —— 训练场馆（training）运行时新增记录（同上）
  *   buddy_records    —— 搭子（buddy）运行时新增记录
  *   messages         —— 搭子留言（_id = 留言 id）
+ *   venue_supplements —— 用户在详情页提交的场馆描述 / 音视频补充表单（status = pending / approved / rejected）
+ *   venue_details     —— 管理员审核后写入的正式场馆描述 / 音视频覆盖（_id = 场馆 id）
  *   sync_flags       —— 多客户端同步标志：doc 'db' = { rev: 自增版本号, at: 最近更改时间 }
  *                        （权限需设为「所有用户可读写」，仅存一个数字，多端据此感知云端有更改）
  *   admin_config     —— 后端管理员配置：
@@ -16,6 +18,7 @@
  * 集合权限（云开发控制台手动设置）：
  *   free_records / training_records / buddy_records / messages：「所有用户可读，仅创建者可写」
  *   —— 本人可读写 / 标记无效自己的记录，别人的记录只能读；admin_config 仅由云函数（服务端）读写。
+ *   venue_supplements / venue_details：「所有用户可读写」（提交补充 / 跨端同步审核结果）。
  *
  * 无效数据（历史数据）策略：
  *   普通用户的删除 / 不找了 / 数据过期 → 云端只打 isHistory 标记（保留数据，不硬删除）；
@@ -30,19 +33,40 @@
  */
 
 /** 云开发环境 ID：在「云开发控制台 - 设置 - 环境设置」查看，替换成自己的环境 ID */
-const CLOUD_ENV = 'cloud1-d8gf02kvc6b66b5a4'
+const CLOUD_ENV = 'cloud1-d4g179qdffd9382ac'
 
 /** 表格模块：云端合并直接写表 storage 后调用 invalidateCache() 失效 allVenues 缓存 */
 const tableMod = require('./table')
+const { encodeVenueCode, decodeVenueCode, venueCodeFields } = tableMod
+/** 场馆描述 / 音视频补充数据（正式覆盖 + 待审核表单） */
+const venueInfo = require('./venueInfo')
 
 /** 三张数据表的本地缓存 key（与 data/table-*.js 的 storageKey 一致） */
 const TABLE_KEYS = ['table_free', 'table_training', 'table_buddy']
+/** 场地条件字段已压缩进 venueCode，云端正式记录不再逐项存储 */
+const VENUE_CODE_FIELDS = [
+  'venueType', 'courtCount', 'hasFence', 'hasLight', 'hasCourt', 'hasNet', 'openMode'
+]
+/** 由 venueCode 指针决定是否检索 / 写入的可选字段 */
+const VENUE_OPTIONAL_FIELDS = [
+  'images', 'video', 'videoThumb', 'voice', 'voiceDuration', 'desc',
+  'openStart', 'openEnd', 'openStart2', 'openEnd2', 'openTime'
+]
+/** 不依赖特征值、始终需要的基础字段 */
+const VENUE_BASE_FIELDS = [
+  'id', 'category', 'name', 'address', 'latitude', 'longitude', 'city', 'price',
+  'creator', 'loginNick', 'createdAt', 'updatedAt', 'isHistory', 'expireAt',
+  'locId', 'meetAt', 'meetTs', 'subtitle', 'badge', 'badgeColor', 'bg', 'venueCode'
+]
 
 /** 三类运行期记录分别写入的云端集合 */
 const COL_FREE = 'free_records'
 const COL_TRAINING = 'training_records'
 const COL_BUDDY = 'buddy_records'
 const RECORD_COLLECTIONS = { free: COL_FREE, training: COL_TRAINING, buddy: COL_BUDDY }
+/** 场馆信息补充：待审核表单（用户提交）与审核通过后的正式覆盖（管理员审核写入） */
+const COL_VENUE_SUPPLEMENTS = 'venue_supplements'
+const COL_VENUE_DETAILS = 'venue_details'
 
 /** 从记录内容或 id（u-<category>-...）推断分类 */
 function recordCategory(row) {
@@ -67,6 +91,10 @@ const MSG_KEY = 'buddy_messages'
  */
 const PENDING_INVALIDS = 'cloud_pending_invalids'
 const PENDING_MSG_INVALIDS = 'cloud_pending_msg_invalids'
+/** 地址已按最近 POI 回填过的云端记录（避免每次同步重复逆地理编码） */
+const ADDR_BACKFILL_KEY = 'cloud_addr_backfilled'
+/** 腾讯位置服务 Key（逆地理编码补全省略地址用） */
+const LBS_KEY = 'TJXBZ-ST6L4-KYMUE-FFHEL-KDIXS-KWFSD'
 
 /**
  * 数据库更改标志位（dirty flag）：
@@ -294,6 +322,68 @@ async function uploadRowMedia(row) {
   return out
 }
 
+/** 场馆补充表单 / 正式覆盖里的音视频上传 */
+async function uploadVenueInfoMedia(item) {
+  const out = Object.assign({}, item)
+  out.voice = await uploadMedia(out.voice)
+  out.video = await uploadMedia(out.video)
+  out.videoThumb = await uploadMedia(out.videoThumb)
+  const images = Array.isArray(out.images) ? out.images : []
+  out.images = await Promise.all(images.map((url) => uploadMedia(url)))
+  return out
+}
+
+/** 推送一条待审核补充表单到云端（普通用户创建，管理员拉取审核） */
+async function pushSupplement(s) {
+  if (!ready() || !s || !s.id) return false
+  try {
+    const data = await uploadVenueInfoMedia(s)
+    await db().collection(COL_VENUE_SUPPLEMENTS).doc(s.id).set({ data })
+    cloudLog('场馆补充表单已写入云端：' + s.id)
+    return true
+  } catch (e) {
+    cloudLog('场馆补充表单推送失败（' + s.id + '）：' + (e && (e.errMsg || e.message)))
+    return false
+  }
+}
+
+/** 推送管理员审核后的正式覆盖到云端（内置场馆也能跨端生效） */
+async function pushVenueDetail(id) {
+  if (!ready() || !id) return false
+  const d = venueInfo.detailOf(id)
+  if (!d) return false
+  try {
+    const data = await uploadVenueInfoMedia(d)
+    data.venueId = id
+    await db().collection(COL_VENUE_DETAILS).doc(id).set({ data })
+    cloudLog('场馆正式信息已写入云端：' + id)
+    return true
+  } catch (e) {
+    cloudLog('场馆正式信息推送失败（' + id + '）：' + (e && (e.errMsg || e.message)))
+    return false
+  }
+}
+
+/** 拉取云端场馆补充表单 / 正式覆盖，失败返回 null（不能当作云端为空） */
+async function pullVenueInfo() {
+  if (!ready()) return null
+  const [supplements, details] = await Promise.all([
+    pullAll(COL_VENUE_SUPPLEMENTS),
+    pullAll(COL_VENUE_DETAILS)
+  ])
+  if (!supplements || !details) return null
+  return { supplements, details }
+}
+
+/** 场馆补充数据推送失败：回退同步标记，下次重试 */
+function resetSupplementSynced(id) {
+  venueInfo.markSupplementSynced(id, false)
+}
+
+function resetDetailSynced(id) {
+  venueInfo.markDetailSynced(id, false)
+}
+
 /** 推送 / 更新一条记录到云端（doc(id).set：存在则覆盖，不存在则创建）；失败打日志便于排查 */
 async function pushRecord(row) {
   if (!ready() || !row || !row.id) {
@@ -302,6 +392,21 @@ async function pushRecord(row) {
   }
   try {
     const data = await uploadRowMedia(row)
+    if (row.category !== 'buddy') {
+      const code = encodeVenueCode(row)
+      data.venueCode = code
+      VENUE_CODE_FIELDS.forEach((key) => { delete data[key] })
+      // 只写指针命中的可选字段，不枚举整行内容
+      const pointer = venueCodeFields(code)
+      const optional = {}
+      VENUE_OPTIONAL_FIELDS.forEach((key) => {
+        optional[key] = data[key]
+        delete data[key]
+      })
+      pointer.forEach((key) => {
+        if (optional[key] !== undefined) data[key] = optional[key]
+      })
+    }
     data.cloudSynced = true
     const col = recordCollection(recordCategory(row))
     await db().collection(col).doc(row.id).set({ data })
@@ -780,6 +885,103 @@ function writeStorage(key, value) {
   }
 }
 
+/** 地址是否为空 / null / 未填写地址 */
+function missingVenueAddress(address) {
+  const raw = String(address == null ? '' : address).trim()
+  return !raw || /^(null|未填写地址|暂无地址|批量导入)$/i.test(raw)
+}
+
+/** 坐标 → 最近 POI 地址 */
+function geocodePoiAddress(point) {
+  return new Promise((resolve) => {
+    if (!LBS_KEY || !point || point.latitude == null || point.longitude == null) {
+      resolve('')
+      return
+    }
+    wx.request({
+      url: 'https://apis.map.qq.com/ws/geocoder/v1/',
+      data: {
+        location: point.latitude + ',' + point.longitude,
+        key: LBS_KEY,
+        get_poi: 1
+      },
+      timeout: 5000,
+      success: (res) => {
+        const body = res && res.data ? res.data : {}
+        if (body.status !== 0) {
+          resolve('')
+          return
+        }
+        const result = body.result || {}
+        const poi = (result.pois || [])[0] || {}
+        resolve(
+          String(
+            poi.address || poi.title || poi.name ||
+              (result.formatted_addresses && result.formatted_addresses.recommend) ||
+              result.address || ''
+          ).trim()
+        )
+      },
+      fail: () => resolve('')
+    })
+  })
+}
+
+/** 同步拉取到的场馆地址缺失时，用最近 POI 回填本地与云端 */
+async function backfillRemoteAddresses(remote) {
+  if (!Array.isArray(remote)) return 0
+  const done = readStorage(ADDR_BACKFILL_KEY, {}) || {}
+  const targets = remote.filter((d) => {
+    if (!d || (d.category !== 'free' && d.category !== 'training')) return false
+    if (done[d.id] || !missingVenueAddress(d.address)) return false
+    const lat = Number(d.latitude)
+    const lng = Number(d.longitude)
+    return isFinite(lat) && isFinite(lng)
+  })
+  if (!targets.length) return 0
+  let filled = 0
+  for (let i = 0; i < targets.length; i += 10) {
+    await Promise.all(
+      targets.slice(i, i + 10).map(async (doc) => {
+        const address = await geocodePoiAddress({
+          latitude: Number(doc.latitude),
+          longitude: Number(doc.longitude)
+        })
+        if (!address) return
+        doc.address = address
+        let updated = false
+        try {
+          await db().collection(recordCollection(doc.category)).doc(doc.id).update({
+            data: { address, updatedAt: Date.now() }
+          })
+          updated = true
+        } catch (e) {
+          cloudLog('场馆地址回填云端失败，尝试云函数接口（' + doc.id + '）')
+        }
+        if (!updated) {
+          const res = await callAdmin('updateVenueAddress', {
+            id: doc.id,
+            category: doc.category,
+            address
+          }).catch(() => null)
+          if (res && res.ok) {
+            updated = true
+          } else {
+            cloudLog('场馆地址回填云端失败（' + doc.id + '）：' + ((res && res.msg) || '云函数未部署'))
+          }
+        }
+        // 只有云端写入成功才标记完成，失败时下次同步继续重试
+        if (updated) {
+          done[doc.id] = true
+          filled++
+        }
+      })
+    )
+  }
+  writeStorage(ADDR_BACKFILL_KEY, done)
+  return filled
+}
+
 /** 本地删除记录：加入待标记无效队列，下次同步时在云端打 isHistory 标记
  * 队列项带 category，确保本地行已删除后仍能定位到对应的云端集合；兼容旧版纯 id 队列项 */
 function markRecordInvalid(id, category) {
@@ -807,6 +1009,21 @@ function contentEq(local, remote) {
     delete c.cloudSynced
     delete c._openid
     delete c.id
+    // 本地行保留明细字段用于渲染，云端只存 venueCode；比较前统一成同一种结构
+    if (c.category !== 'buddy') {
+      const code = c.venueCode || encodeVenueCode(c)
+      const pointer = venueCodeFields(code)
+      const optional = {}
+      VENUE_OPTIONAL_FIELDS.forEach((key) => {
+        optional[key] = c[key]
+        delete c[key]
+      })
+      pointer.forEach((key) => {
+        if (optional[key] !== undefined) c[key] = optional[key]
+      })
+      VENUE_CODE_FIELDS.forEach((key) => { delete c[key] })
+      c.venueCode = code
+    }
     return JSON.stringify(c)
   }
   return strip(local) === strip(remote)
@@ -819,7 +1036,16 @@ function contentEq(local, remote) {
  * 返回 Promise<{pushed, pushFailed, pulled, msgsPulled, removed}>
  */
 async function syncAll() {
-  const out = { pushed: 0, pushFailed: 0, pulled: 0, msgsPulled: 0, removed: 0, invalidated: 0 }
+  const out = {
+    pushed: 0,
+    pushFailed: 0,
+    pulled: 0,
+    msgsPulled: 0,
+    venueInfoPulled: 0,
+    removed: 0,
+    invalidated: 0,
+    addressFilled: 0
+  }
   if (!ready()) {
     // 逐项打印失败原因，定位是哪一环不通（模拟器常见：基础库过低 / 测试号 / 账号无云环境权限）
     cloudLog(
@@ -831,7 +1057,13 @@ async function syncAll() {
     )
     return out
   }
-  if (_syncing) return out
+  // 已有同步在跑时等待其结束，避免管理员保存后的这次 syncAll 被直接跳过
+  if (_syncing) {
+    for (let i = 0; i < 20 && _syncing; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 100))
+    }
+    if (_syncing) return out
+  }
   _syncing = true
   try {
     await doSyncAll(out)
@@ -854,7 +1086,7 @@ async function syncAll() {
       _retryNotBefore = 0
     }
     cloudLog('同步完成：推送 ' + out.pushed + '（失败 ' + out.pushFailed + '）、标记历史 ' + out.invalidated + '、拉取记录 ' + out.pulled + '、拉取留言 ' + out.msgsPulled + '、同步删除 ' + out.removed)
-    if (_onSynced && (out.pulled || out.msgsPulled || out.removed)) {
+    if (_onSynced && (out.pulled || out.msgsPulled || out.venueInfoPulled || out.removed)) {
       try {
         _onSynced(out)
       } catch (e) {
@@ -940,6 +1172,35 @@ async function doSyncAll(out) {
       })
     }
   }
+  // 2b. 推送场馆补充表单（用户提交）与正式覆盖（管理员审核）
+  venueInfo.supplements().filter((s) => s && s.id && !s.cloudSynced).forEach((s) => {
+    const id = s.id
+    const marked = Object.assign({}, s, { cloudSynced: true })
+    venueInfo.markSupplementSynced(id, true)
+    out.pushed++
+    pushTasks.push(
+      pushSupplement(marked).then((ok) => {
+        if (!ok) {
+          resetSupplementSynced(id)
+          out.pushFailed++
+        }
+      })
+    )
+  })
+  Object.keys(venueInfo.details()).forEach((id) => {
+    const d = venueInfo.detailOf(id)
+    if (!d || d.cloudSynced) return
+    venueInfo.saveDetail(id, { cloudSynced: true })
+    out.pushed++
+    pushTasks.push(
+      pushVenueDetail(id).then((ok) => {
+        if (!ok) {
+          resetDetailSynced(id)
+          out.pushFailed++
+        }
+      })
+    )
+  })
   // 等待推送全部结束（成功 / 失败都继续后续步骤）
   await Promise.all(pushTasks)
 
@@ -972,11 +1233,14 @@ async function doSyncAll(out) {
   //  - 拉取成功但远端为空（如云端数据被清空）→ 以云端为准：本地已同步记录全部移除
   // 记录与留言互不依赖：并发拉取，省掉一段串行网络往返
   const remoteMsgsPromise = pullMsgs()
+  const remoteVenueInfoPromise = pullVenueInfo()
   const remote = await pullRecords()
   if (!remote) {
     cloudLog('跳过记录合并（拉取失败，本地数据保留）')
     return
   }
+  // 场馆地址为空 / null / 未填写地址：用该坐标最近 POI 回填，并写回云端
+  out.addressFilled = await backfillRemoteAddresses(remote)
   if (!remote.length) {
     cloudLog('云端三张记录表均为空（拉取成功）→ 以云端为准，移除本地已同步缓存记录')
   }
@@ -1011,8 +1275,6 @@ async function doSyncAll(out) {
   // 4b. 合并远端有效记录
   remote.forEach((doc) => {
     if (!isValidDoc(doc)) return // 历史 / 过期：不进本机（上面已同步移除本地已有行）
-    const row = Object.assign({}, doc, { cloudSynced: true })
-    delete row._openid
     let found = null
     let idx = -1
     for (const key of TABLE_KEYS) {
@@ -1023,6 +1285,24 @@ async function doSyncAll(out) {
         break
       }
     }
+    const localRow = found ? tableRows[found][idx] : null
+    let row = Object.assign({}, doc, { cloudSynced: true })
+    if (doc.category !== 'buddy' && doc.venueCode) {
+      const decoded = decodeVenueCode(doc.venueCode, localRow || doc)
+      if (decoded) {
+        // 只取基础字段 + venueCode 指针命中的字段，不枚举对象内容
+        const picked = {}
+        VENUE_BASE_FIELDS.forEach((key) => {
+          if (doc[key] !== undefined) picked[key] = doc[key]
+        })
+        Object.assign(picked, decoded)
+        venueCodeFields(doc.venueCode).forEach((key) => {
+          if (doc[key] !== undefined) picked[key] = doc[key]
+        })
+        row = Object.assign(picked, { cloudSynced: true })
+      }
+    }
+    delete row._openid
     if (found) {
       // 本地已有该 id：内容一致 → 跳过（避免重复写入与页面重建）
       if (!contentEq(tableRows[found][idx], doc)) {
@@ -1092,6 +1372,57 @@ async function doSyncAll(out) {
       }
     })
     if (msgDirty) writeStorage(MSG_KEY, local)
+  }
+
+  // 6. 拉取场馆补充表单 / 正式覆盖：跨端一致，审核状态以云端为准
+  const remoteVenueInfo = await remoteVenueInfoPromise
+  if (remoteVenueInfo) {
+    const localSupps = venueInfo.supplements()
+    let suppDirty = false
+    remoteVenueInfo.supplements.forEach((doc) => {
+      const row = Object.assign({}, doc, { id: doc.id || doc._id, cloudSynced: true })
+      delete row._openid
+      const idx = localSupps.findIndex((s) => s && s.id === row.id)
+      if (idx < 0) {
+        localSupps.push(row)
+        suppDirty = true
+        out.venueInfoPulled++
+      } else if (!contentEq(localSupps[idx], row)) {
+        localSupps[idx] = row
+        suppDirty = true
+        out.venueInfoPulled++
+      }
+    })
+    if (suppDirty) {
+      // 批量结果直接落 storage（addSupplement 只用于单条）
+      try {
+        wx.setStorageSync(venueInfo.SUPPLEMENT_KEY, localSupps)
+      } catch (e) {
+        /* 忽略 */
+      }
+    }
+    const localDetails = venueInfo.details()
+    let detailDirty = false
+    remoteVenueInfo.details.forEach((doc) => {
+      const id = doc.venueId || doc.id
+      if (!id) return
+      const row = Object.assign({}, doc, { cloudSynced: true })
+      delete row._openid
+      delete row.id
+      delete row._id
+      if (!localDetails[id] || !contentEq(localDetails[id], row)) {
+        localDetails[id] = row
+        detailDirty = true
+        out.venueInfoPulled++
+      }
+    })
+    if (detailDirty) {
+      try {
+        wx.setStorageSync(venueInfo.DETAIL_KEY, localDetails)
+      } catch (e) {
+        /* 忽略 */
+      }
+    }
   }
 
   return out
@@ -1165,6 +1496,11 @@ function adminDeleteHistory(cat) {
   return callAdmin('deleteHistory', { cat })
 }
 
+/** 管理员批量导入 / 更新云端球场场馆：records = [{ name, latitude, longitude, category }] */
+function adminImportVenueRecords(records) {
+  return callAdmin('importVenueRecords', { records })
+}
+
 function callAdmin(action, data) {
   return new Promise((resolve) => {
     if (!ready()) {
@@ -1188,6 +1524,16 @@ function callAdmin(action, data) {
       }
     })
   })
+}
+
+/** 将补全后的场馆地址写入云端记录（仅允许写入缺失地址） */
+function updateVenueAddress(id, category, address) {
+  return callAdmin('updateVenueAddress', { id, category, address })
+}
+
+/** 管理员保存：直接写入正式云端场馆记录 */
+function updateVenueRecord(id, category, patch) {
+  return callAdmin('updateVenueRecord', { id, category, patch })
 }
 
 /** 推送失败的留言回退 cloudSynced 标记 */
@@ -1334,6 +1680,8 @@ module.exports = {
   clearDirty,
   onSynced,
   pushRecord,
+  updateVenueAddress,
+  updateVenueRecord,
   invalidateRecord,
   invalidateMsg,
   invalidateMsgsByBuddy,
@@ -1353,5 +1701,6 @@ module.exports = {
   adminMarkExpired,
   adminHistoryStats,
   adminDeleteHistory,
+  adminImportVenueRecords,
   CLOUD_ENV
 }

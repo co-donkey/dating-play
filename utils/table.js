@@ -89,17 +89,20 @@ function rows(category) {
 
 /** 行数据 → 列表/详情可直接使用的场地结构 */
 function toVenue(row) {
+  const codeFields = row && row.category !== 'buddy' ? decodeVenueCode(row.venueCode, row) : null
+  if (codeFields) row = Object.assign({}, row, codeFields)
   const price = priceOf(row.category, row.price)
   const style = price === 'paid' ? STYLE.paid : STYLE[row.category] || STYLE.free
   const lat = Number(row.latitude)
   const lng = Number(row.longitude)
-  const images = Array.isArray(row.images) ? row.images : []
-  const media = []
- // if (row.avatar) media.push({ type: 'image', url: row.avatar, title: '头像', bg: style.bg })
-  images.forEach((url, i) => {
-    media.push({ type: 'image', url, title: '上传图片 ' + (i + 1), bg: style.bg })
+  const mediaInfo = venueMediaInfo(row)
+  const media = mediaInfo.images.map((url, i) => {
+    const original = (row.media || []).find((m) => m && m.url === url) || {}
+    return Object.assign(
+      { type: 'image', url, title: '上传图片 ' + (i + 1), bg: style.bg },
+      original
+    )
   })
-  //if (!media.length) media.push({ type: 'image', url: '', title: '地图选点位置', bg: style.bg })
   return {
     id: row.id,
     category: row.category,
@@ -130,8 +133,35 @@ function toVenue(row) {
       const meta = [{ label: '添加时间', value: formatTime(row.createdAt) }]
       const expireAt = Number(row.expireAt) || 0
       if (expireAt) meta.push({ label: '有效期至', value: formatTime(expireAt) })
+      const yn = (v) => (v === 'no' ? '无' : v === 'yes' ? '有' : '')
+      if (row.venueType === 'outdoor') {
+        if (row.hasNet) meta.unshift({ label: '球网', value: yn(row.hasNet) })
+        if (row.hasCourt) meta.unshift({ label: '地胶', value: yn(row.hasCourt) })
+        if (row.hasFence) meta.unshift({ label: '围挡', value: yn(row.hasFence) })
+        if (row.hasLight) meta.unshift({ label: '灯光', value: yn(row.hasLight) })
+      }
+      if (row.openTime) meta.unshift({ label: '开放时间', value: row.openTime })
+      if (row.courtCount !== undefined && row.courtCount !== null && row.courtCount !== '') {
+        meta.unshift({ label: '球台数量', value: Number(row.courtCount) + ' 张' })
+      }
+      if (row.venueType) {
+        meta.unshift({ label: '场地类型', value: row.venueType === 'indoor' ? '室内' : '户外' })
+      }
       return meta
     })(),
+    venueType: row.venueType || '',
+    venueCode: row.venueCode || encodeVenueCode(row),
+    courtCount: Number(row.courtCount) || 0,
+    hasFence: row.hasFence || '',
+    hasLight: row.hasLight || '',
+    hasCourt: row.hasCourt || '',
+    hasNet: row.hasNet || '',
+    openMode: row.openMode || '',
+    openStart: row.openStart || '',
+    openEnd: row.openEnd || '',
+    openStart2: row.openStart2 || '',
+    openEnd2: row.openEnd2 || '',
+    openTime: row.openTime || '',
     avatar: row.avatar || '',
     voice: row.voice || '',
     voiceDuration: row.voiceDuration || 0,
@@ -142,7 +172,11 @@ function toVenue(row) {
     meetTs: Number(row.meetTs) || 0,
     // 有效期时间戳（搭子：约定时间 + 2 小时；0 表示长期有效）
     expireAt: Number(row.expireAt) || 0,
-    video: row.video
+    video: mediaInfo.videoUrl
+      ? (row.video && typeof row.video === 'object'
+          ? Object.assign({}, row.video, { url: mediaInfo.videoUrl })
+          : { url: mediaInfo.videoUrl, poster: row.videoThumb || '', bg: style.bg })
+      : null
       ? { title: '搭子视频', url: row.video, poster: row.videoThumb || '', bg: style.bg }
       : null,
     media,
@@ -199,6 +233,20 @@ function add(category, data) {
     longitude: Number(data.longitude),
     city: data.city || '',
     images: Array.isArray(data.images) ? data.images.slice() : [],
+    // 场地表单：室内/户外、数量、围挡、灯光、开放时间
+    venueType: data.venueType || '',
+    venueCode: data.venueCode || (category !== 'buddy' ? encodeVenueCode(data) : ''),
+    courtCount: Number(data.courtCount) || 0,
+    hasFence: data.hasFence || '',
+    hasLight: data.hasLight || '',
+    hasCourt: data.hasCourt || '',
+    hasNet: data.hasNet || '',
+    openMode: data.openMode || '',
+    openStart: data.openStart || '',
+    openEnd: data.openEnd || '',
+    openStart2: data.openStart2 || '',
+    openEnd2: data.openEnd2 || '',
+    openTime: data.openTime || '',
     createdAt: Date.now(),
     // 搭子：关联的球场 / 场馆 id（约定位置选了球场或场馆时记录）
     locId: data.locId || '',
@@ -353,9 +401,144 @@ function updatePosition(category, id, latitude, longitude) {
   return true
 }
 
+/** 按记录 id 更新一条运行时新增记录（管理员审核场馆信息后写回正式表） */
+function updateById(category, id, data) {
+  const t = tableOf(category)
+  let stored = []
+  try {
+    stored = wx.getStorageSync(t.storageKey)
+  } catch (e) {
+    stored = []
+  }
+  if (!Array.isArray(stored)) return false
+  const idx = stored.findIndex((r) => r && r.id === id)
+  if (idx < 0) return false
+  stored[idx] = Object.assign({}, stored[idx], data || {}, { updatedAt: Date.now(), cloudSynced: false })
+  try {
+    wx.setStorageSync(t.storageKey, stored)
+  } catch (e) {
+    return false
+  }
+  cache = null
+  return true
+}
+
 /** 某张表的记录条数 */
 function count(category) {
   return rows(category).length
+}
+
+/** 统一提取场地图片 / 视频：兼容 images URL 数组、media 对象数组、字符串或对象视频 */
+function venueMediaInfo(v) {
+  const src = v || {}
+  let images = Array.isArray(src.images) ? src.images.filter(Boolean).slice() : []
+  if (!images.length) {
+    images = (src.media || [])
+      .filter((m) => {
+        if (!m) return false
+        if (typeof m === 'string') return !!m
+        return !!m.url && m.type !== 'video'
+      })
+      .map((m) => (typeof m === 'string' ? m : m.url))
+  }
+  const rawVideo = src.video && typeof src.video === 'object' ? src.video.url : src.video
+  const videoUrl = String(rawVideo || '').trim()
+  return {
+    images,
+    videoUrl,
+    hasVideo: !!videoUrl,
+    hasMedia: images.length > 0 || !!videoUrl
+  }
+}
+
+/**
+ * 12 位场地特征字符串：
+ *   [0] 场地类型 0=室内 1=户外
+ *   [1..4] 灯光 / 围挡 / 地胶 / 球网 0=无 1=有
+ *   [5] 开放模式 0=全天 1=分段
+ *   [6..7] 球台数量（00-99）
+ *   [8] 图片数量（0-9，0=无）
+ *   [9] 视频 0=无 1=有
+ *   [10] 语音留言 0=无 1=有
+ *   [11] 文字信息 0=无 1=有
+ */
+function encodeVenueCode(v) {
+  const src = v || {}
+  const bit = (key) => (src[key] === 'yes' ? '1' : '0')
+  const type = src.venueType === 'indoor' ? '0' : '1'
+  const openMode = src.openMode === 'allday' ? '0' : '1'
+  const raw = Number(src.courtCount)
+  const count = Math.min(99, Math.max(0, isFinite(raw) ? Math.round(raw) : 0))
+  const media = venueMediaInfo(src)
+  const imageCount = Math.min(9, Math.max(0, media.images.length))
+  const videoUrl = media.videoUrl
+  const desc = String(src.desc || '').trim()
+  const hasText = !!desc && desc !== '暂未填写描述'
+  return type + bit('hasLight') + bit('hasFence') + bit('hasCourt') + bit('hasNet') +
+    openMode + ('0' + count).slice(-2) + String(imageCount) +
+    (videoUrl ? '1' : '0') + (src.voice ? '1' : '0') + (hasText ? '1' : '0')
+}
+
+/** 特征字符串 → 表单字段；开放时段时间不在编码内，沿用 base 中的时间 */
+function decodeVenueCode(code, base) {
+  let s = String((code && code.venueCode) || code || '')
+  const b = base || {}
+  // 兼容旧的 8 位 code：用 base 中已有的媒体 / 描述补出后四位
+  if (/^\d{8}$/.test(s)) {
+    s = encodeVenueCode(Object.assign({}, b, {
+      venueType: s[0] === '0' ? 'indoor' : 'outdoor',
+      hasLight: s[1] === '1' ? 'yes' : 'no',
+      hasFence: s[2] === '1' ? 'yes' : 'no',
+      hasCourt: s[3] === '1' ? 'yes' : 'no',
+      hasNet: s[4] === '1' ? 'yes' : 'no',
+      openMode: s[5] === '0' ? 'allday' : 'daily',
+      courtCount: parseInt(s.slice(6, 8), 10) || 0
+    }))
+  }
+  if (!/^\d{12}$/.test(s)) return null
+  const out = {
+    venueType: s[0] === '0' ? 'indoor' : 'outdoor',
+    hasLight: s[1] === '1' ? 'yes' : 'no',
+    hasFence: s[2] === '1' ? 'yes' : 'no',
+    hasCourt: s[3] === '1' ? 'yes' : 'no',
+    hasNet: s[4] === '1' ? 'yes' : 'no',
+    openMode: s[5] === '0' ? 'allday' : 'daily',
+    courtCount: parseInt(s.slice(6, 8), 10) || 0,
+    imageCount: parseInt(s[8], 10) || 0,
+    hasVideo: s[9] === '1',
+    hasVoice: s[10] === '1',
+    hasText: s[11] === '1',
+    needSupplement: s[8] === '0' && s[9] === '0'
+  }
+  out.openStart = b.openStart || '08:00'
+  out.openEnd = b.openEnd || '21:00'
+  out.openStart2 = b.openStart2 || ''
+  out.openEnd2 = b.openEnd2 || ''
+  if (out.openMode === 'allday') {
+    out.openTime = '全天'
+  } else {
+    out.openTime = b.openTime || '每天 ' + out.openStart + '-' + out.openEnd +
+      (out.openStart2 && out.openEnd2 ? '，' + out.openStart2 + '-' + out.openEnd2 : '')
+  }
+  return out
+}
+
+/**
+ * 特征值 → 需要额外检索的云数据库字段指针。
+ * 条件 / 数量 / 媒体标志都由 code 表达，只取 code 指示存在的字段，不枚举对象内容。
+ */
+function venueCodeFields(code) {
+  const d = decodeVenueCode(code)
+  if (!d) return []
+  const fields = []
+  if (d.openMode === 'daily') {
+    fields.push('openStart', 'openEnd', 'openStart2', 'openEnd2', 'openTime')
+  }
+  if (d.imageCount > 0) fields.push('images')
+  if (d.hasVideo) fields.push('video', 'videoThumb')
+  if (d.hasVoice) fields.push('voice', 'voiceDuration')
+  if (d.hasText) fields.push('desc')
+  return fields
 }
 
 module.exports = {
@@ -363,6 +546,10 @@ module.exports = {
   add,
   allVenues,
   count,
+  decodeVenueCode,
+  encodeVenueCode,
+  venueCodeFields,
+  venueMediaInfo,
   findByName,
   formatTime,
   invalidateCache,
@@ -371,6 +558,7 @@ module.exports = {
   removeById,
   removeByName,
   rows,
+  updateById,
   updateByName,
   updatePosition
 }

@@ -147,8 +147,53 @@ page {
 }
 
 /* ---------------- 添加表单 ---------------- */
-.add-panel {
-  height: auto;
+/* 添加场地 / 搭子表单全屏显示：提高选择器权重，覆盖后面 .panel 的 relative / 54vh */
+.panel.add-panel {
+  position: fixed !important;
+  left: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 100;
+  width: 100% !important;
+  height: 100vh !important;
+  max-height: none !important;
+  border-radius: 0 !important;
+  box-sizing: border-box;
+}
+
+/* 邀请搭子表单：面板高度与「附近搭子」列表一致，保持从底部弹出 */
+.panel.add-panel.add-panel-buddy {
+  top: auto !important;
+  height: 56vh !important;
+  border-radius: 28rpx 28rpx 0 0 !important;
+}
+
+.panel.add-panel .panel-handle {
+  display: none;
+}
+
+/* 管理员场馆详情：全屏显示表单与搭子内容，覆盖底部弹层默认高度 */
+.panel.admin-detail-full {
+  position: fixed !important;
+  left: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 100;
+  width: 100% !important;
+  height: 100vh !important;
+  max-height: none !important;
+  border-radius: 0 !important;
+  box-sizing: border-box;
+}
+
+.panel.admin-detail-full .panel-handle {
+  display: none;
+}
+
+.panel.admin-detail-full-nomedia .panel-body {
+  padding-top: 80rpx;
 }
 
 /* 球场位置 / 场馆位置：只读选点内容框，样式与名称输入框一致，靠左垂直居中，点击重新选点 */
@@ -181,7 +226,7 @@ page {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 28rpx 12rpx;
+  padding: calc(24rpx + env(safe-area-inset-top)) 28rpx 16rpx;
   flex-shrink: 0;
 }
 
@@ -197,8 +242,10 @@ page {
 }
 
 .add-body {
-  height: 46vh;
-  padding: 0 24rpx;
+  flex: 1;
+  min-height: 0;
+  height: auto;
+  padding: 0 24rpx calc(24rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
 }
 
@@ -265,6 +312,12 @@ page {
   background: #f8fafc;
   font-size: 24rpx;
   color: #0f172a;
+}
+
+.field-input.locked {
+  background: #f1f5f9;
+  color: #475569;
+  font-weight: 600;
 }
 
 .field-textarea {
@@ -1706,20 +1759,38 @@ page {
 }
 
 .list-bottom-space {
-  height: 20rpx;
+  height: 120rpx;
 }
 
-/* 列表底部中间：半透明灰色圆形 + 按钮（点击关闭列表进行地图选点） */
+/* 列表底部中间：悬浮半透明 + 按钮，不占据行高，露出下方列表内容 */
 .list-fab {
-  flex-shrink: 0;
-  margin: 8rpx auto 24rpx;
+  position: absolute;
+  left: 50%;
+  bottom: calc(24rpx + env(safe-area-inset-bottom) / 2);
+  transform: translateX(-50%);
+  z-index: 20;
   width: 96rpx;
   height: 96rpx;
   border-radius: 50%;
-  background: rgba(100, 116, 139, 0.4);
+  background: linear-gradient(
+    145deg,
+    rgba(148, 163, 184, 0.58),
+    rgba(71, 85, 105, 0.45)
+  );
+  border: 2rpx solid rgba(255, 255, 255, 0.38);
+  box-shadow: 0 10rpx 24rpx rgba(15, 23, 42, 0.26),
+    inset 0 3rpx 6rpx rgba(255, 255, 255, 0.35),
+    inset 0 -4rpx 8rpx rgba(15, 23, 42, 0.18);
   display: flex;
   align-items: center;
   justify-content: center;
+}
+
+.list-fab:active {
+  transform: translateX(-50%) translateY(3rpx) scale(0.96);
+  box-shadow: 0 4rpx 10rpx rgba(15, 23, 42, 0.22),
+    inset 0 2rpx 4rpx rgba(255, 255, 255, 0.3),
+    inset 0 -2rpx 6rpx rgba(15, 23, 42, 0.16);
 }
 
 .list-fab-plus {
@@ -1727,6 +1798,7 @@ page {
   font-size: 56rpx;
   font-weight: 600;
   line-height: 1;
+  text-shadow: 0 2rpx 4rpx rgba(15, 23, 42, 0.35);
 }
 
 /* ---------------- 面板通用 ---------------- */
@@ -1985,6 +2057,11 @@ page {
 
 .btn.primary {
   background: #10b981;
+  color: #ffffff;
+}
+
+.btn.save-admin {
+  background: #0ea5e9;
   color: #ffffff;
 }
 
@@ -2697,6 +2774,7 @@ page {
 /* ---------------- 菜单项数据列表 ---------------- */
 .list-panel {
   height: 56vh;
+  background: rgba(255, 255, 255, 0.82);
 }
 
 .list-close {
@@ -2735,7 +2813,7 @@ page {
 }
 
 .list-panel.theme-free .list-scroll {
-  background: #f0fdf4;
+  background: rgba(240, 253, 244, 0.82);
 }
 
 .list-panel.theme-free .venue-row {
@@ -2772,7 +2850,7 @@ page {
 }
 
 .list-panel.theme-training .list-scroll {
-  background: #fef2f2;
+  background: rgba(254, 242, 242, 0.82);
 }
 
 .list-panel.theme-training .venue-row {
@@ -2822,36 +2900,48 @@ page {
 
 .list-panel.theme-buddy .bt-date-bar {
   justify-content: center;
-  padding: 20rpx 28rpx 8rpx;
+  padding: 18rpx 0;
+  background: transparent;
+  border-bottom: none;
 }
 
 .list-panel.theme-buddy .bt-date {
   font-size: 28rpx;
-  color: #1d4ed8;
+  font-weight: 700;
+  color: #ffffff;
 }
 
 /* 第二行分类标题表头：浅蓝色带 + 粗体深蓝列标题（与表头风格一致） */
 .list-panel.theme-buddy .buddy-table {
   border: none;
   border-radius: 0;
-  background: transparent;
+  background: #2490e9;
   box-shadow: none;
   overflow: visible;
 }
 
 .list-panel.theme-buddy .bt-head {
-  background: #dbeafe;
-  border-bottom: 2rpx solid #bfdbfe;
+  background: 2490e9;
+  border-bottom: 2rpx solid #576fbb;
 }
 
 .list-panel.theme-buddy .bt-head text {
-  color: #1e3a8a;
+  color: #ffffff;
+  border-right-color: rgba(255, 255, 255, 0.24);
+}
+
+.list-panel.theme-buddy .bt-head .bt-head-del {
+  color: #fecaca;
 }
 
 /* 搭子信息行：透明底 + 底部分割线（与 theme 面板的 venue-row 一致，去掉表格网格线） */
 .list-panel.theme-buddy .bt-row {
   background: transparent;
   border-bottom: 1rpx solid #bfdbfe;
+}
+
+.list-panel.theme-buddy .bt-row.stripe {
+  background: #dbeafe;
 }
 
 .list-panel.theme-buddy .bt-row text {
@@ -2886,11 +2976,37 @@ page {
   color: #dc2626;
 }
 
-/* 列表表头右侧：批量删除 + 关闭 */
+/* 列表表头右侧：搜索 + 批量删除 + 关闭 */
 .list-head-right {
   flex-shrink: 0;
   display: flex;
   align-items: center;
+}
+
+.list-search {
+  display: flex;
+  align-items: center;
+  height: 48rpx;
+  margin-left: 12rpx;
+  padding: 0 14rpx;
+  border: 1rpx solid rgba(15, 23, 42, .12);
+  border-radius: 999rpx;
+  background: rgba(255, 255, 255, .92);
+}
+
+.list-search-icon {
+  flex-shrink: 0;
+  margin-right: 6rpx;
+  font-size: 28rpx;
+  line-height: 1;
+  color: #64748b;
+}
+
+.list-search-input {
+  flex: 1;
+  width: 200rpx;
+  font-size: 22rpx;
+  color: #0f172a;
 }
 
 .admin-del-btn {
@@ -3706,6 +3822,679 @@ page {
   text-align: center;
   font-size: 24rpx;
   color: #94a3b8;
+}
+
+/* 应用内地图选点：POI 地址选择列表（蓝色表头） */
+.loc-sheet.poi .loc-sheet-head {
+  background: #2563eb;
+  border-bottom: 8rpx solid #1e3a8a;
+}
+
+.loc-sheet.poi .loc-sheet-body {
+  background: #eff6ff;
+}
+
+.loc-sheet.poi .loc-sheet-row {
+  border-bottom-color: #bfdbfe;
+}
+
+.loc-sheet.poi .loc-sheet-row.stripe {
+  background: #dbeafe;
+}
+
+.poi-sheet-body {
+  max-height: 60vh;
+}
+
+/* ---------------- 场馆描述 / 音视频独立编辑 ---------------- */
+.info-entry {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 18rpx 0;
+  padding: 18rpx 22rpx;
+  border-radius: 14rpx;
+  background: #f1f5f9;
+  color: #0f172a;
+  font-size: 26rpx;
+  font-weight: 600;
+}
+
+.info-entry.tip {
+  background: #fff7ed;
+  color: #c2410c;
+}
+
+.info-entry-arrow {
+  font-size: 32rpx;
+  color: #94a3b8;
+}
+
+.info-editor {
+  margin: 18rpx 0;
+  padding: 20rpx;
+  border: 1rpx solid #e2e8f0;
+  border-radius: 16rpx;
+  background: #ffffff;
+}
+
+.info-editor-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.info-editor-title {
+  font-size: 28rpx;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.info-editor-close {
+  font-size: 36rpx;
+  color: #94a3b8;
+}
+
+.info-editor-hint {
+  margin-top: 8rpx;
+  font-size: 22rpx;
+  color: #ea580c;
+}
+
+.info-media-list {
+  display: flex;
+  flex-wrap: wrap;
+  margin-top: 16rpx;
+  gap: 12rpx;
+}
+
+.info-media-item {
+  position: relative;
+  width: 160rpx;
+  height: 120rpx;
+}
+
+.info-media-thumb {
+  width: 100%;
+  height: 100%;
+  border-radius: 12rpx;
+}
+
+.info-media-del {
+  position: absolute;
+  top: -10rpx;
+  right: -10rpx;
+  width: 36rpx;
+  height: 36rpx;
+  border-radius: 50%;
+  background: #0f172a;
+  color: #ffffff;
+  font-size: 24rpx;
+  line-height: 36rpx;
+  text-align: center;
+}
+
+.info-video-preview {
+  position: relative;
+  margin-top: 16rpx;
+  width: 180rpx;
+  height: 120rpx;
+}
+
+.info-video-thumb {
+  width: 100%;
+  height: 100%;
+  border-radius: 12rpx;
+}
+
+.info-video-ph {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #0f172a;
+  color: #ffffff;
+  font-size: 24rpx;
+}
+
+.info-video-del {
+  position: absolute;
+  top: -10rpx;
+  right: -10rpx;
+  width: 36rpx;
+  height: 36rpx;
+  border-radius: 50%;
+  background: #0f172a;
+  color: #ffffff;
+  font-size: 24rpx;
+  line-height: 36rpx;
+  text-align: center;
+}
+
+/* ---------------- 管理员：场馆信息审核列表 ---------------- */
+.review-row {
+  margin: 16rpx 0;
+  padding: 20rpx;
+  border-radius: 14rpx;
+  background: #f8fafc;
+}
+
+.review-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.review-venue {
+  font-size: 28rpx;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.review-user {
+  font-size: 22rpx;
+  color: #94a3b8;
+}
+
+.review-line {
+  display: flex;
+  margin-top: 10rpx;
+  font-size: 24rpx;
+}
+
+.review-label {
+  flex: 0 0 100rpx;
+  color: #64748b;
+}
+
+.review-value {
+  flex: 1;
+  color: #0f172a;
+  word-break: break-all;
+}
+
+.review-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 16rpx;
+  margin-top: 16rpx;
+}
+
+.review-actions .btn {
+  padding: 8rpx 24rpx;
+  font-size: 24rpx;
+}
+
+/* 管理员页：退出按钮放在管理员名称右侧 */
+.profile-page-name-row {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.profile-page-exit {
+  flex-shrink: 0;
+  margin-left: 16rpx;
+  padding: 6rpx 20rpx;
+  border-radius: 999rpx;
+  background: #fee2e2;
+  color: #dc2626;
+  font-size: 22rpx;
+  font-weight: 600;
+}
+
+/* ---------------- 添加场地表单：卡片分组 ---------------- */
+.venue-form-hero {
+  margin: 0 20rpx 20rpx;
+  padding: 32rpx 28rpx 36rpx;
+  border-radius: 0 0 28rpx 28rpx;
+  background: linear-gradient(135deg, #0f766e 0%, #047857 100%);
+  display: flex;
+  flex-direction: column;
+}
+
+.venue-eyebrow {
+  font-size: 22rpx;
+  letter-spacing: 2rpx;
+  color: rgba(255, 255, 255, 0.8);
+}
+
+.venue-hero-title {
+  margin-top: 12rpx;
+  font-size: 38rpx;
+  font-weight: 800;
+  color: #ffffff;
+}
+
+.venue-hero-sub {
+  margin-top: 10rpx;
+  font-size: 23rpx;
+  color: rgba(255, 255, 255, 0.85);
+}
+
+.form-card {
+  margin: 0 20rpx 20rpx;
+  padding: 24rpx;
+  border-radius: 22rpx;
+  background: #ffffff;
+  box-shadow: 0 6rpx 20rpx rgba(15, 23, 42, 0.05);
+}
+
+/* 管理员详情内嵌的添加场馆表单 */
+.admin-detail-form {
+  margin: 0 -28rpx;
+}
+
+.admin-detail-form .form-card {
+  margin-left: 0;
+  margin-right: 0;
+}
+
+.admin-detail-tip {
+  margin: 0 0 18rpx;
+  padding: 14rpx 18rpx;
+  border-radius: 14rpx;
+  background: #eff6ff;
+  color: #1d4ed8;
+  font-size: 22rpx;
+  line-height: 1.5;
+}
+
+.section-head {
+  display: flex;
+  align-items: center;
+  margin-bottom: 20rpx;
+}
+
+.section-no {
+  width: 40rpx;
+  height: 40rpx;
+  margin-right: 14rpx;
+  border-radius: 12rpx;
+  background: #ecfdf5;
+  color: #047857;
+  font-size: 24rpx;
+  font-weight: 800;
+  line-height: 40rpx;
+  text-align: center;
+}
+
+.section-title {
+  flex: 1;
+  font-size: 28rpx;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.section-required,
+.section-action {
+  font-size: 22rpx;
+  color: #94a3b8;
+}
+
+.section-action {
+  color: #047857;
+  font-weight: 600;
+}
+
+.required {
+  color: #dc2626;
+}
+
+.venue-location-row {
+  display: flex;
+  align-items: stretch;
+}
+
+.venue-location-row .pos-display {
+  flex: 1;
+  min-width: 0;
+}
+
+.venue-locate-btn {
+  flex-shrink: 0;
+  margin-left: 16rpx;
+  padding: 0 24rpx;
+  border-radius: 16rpx;
+  background: #ecfdf5;
+  color: #047857;
+  font-size: 24rpx;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.field-hint {
+  display: block;
+  margin-top: 10rpx;
+  font-size: 21rpx;
+  color: #94a3b8;
+  line-height: 1.5;
+}
+
+/* 场地类型：标签与两个大按钮同一行 */
+.inline-field {
+  display: flex;
+  align-items: center;
+}
+
+.inline-label {
+  width: 150rpx;
+  flex-shrink: 0;
+}
+
+.type-switch {
+  flex: 1;
+  display: flex;
+  gap: 16rpx;
+  background: transparent;
+  padding: 0;
+}
+
+.type-option {
+  flex: 1;
+  padding: 20rpx 0;
+  border: 2rpx solid #e2e8f0;
+  border-radius: 18rpx;
+  background: #f8fafc;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.type-option.active {
+  border-color: #10b981;
+  background: #ecfdf5;
+}
+
+.type-name {
+  font-size: 26rpx;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.type-option.active .type-name {
+  color: #047857;
+}
+
+.type-desc {
+  margin-top: 6rpx;
+  font-size: 20rpx;
+  color: #94a3b8;
+}
+
+.type-option.active .type-desc {
+  color: #059669;
+}
+
+.count-stepper {
+  display: flex;
+  align-items: center;
+  width: 280rpx;
+  border: 2rpx solid #e2e8f0;
+  border-radius: 16rpx;
+  overflow: hidden;
+}
+
+.count-btn {
+  width: 72rpx;
+  height: 72rpx;
+  background: #f8fafc;
+  color: #0f172a;
+  font-size: 36rpx;
+  line-height: 68rpx;
+  text-align: center;
+}
+
+.count-value {
+  flex: 1;
+  height: 72rpx;
+  border-left: 2rpx solid #e2e8f0;
+  border-right: 2rpx solid #e2e8f0;
+  font-size: 30rpx;
+  font-weight: 700;
+  color: #0f172a;
+  line-height: 72rpx;
+  text-align: center;
+}
+
+.count-unit {
+  padding: 0 18rpx;
+  font-size: 24rpx;
+  color: #64748b;
+}
+
+.tip-box {
+  margin: 8rpx 0 20rpx;
+  padding: 18rpx 20rpx;
+  border-radius: 16rpx;
+  background: #fffbeb;
+  border: 1rpx solid #fde68a;
+  color: #b45309;
+  font-size: 23rpx;
+  line-height: 1.5;
+}
+
+.yesno-row {
+  display: flex;
+  gap: 16rpx;
+}
+
+.yesno-btn {
+  min-width: 110rpx;
+  padding: 12rpx 32rpx;
+  border: 2rpx solid #e2e8f0;
+  border-radius: 999rpx;
+  background: #f8fafc;
+  font-size: 24rpx;
+  color: #475569;
+  text-align: center;
+}
+
+.yesno-btn.active {
+  border-color: #10b981;
+  background: #ecfdf5;
+  color: #047857;
+  font-weight: 700;
+}
+
+.time-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14rpx;
+}
+
+.time-chip {
+  padding: 12rpx 24rpx;
+  border-radius: 999rpx;
+  background: #f1f5f9;
+  color: #475569;
+  font-size: 23rpx;
+}
+
+.time-chip.active {
+  background: #ecfdf5;
+  color: #047857;
+  font-weight: 700;
+}
+
+.current-time {
+  margin-top: 16rpx;
+  font-size: 22rpx;
+  color: #047857;
+}
+
+/* 场地状况：室内/户外按钮、户外条件点选、开放时间 */
+.type-btn {
+  flex: 1;
+  height: 68rpx;
+  padding: 0;
+  border: 2rpx solid #e2e8f0;
+  border-radius: 20rpx;
+  background: #f8fafc;
+  color: #64748b;
+  font-size: 26rpx;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  line-height: 1.2;
+}
+
+.type-btn.active {
+  border-color: #10b981;
+  background: #ecfdf5;
+  box-shadow: 0 6rpx 18rpx rgba(45, 187, 109, 0.12);
+  color: #047857;
+  font-weight: 700;
+}
+
+/* 户外条件项与上方室内按钮左对齐 */
+.condition-row {
+  display: flex;
+  align-items: flex-start;
+  margin-bottom: 20rpx;
+}
+
+.condition-spacer {
+  width: 150rpx;
+  flex-shrink: 0;
+}
+
+.condition-chips {
+  flex: 1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14rpx;
+  margin: 0;
+  padding: 0;
+}
+
+.condition-chip {
+  padding: 12rpx 30rpx;
+  border: 2rpx solid #e2e8f0;
+  border-radius: 999rpx;
+  background: #f8fafc;
+  color: #475569;
+  font-size: 24rpx;
+}
+
+.condition-chip.active {
+  border-color: #10b981;
+  background: #ecfdf5;
+  color: #047857;
+  font-weight: 700;
+}
+
+.open-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14rpx;
+}
+
+.open-mode-btn {
+  padding: 12rpx 32rpx;
+  border: 2rpx solid #e2e8f0;
+  border-radius: 16rpx;
+  background: #f8fafc;
+  color: #475569;
+  font-size: 24rpx;
+  font-weight: 600;
+}
+
+.open-mode-btn.active {
+  border-color: #10b981;
+  background: #ecfdf5;
+  color: #047857;
+}
+
+.daily-times {
+  display: flex;
+  flex-direction: column;
+  gap: 10rpx;
+}
+
+.time-seg {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+}
+
+.time-picker-btn {
+  min-width: 110rpx;
+  padding: 12rpx 16rpx;
+  border-radius: 12rpx;
+  background: #f1f5f9;
+  color: #0f172a;
+  font-size: 24rpx;
+  text-align: center;
+}
+
+.time-picker-btn.ph {
+  color: #94a3b8;
+}
+
+.time-dash {
+  font-size: 22rpx;
+  color: #94a3b8;
+}
+
+/* 非管理员详情标题第二行：场馆地址 / 补充资料入口 */
+.v-address-row {
+  display: flex;
+  align-items: center;
+  min-height: 40rpx;
+  margin-top: 8rpx;
+}
+
+.v-address {
+  flex: 1;
+  min-width: 0;
+  font-size: 24rpx;
+  color: #64748b;
+  line-height: 1.5;
+}
+
+.v-condition-row {
+  display: flex;
+  align-items: flex-start;
+  margin-top: 6rpx;
+  font-size: 24rpx;
+  line-height: 1.5;
+}
+
+.v-condition-label {
+  flex-shrink: 0;
+  margin-right: 8rpx;
+  color: #0f172a;
+  font-weight: 600;
+}
+
+.v-condition-value {
+  flex: 1;
+  min-width: 0;
+  color: #64748b;
+}
+
+.v-address-missing {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-top: 4rpx;
+  font-size: 24rpx;
+  color: #94a3b8;
+  line-height: 1.5;
+}
+
+.v-address-missing-link {
+  margin-left: 4rpx;
+  color: #047857;
+  font-size: 24rpx;
+  font-weight: 600;
+  text-decoration: underline;
 }
 
 

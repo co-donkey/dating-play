@@ -1,6 +1,6 @@
 {
   "libVersion": "3.17.6",
-  "projectname": "约球么",
+  "projectname": "%E7%BA%A6%E7%90%83%E4%B9%88",
   "setting": {
     "urlCheck": false,
     "coverView": true,
@@ -10,6 +10,13 @@
     "autoAudits": false,
     "showShadowRootInWxmlPanel": true,
     "compileHotReLoad": true,
-    "useGlassEaselForWxml": false
+    "useGlassEaselForWxml": false,
+    "useApiHook": true,
+    "useStaticServer": false,
+    "useLanDebug": false,
+    "showES6CompileOption": false,
+    "checkInvalidKey": true,
+    "ignoreDevUnusedFiles": true,
+    "bigPackageSizeSupport": false
   }
 }

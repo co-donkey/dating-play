@@ -1,7 +1,7 @@
 /**
  * 数据表格：免费球场（「免费球场」菜单里通过地图选点新增的记录）
  *
- * 列：id | price | name | subtitle | desc | address | latitude | longitude | city | images | createdAt
+ * 列：id | price | name | subtitle | desc | address | latitude | longitude | city | images | venueType | courtCount | hasFence | hasLight | hasCourt | hasNet | openMode | openStart | openEnd | openStart2 | openEnd2 | openTime | createdAt
  *   price: free 免费 / paid 收费（决定地图标记颜色）
  *   images: 描述页面上传的图片本地路径数组
  *
@@ -12,6 +12,6 @@
 module.exports = {
   name: '免费球场',
   storageKey: 'table_free',
-  columns: ['id', 'price', 'name', 'subtitle', 'desc', 'address', 'latitude', 'longitude', 'city', 'images', 'createdAt'],
+  columns: ['id', 'price', 'name', 'subtitle', 'desc', 'address', 'latitude', 'longitude', 'city', 'images', 'venueType', 'courtCount', 'hasFence', 'hasLight', 'hasCourt', 'hasNet', 'openMode', 'openStart', 'openEnd', 'openStart2', 'openEnd2', 'openTime', 'createdAt'],
   rows: []
 }

@@ -1,1843 +1,1844 @@
-{
+[
+  {
     "name": "方庄街道球场",
     "latitude": 39.863464,
     "longitude": 116.427682,
     "category": "free"
-  }
+  },
   {
     "name": "广场公园球场",
     "latitude": 40.028137,
     "longitude": 116.350458,
     "category": "free"
-  }
+  },
   {
     "name": "日坛公园球场",
     "latitude": 39.916147,
     "longitude": 116.445456,
     "category": "free"
-  }
+  },
   {
     "name": "时代阳光球场",
     "latitude": 39.840885,
     "longitude": 116.35855,
     "category": "free"
-  }
+  },
   {
     "name": "旺兴湖公园球场",
     "latitude": 39.815983,
     "longitude": 116.437662,
     "category": "free"
-  }
+  },
   {
     "name": "郊野公园球场",
     "latitude": 39.817821,
     "longitude": 116.443565,
     "category": "free"
-  }
+  },
   {
     "name": "旺景公园球场",
     "latitude": 39.900599,
     "longitude": 116.247429,
     "category": "free"
-  }
+  },
   {
     "name": "昌平公园球场",
     "latitude": 40.218011,
     "longitude": 116.237154,
     "category": "free"
-  }
+  },
   {
     "name": "昌平佰嘉城球室",
     "latitude": 40.083613,
     "longitude": 116.310504,
     "category": "free"
-  }
+  },
   {
     "name": "慧园球场",
     "latitude": 39.71442,
     "longitude": 116.066823,
     "category": "free"
-  }
+  },
   {
     "name": "颐园球场",
     "latitude": 39.713117,
     "longitude": 116.059365,
     "category": "free"
-  }
+  },
   {
     "name": "春风社区球场",
     "latitude": 39.884537,
     "longitude": 116.36446,
     "category": "free"
-  }
+  },
   {
     "name": "景泰球场",
     "latitude": 39.865212,
     "longitude": 116.413847,
     "category": "free"
-  }
+  },
   {
     "name": "朝阳公园球场",
     "latitude": 39.941369,
     "longitude": 116.485754,
     "category": "free"
-  }
+  },
   {
     "name": "朱辛庄球场",
     "latitude": 40.098677,
     "longitude": 116.309699,
     "category": "free"
-  }
+  },
   {
     "name": "林枫花园球场",
     "latitude": 39.835406,
     "longitude": 116.371788,
     "category": "free"
-  }
+  },
   {
     "name": "林科院球场",
     "latitude": 40.005116,
     "longitude": 116.25078,
     "category": "free"
-  }
+  },
   {
     "name": "柳芳北里球场",
     "latitude": 39.955753,
     "longitude": 116.438416,
     "category": "free"
-  }
+  },
   {
     "name": "柳芳南里球场",
     "latitude": 39.954075,
     "longitude": 116.43799,
     "category": "free"
-  }
+  },
   {
     "name": "森林湿地公园球场",
     "latitude": 39.820076,
     "longitude": 116.367747,
     "category": "free"
-  }
+  },
   {
     "name": "椿树健身广场球场",
     "latitude": 39.898711,
     "longitude": 116.380975,
     "category": "free"
-  }
+  },
   {
     "name": "次渠家园球场",
     "latitude": 39.79944,
     "longitude": 116.57762,
     "category": "free"
-  }
+  },
   {
     "name": "欣园小区球场",
     "latitude": 39.845146,
     "longitude": 116.35722,
     "category": "free"
-  }
+  },
   {
     "name": "正福寺球场",
     "latitude": 39.949734,
     "longitude": 116.28216,
     "category": "free"
-  }
+  },
   {
     "name": "永定公园球场",
     "latitude": 39.718543,
     "longitude": 116.308135,
     "category": "free"
-  }
+  },
   {
     "name": "永建公园球场",
     "latitude": 39.92366,
     "longitude": 116.27121,
     "category": "free"
-  }
+  },
   {
     "name": "永引公园球场",
     "latitude": 39.941235,
     "longitude": 116.208217,
     "category": "free"
-  }
+  },
   {
     "name": "永顺公园球场",
     "latitude": 39.919712,
     "longitude": 116.63977,
     "category": "free"
-  }
+  },
   {
     "name": "汉光百货球场",
     "latitude": 39.909392,
     "longitude": 116.375289,
     "category": "free"
-  }
+  },
   {
     "name": "法源寺社区球场",
     "latitude": 39.884085,
     "longitude": 116.370615,
     "category": "free"
-  }
+  },
   {
     "name": "洋桥南三环球场",
     "latitude": 39.858816,
     "longitude": 116.386189,
     "category": "free"
-  }
+  },
   {
     "name": "海子墙公园球场",
     "latitude": 39.754025,
     "longitude": 116.546696,
     "category": "free"
-  }
+  },
   {
     "name": "海棠公园外球场",
     "latitude": 39.838259,
     "longitude": 116.502178,
     "category": "free"
-  }
+  },
   {
     "name": "海棠公园球场",
     "latitude": 39.8375916,
     "longitude": 116.5036325,
     "category": "free"
-  }
+  },
   {
     "name": "西小口公园球场",
     "latitude": 40.050186,
     "longitude": 116.347146,
     "category": "free"
-  }
+  },
   {
     "name": "马甸公园球场",
     "latitude": 39.974346,
     "longitude": 116.380275,
     "category": "free"
-  }
+  },
   {
     "name": "清河公园球场",
     "latitude": 40.03484,
     "longitude": 116.338718,
     "category": "free"
-  }
+  },
   {
     "name": "清源公园球场",
     "latitude": 39.740584,
     "longitude": 116.299717,
     "category": "free"
-  }
+  },
   {
     "name": "滨河公园球场",
     "latitude": 39.767749,
     "longitude": 116.324932,
     "category": "free"
-  }
+  },
   {
     "name": "潘家园球场",
     "latitude": 39.876726,
     "longitude": 116.456238,
     "category": "free"
-  }
+  },
   {
     "name": "瀛海公园球场",
     "latitude": 39.76514,
     "longitude": 116.44873,
     "category": "free"
-  }
+  },
   {
     "name": "瀛海服务中心球室",
     "latitude": 39.759973,
     "longitude": 116.438564,
     "category": "free"
-  }
+  },
   {
     "name": "炫特嘉园球场",
     "latitude": 39.929484,
     "longitude": 116.506169,
     "category": "free"
-  }
+  },
   {
     "name": "燕城苑球场",
     "latitude": 40.086887,
     "longitude": 116.43808,
     "category": "free"
-  }
+  },
   {
     "name": "牛街西里球场",
     "latitude": 39.884552,
     "longitude": 116.36257,
     "category": "free"
-  }
+  },
   {
     "name": "牡丹园西里球场",
     "latitude": 39.978644,
     "longitude": 116.371046,
     "category": "free"
-  }
+  },
   {
     "name": "珠市口东大街球场",
     "latitude": 39.892514,
     "longitude": 116.412889,
     "category": "free"
-  }
+  },
   {
     "name": "珠市口球场",
     "latitude": 39.890412,
     "longitude": 116.397002,
     "category": "free"
-  }
+  },
   {
     "name": "瓦林苑球场",
     "latitude": 39.893132,
     "longitude": 116.245227,
     "category": "free"
-  }
+  },
   {
     "name": "畅春园露天球场",
     "latitude": 39.990715,
     "longitude": 116.301476,
     "category": "free"
-  }
+  },
   {
     "name": "白盆窑球场",
     "latitude": 39.818573,
     "longitude": 116.3127747,
     "category": "free"
-  }
+  },
   {
     "name": "白纸坊社区球场",
     "latitude": 39.878232,
     "longitude": 116.359141,
     "category": "free"
-  }
+  },
   {
     "name": "百子湾文化广场球场",
     "latitude": 39.89721,
     "longitude": 116.49935,
     "category": "free"
-  }
+  },
   {
     "name": "百环家园球场",
     "latitude": 39.889397,
     "longitude": 116.466086,
     "category": "free"
-  }
+  },
   {
     "name": "百顺社区球场",
     "latitude": 39.889826,
     "longitude": 116.390031,
     "category": "free"
-  }
+  },
   {
     "name": "皂甲屯公园球场",
     "latitude": 40.11428,
     "longitude": 116.22189,
     "category": "free"
-  }
+  },
   {
     "name": "看丹公园球场",
     "latitude": 39.832247,
     "longitude": 116.270602,
     "category": "free"
-  }
+  },
   {
     "name": "模式口公园球场",
     "latitude": 39.937609,
     "longitude": 116.160818,
     "category": "free"
-  }
+  },
   {
     "name": "石景山公园球场",
     "latitude": 39.963891,
     "longitude": 116.122343,
     "category": "free"
-  }
+  },
   {
     "name": "雕塑公园球场",
     "latitude": 39.911876,
     "longitude": 116.199718,
     "category": "free"
-  }
+  },
   {
     "name": "石榴园公园球场",
     "latitude": 39.845464,
     "longitude": 116.418774,
     "category": "free"
-  }
+  },
   {
     "name": "石榴庄公园西球场",
     "latitude": 39.833444,
     "longitude": 116.418599,
     "category": "free"
-  }
+  },
   {
     "name": "祁家豁子森林公园球场",
     "latitude": 39.982385,
     "longitude": 116.379061,
     "category": "free"
-  }
+  },
   {
     "name": "福星花园球场",
     "latitude": 39.79151,
     "longitude": 116.3496,
     "category": "free"
-  }
+  },
   {
     "name": "秀水园球场",
     "latitude": 39.929001,
     "longitude": 116.476265,
     "category": "free"
-  }
+  },
   {
     "name": "科域路球场",
     "latitude": 40.015144,
     "longitude": 116.36882,
     "category": "free"
-  }
+  },
   {
     "name": "篱笆房球场",
     "latitude": 39.9641901,
     "longitude": 116.3263292,
     "category": "free"
-  }
+  },
   {
     "name": "红莲南里球场",
     "latitude": 39.880008,
     "longitude": 116.33566,
     "category": "free"
-  }
+  },
   {
     "name": "红领巾公园球场",
     "latitude": 39.9260501,
     "longitude": 116.4918533,
     "category": "free"
-  }
+  },
   {
     "name": "纪家庙公园球场",
     "latitude": 39.838617,
     "longitude": 116.330465,
     "category": "free"
-  }
+  },
   {
     "name": "纪家庙花园球场",
     "latitude": 39.839263,
     "longitude": 116.327221,
     "category": "free"
-  }
+  },
   {
     "name": "经仪公园球场",
     "latitude": 39.874117,
     "longitude": 116.224701,
     "category": "free"
-  }
+  },
   {
     "name": "绿无垠公园球场",
     "latitude": 39.919221,
     "longitude": 116.511501,
     "category": "free"
-  }
+  },
   {
     "name": "绿源公园球场",
     "latitude": 39.870319,
     "longitude": 116.250126,
     "category": "free"
-  }
+  },
   {
     "name": "老君堂公园球场",
     "latitude": 39.834945,
     "longitude": 116.521505,
     "category": "free"
-  }
+  },
   {
     "name": "老来乐球场",
     "latitude": 39.935375,
     "longitude": 116.333869,
     "category": "free"
-  }
+  },
   {
     "name": "良乡大学城球场",
     "latitude": 39.714516,
     "longitude": 116.159169,
     "category": "free"
-  }
+  },
   {
     "name": "芍药居球场",
     "latitude": 39.985177,
     "longitude": 116.433993,
     "category": "free"
-  }
+  },
   {
     "name": "花家地球场",
     "latitude": 39.983746,
     "longitude": 116.467476,
     "category": "free"
-  }
+  },
   {
     "name": "芳古园北球场",
     "latitude": 39.8688583,
     "longitude": 116.4242046,
     "category": "free"
-  }
+  },
   {
     "name": "芳古园南球场",
     "latitude": 39.867399,
     "longitude": 116.424652,
     "category": "free"
-  }
+  },
   {
     "name": "芳城园球场",
     "latitude": 39.8692732,
     "longitude": 116.4344831,
     "category": "free"
-  }
+  },
   {
     "name": "芳星三区球场",
     "latitude": 39.8605723,
     "longitude": 116.4361878,
     "category": "free"
-  }
+  },
   {
     "name": "芳星二区球场",
     "latitude": 39.864754,
     "longitude": 116.433914,
     "category": "free"
-  }
+  },
   {
     "name": "芳群二区球场",
     "latitude": 39.8630006,
     "longitude": 116.4293416,
     "category": "free"
-  }
+  },
   {
     "name": "芳草地球场",
     "latitude": 39.914195,
     "longitude": 116.513846,
     "category": "free"
-  }
+  },
   {
     "name": "茶马街球场",
     "latitude": 39.879703,
     "longitude": 116.321331,
     "category": "free"
-  }
+  },
   {
     "name": "荣丰球室",
     "latitude": 39.894316,
     "longitude": 116.338324,
     "category": "free"
-  }
+  },
   {
     "name": "莲花池公园球场",
     "latitude": 39.89022,
     "longitude": 116.31792,
     "category": "free"
-  }
+  },
   {
     "name": "莲花河城市公园球场",
     "latitude": 39.890808,
     "longitude": 116.331108,
     "category": "free"
-  }
+  },
   {
     "name": "菜园北里球场",
     "latitude": 39.884857,
     "longitude": 116.351445,
     "category": "free"
-  }
+  },
   {
     "name": "蝴蝶公园球场",
     "latitude": 39.9108846,
     "longitude": 116.5810858,
     "category": "free"
-  }
+  },
   {
     "name": "融泽嘉园球场",
     "latitude": 40.068687,
     "longitude": 116.30897,
     "category": "free"
-  }
+  },
   {
     "name": "健身广场球场",
     "latitude": 40.074356,
     "longitude": 116.41094,
     "category": "free"
-  }
+  },
   {
     "name": "公园球场",
     "latitude": 40.06706,
     "longitude": 116.40566,
     "category": "free"
-  }
+  },
   {
     "name": "西一区球场",
     "latitude": 40.06694,
     "longitude": 116.406105,
     "category": "free"
-  }
+  },
   {
     "name": "西三区球场",
     "latitude": 40.0758,
     "longitude": 116.40793,
     "category": "free"
-  }
+  },
   {
     "name": "西三旗公园球场",
     "latitude": 40.037456,
     "longitude": 116.362719,
     "category": "free"
-  }
+  },
   {
     "name": "西四公园球场",
     "latitude": 40.062237,
     "longitude": 116.43576,
     "category": "free"
-  }
+  },
   {
     "name": "西坝河中里球场",
     "latitude": 39.96346,
     "longitude": 116.440735,
     "category": "free"
-  }
+  },
   {
     "name": "西局玉璞园球场",
     "latitude": 39.871055,
     "longitude": 116.299584,
     "category": "free"
-  }
+  },
   {
     "name": "轮胎厂球场",
     "latitude": 40.06676,
     "longitude": 116.35434,
     "category": "free"
-  }
+  },
   {
     "name": "运河公园球场",
     "latitude": 39.9099624,
     "longitude": 116.6874747,
     "category": "free"
-  }
+  },
   {
     "name": "清水湾球场",
     "latitude": 39.926309,
     "longitude": 116.678521,
     "category": "free"
-  }
+  },
   {
     "name": "宋庄公园球场",
     "latitude": 39.957253,
     "longitude": 116.687772,
     "category": "free"
-  }
+  },
   {
     "name": "西海子公园球场",
     "latitude": 39.915775,
     "longitude": 116.665218,
     "category": "free"
-  }
+  },
   {
     "name": "逸成体育公园球场",
     "latitude": 40.013649,
     "longitude": 116.345302,
     "category": "free"
-  }
+  },
   {
     "name": "郑常庄公园球场",
     "latitude": 39.884944,
     "longitude": 116.255575,
     "category": "free"
-  }
+  },
   {
     "name": "重聚园球场",
     "latitude": 39.894603,
     "longitude": 116.227401,
     "category": "free"
-  }
+  },
   {
     "name": "金星公园球场",
     "latitude": 39.761772,
     "longitude": 116.339807,
     "category": "free"
-  }
+  },
   {
     "name": "金顶山公园球场",
     "latitude": 39.928479,
     "longitude": 116.176655,
     "category": "free"
-  }
+  },
   {
     "name": "长丰三区球场",
     "latitude": 39.7784271,
     "longitude": 116.290863,
     "category": "free"
-  }
+  },
   {
     "name": "长丰二区球场",
     "latitude": 39.7812424,
     "longitude": 116.2900467,
     "category": "free"
-  }
+  },
   {
     "name": "太平家园球场",
     "latitude": 40.06997,
     "longitude": 116.406044,
     "category": "free"
-  }
+  },
   {
     "name": "万优汇球场",
     "latitude": 40.05713,
     "longitude": 116.415405,
     "category": "free"
-  }
+  },
   {
     "name": "万花亭公园南球场",
     "latitude": 39.857799,
     "longitude": 116.376247,
     "category": "free"
-  }
+  },
   {
     "name": "三元广场西南球场",
     "latitude": 39.9570885,
     "longitude": 116.4504471,
     "category": "free"
-  }
+  },
   {
     "name": "三元广场东北球场",
     "latitude": 39.9568305,
     "longitude": 116.4507809,
     "category": "free"
-  }
+  },
   {
     "name": "上地文化广场球场",
     "latitude": 40.0343,
     "longitude": 116.30426,
     "category": "free"
-  }
+  },
   {
     "name": "东区球场",
     "latitude": 40.066116,
     "longitude": 116.431114,
     "category": "free"
-  }
+  },
   {
     "name": "东丽温泉球场",
     "latitude": 39.85448,
     "longitude": 116.384879,
     "category": "free"
-  }
+  },
   {
     "name": "东升公园球场",
     "latitude": 40.041008,
     "longitude": 116.375162,
     "category": "free"
-  }
+  },
   {
     "name": "东坝郊野公园球场",
     "latitude": 39.950965,
     "longitude": 116.567865,
     "category": "free"
-  }
+  },
   {
     "name": "东小口公园球场",
     "latitude": 40.049175,
     "longitude": 116.378395,
     "category": "free"
-  }
+  },
   {
     "name": "东环社区球场一",
     "latitude": 39.938974,
     "longitude": 116.435412,
     "category": "free"
-  }
+  },
   {
     "name": "东环社区球场二",
     "latitude": 39.938997,
     "longitude": 116.435462,
     "category": "free"
-  }
+  },
   {
     "name": "东高地公园球场",
     "latitude": 39.810798,
     "longitude": 116.416084,
     "category": "free"
-  }
+  },
   {
     "name": "中关村公园球场",
     "latitude": 40.060534,
     "longitude": 116.269989,
     "category": "free"
-  }
+  },
   {
     "name": "中关村壹号地下球室",
     "latitude": 40.076214,
     "longitude": 116.24643,
     "category": "free"
-  }
+  },
   {
     "name": "中苑南区球场",
     "latitude": 40.06826,
     "longitude": 116.422905,
     "category": "free"
-  }
+  },
   {
     "name": "万丰公园球场",
     "latitude": 39.882187,
     "longitude": 116.292873,
     "category": "free"
-  }
+  },
   {
     "name": "宋家庄球场",
     "latitude": 39.847778,
     "longitude": 116.425398,
     "category": "free"
-  }
+  },
   {
     "name": "怡心公园球场",
     "latitude": 39.869571,
     "longitude": 116.417056,
     "category": "free"
-  }
+  },
   {
     "name": "海子公园球场",
     "latitude": 39.81642,
     "longitude": 116.350844,
     "category": "free"
-  }
+  },
   {
     "name": "丰台翠林路球场",
     "latitude": 39.861744,
     "longitude": 116.362513,
     "category": "free"
-  }
+  },
   {
     "name": "丰台花园球场",
     "latitude": 39.864547,
     "longitude": 116.288217,
     "category": "free"
-  }
+  },
   {
     "name": "久敬庄公园球场",
     "latitude": 39.823616,
     "longitude": 116.406958,
     "category": "free"
-  }
+  },
   {
     "name": "乐园球场",
     "latitude": 39.8958195,
     "longitude": 116.2274472,
     "category": "free"
-  }
+  },
   {
     "name": "二七公园球场",
     "latitude": 39.831112,
     "longitude": 116.20692,
     "category": "free"
-  }
+  },
   {
     "name": "五张桌球场",
     "latitude": 40.019608,
     "longitude": 116.33877,
     "category": "free"
-  }
+  },
   {
     "name": "五芳园球场",
     "latitude": 39.897566,
     "longitude": 116.229084,
     "category": "free"
-  }
+  },
   {
     "name": "五道营球场",
     "latitude": 39.948771,
     "longitude": 116.412068,
     "category": "free"
-  }
+  },
   {
     "name": "亚林西球场",
     "latitude": 39.856236,
     "longitude": 116.353249,
     "category": "free"
-  }
+  },
   {
     "name": "博大公园球场",
     "latitude": 39.796375,
     "longitude": 116.50333,
     "category": "free"
-  }
+  },
   {
     "name": "亦庄文化园球场",
     "latitude": 39.810387,
     "longitude": 116.49124,
     "category": "free"
-  }
+  },
   {
     "name": "京城梨园球场",
     "latitude": 39.935925,
     "longitude": 116.554059,
     "category": "free"
-  }
+  },
   {
     "name": "京张公园球场",
     "latitude": 39.973305,
     "longitude": 116.34221,
     "category": "free"
-  }
+  },
   {
     "name": "京铁和园球场",
     "latitude": 39.877637,
     "longitude": 116.343578,
     "category": "free"
-  }
+  },
   {
     "name": "后海球场",
     "latitude": 39.943716,
     "longitude": 116.385022,
     "category": "free"
-  }
+  },
   {
     "name": "仁和公园球场",
     "latitude": 40.108459,
     "longitude": 116.671707,
     "category": "free"
-  }
+  },
   {
     "name": "仁和广场球场",
     "latitude": 40.137959,
     "longitude": 116.6277,
     "category": "free"
-  }
+  },
   {
     "name": "元大都公园球场",
     "latitude": 39.975565,
     "longitude": 116.355395,
     "category": "free"
-  }
+  },
   {
     "name": "光明西里球场",
     "latitude": 39.887133,
     "longitude": 116.435163,
     "category": "free"
-  }
+  },
   {
     "name": "光明西里球场",
     "latitude": 39.887625,
     "longitude": 116.435345,
     "category": "free"
-  }
+  },
   {
     "name": "八张球台球场",
     "latitude": 40.0196,
     "longitude": 116.294495,
     "category": "free"
-  }
+  },
   {
     "name": "八角文化广场球场",
     "latitude": 39.915915,
     "longitude": 116.194637,
     "category": "free"
-  }
+  },
   {
     "name": "八里庄北里球场",
     "latitude": 39.930298,
     "longitude": 116.29378,
     "category": "free"
-  }
+  },
   {
     "name": "八里庄总工会球场",
     "latitude": 39.91749,
     "longitude": 116.5129,
     "category": "free"
-  }
+  },
   {
     "name": "恩济里球场",
     "latitude": 39.929813,
     "longitude": 116.28767,
     "category": "free"
-  }
+  },
   {
     "name": "冬晴园地下球室",
     "latitude": 40.049916,
     "longitude": 116.267163,
     "category": "free"
-  }
+  },
   {
     "name": "凯德茂球场",
     "latitude": 39.672173,
     "longitude": 116.319153,
     "category": "free"
-  }
+  },
   {
     "name": "刘庄公园球场",
     "latitude": 39.95427,
     "longitude": 116.682365,
     "category": "free"
-  }
+  },
   {
     "name": "前门西大街球场",
     "latitude": 39.9004125,
     "longitude": 116.387743,
     "category": "free"
-  }
+  },
   {
     "name": "力源里球场",
     "latitude": 39.910885,
     "longitude": 116.493,
     "category": "free"
-  }
+  },
   {
     "name": "劲松二区球场",
     "latitude": 39.886241,
     "longitude": 116.453771,
     "category": "free"
-  }
+  },
   {
     "name": "劲松五区公园球场",
     "latitude": 39.882787,
     "longitude": 116.451093,
     "category": "free"
-  }
+  },
   {
     "name": "北一区广场球场",
     "latitude": 40.076603,
     "longitude": 116.41773,
     "category": "free"
-  }
+  },
   {
     "name": "北三区户外球场",
     "latitude": 40.077015,
     "longitude": 116.43051,
     "category": "free"
-  }
+  },
   {
     "name": "北二区球场",
     "latitude": 40.078156,
     "longitude": 116.42812,
     "category": "free"
-  }
+  },
   {
     "name": "安定门健身乐园球场",
     "latitude": 39.949603,
     "longitude": 116.41277,
     "category": "free"
-  }
+  },
   {
     "name": "北京像素球场",
     "latitude": 39.927055,
     "longitude": 116.61385,
     "category": "free"
-  }
+  },
   {
     "name": "北京冬奥公园球场",
     "latitude": 39.900921,
     "longitude": 116.157761,
     "category": "free"
-  }
+  },
   {
     "name": "北京姚家园球室",
     "latitude": 39.941236,
     "longitude": 116.516243,
     "category": "free"
-  }
+  },
   {
     "name": "北京朝阳和平街球场",
     "latitude": 39.963814,
     "longitude": 116.424706,
     "category": "free"
-  }
+  },
   {
     "name": "北京林业大学球馆",
     "latitude": 40.003719,
     "longitude": 116.340696,
     "category": "free"
-  }
+  },
   {
     "name": "北京湾冬泳基地球场",
     "latitude": 39.94967,
     "longitude": 116.3567799,
     "category": "free"
-  }
+  },
   {
     "name": "北工大公园球场",
     "latitude": 39.873714,
     "longitude": 116.49189,
     "category": "free"
-  }
+  },
   {
     "name": "北滨河公园球场",
     "latitude": 39.950689,
     "longitude": 116.388739,
     "category": "free"
-  }
+  },
   {
     "name": "北科塔院球场",
     "latitude": 39.977684,
     "longitude": 116.360892,
     "category": "free"
-  }
+  },
   {
     "name": "北花园球场",
     "latitude": 39.9040263,
     "longitude": 116.5518443,
     "category": "free"
-  }
+  },
   {
     "name": "文化公园球场",
     "latitude": 39.920168,
     "longitude": 116.508239,
     "category": "free"
-  }
+  },
   {
     "name": "十里堡球场",
     "latitude": 39.916164,
     "longitude": 116.501526,
     "category": "free"
-  }
+  },
   {
     "name": "南华里球场",
     "latitude": 39.881428,
     "longitude": 116.383896,
     "category": "free"
-  }
+  },
   {
     "name": "南礼士路公园球场",
     "latitude": 39.910737,
     "longitude": 116.354532,
     "category": "free"
-  }
+  },
   {
     "name": "南苑公园球场",
     "latitude": 39.806526,
     "longitude": 116.378697,
     "category": "free"
-  }
+  },
   {
     "name": "南苑健身场球场",
     "latitude": 39.8242,
     "longitude": 116.368622,
     "category": "free"
-  }
+  },
   {
     "name": "南苑北区球场",
     "latitude": 39.79505,
     "longitude": 116.37713,
     "category": "free"
-  }
+  },
   {
     "name": "南苑森林公园球场",
     "latitude": 39.822119,
     "longitude": 116.369859,
     "category": "free"
-  }
+  },
   {
     "name": "南长河公园球场",
     "latitude": 39.94942,
     "longitude": 116.304535,
     "category": "free"
-  }
+  },
   {
     "name": "博大公园球场",
     "latitude": 39.795428,
     "longitude": 116.501187,
     "category": "free"
-  }
+  },
   {
     "name": "博大公园球场",
     "latitude": 39.79626,
     "longitude": 116.50338,
     "category": "free"
-  }
+  },
   {
     "name": "厢黄旗公园球场",
     "latitude": 40.022771,
     "longitude": 116.293174,
     "category": "free"
-  }
+  },
   {
     "name": "双树村球场",
     "latitude": 39.87864,
     "longitude": 116.60204,
     "category": "free"
-  }
+  },
   {
     "name": "古城文化活动中心球场",
     "latitude": 39.895613,
     "longitude": 116.169421,
     "category": "free"
-  }
+  },
   {
     "name": "古塔公园北园球场",
     "latitude": 39.879517,
     "longitude": 116.530946,
     "category": "free"
-  }
+  },
   {
     "name": "古塔公园球场",
     "latitude": 39.878315,
     "longitude": 116.53572,
     "category": "free"
-  }
+  },
   {
     "name": "同心花园球场",
     "latitude": 39.902645,
     "longitude": 116.66187,
     "category": "free"
-  }
+  },
   {
     "name": "呼家楼北里球场",
     "latitude": 39.92096,
     "longitude": 116.469372,
     "category": "free"
-  }
+  },
   {
     "name": "球场",
     "latitude": 40.044247,
     "longitude": 116.33844,
     "category": "free"
-  }
+  },
   {
     "name": "嘉囿公园球场一",
     "latitude": 39.841465,
     "longitude": 116.368935,
     "category": "free"
-  }
+  },
   {
     "name": "嘉囿公园球场二",
     "latitude": 39.840602,
     "longitude": 116.369749,
     "category": "free"
-  }
+  },
   {
     "name": "嘉囿公园球场三",
     "latitude": 39.843316,
     "longitude": 116.370053,
     "category": "free"
-  }
+  },
   {
     "name": "四得公园球场",
     "latitude": 39.972415,
     "longitude": 116.474707,
     "category": "free"
-  }
+  },
   {
     "name": "回龙观活动中心球场",
     "latitude": 40.080864,
     "longitude": 116.30305,
     "category": "free"
-  }
+  },
   {
     "name": "回龙观新村地下球室",
     "latitude": 40.063374,
     "longitude": 116.31013,
     "category": "free"
-  }
+  },
   {
     "name": "回龙观休闲公园球场",
     "latitude": 40.090672,
     "longitude": 116.333184,
     "category": "free"
-  }
+  },
   {
     "name": "团结湖街道球室",
     "latitude": 39.927956,
     "longitude": 116.46919,
     "category": "free"
-  }
+  },
   {
     "name": "地坛公园球场",
     "latitude": 39.956716,
     "longitude": 116.414253,
     "category": "free"
-  }
+  },
   {
     "name": "大槐树公园球场",
     "latitude": 39.933195,
     "longitude": 116.200833,
     "category": "free"
-  }
+  },
   {
     "name": "大牛坊中心球场",
     "latitude": 40.0815191,
     "longitude": 116.2325485,
     "category": "free"
-  }
+  },
   {
     "name": "远洋广场球场",
     "latitude": 39.842559,
     "longitude": 116.389552,
     "category": "free"
-  }
+  },
   {
     "name": "天坛西里球场",
     "latitude": 39.876537,
     "longitude": 116.401192,
     "category": "free"
-  }
+  },
   {
     "name": "天宁寺桥球场",
     "latitude": 39.898242,
     "longitude": 116.350359,
     "category": "free"
-  }
+  },
   {
     "name": "天通中苑二区球场",
     "latitude": 40.071648,
     "longitude": 116.42253,
     "category": "free"
-  }
+  },
   {
     "name": "天通中苑东区球场",
     "latitude": 40.070576,
     "longitude": 116.4298,
     "category": "free"
-  }
+  },
   {
     "name": "天通艺园球场",
     "latitude": 40.07071,
     "longitude": 116.43467,
     "category": "free"
-  }
+  },
   {
     "name": "天通东一区球场",
     "latitude": 40.06677,
     "longitude": 116.43293,
     "category": "free"
-  }
+  },
   {
     "name": "天通北二区球场",
     "latitude": 40.07683,
     "longitude": 116.424934,
     "category": "free"
-  }
+  },
   {
     "name": "天通苑公园球场",
     "latitude": 40.062428,
     "longitude": 116.438354,
     "category": "free"
-  }
+  },
   {
     "name": "天通苑文艺中心球场",
     "latitude": 40.070442,
     "longitude": 116.41746,
     "category": "free"
-  }
+  },
   {
     "name": "天通苑生态公园球场",
     "latitude": 40.081154,
     "longitude": 116.421196,
     "category": "free"
-  }
+  },
   {
     "name": "天通苑西区球场一",
     "latitude": 40.073395,
     "longitude": 116.40936,
     "category": "free"
-  }
+  },
   {
     "name": "天通苑西区球场二",
     "latitude": 40.078888,
     "longitude": 116.41257,
     "category": "free"
-  }
+  },
   {
     "name": "太平庄球室",
     "latitude": 39.920998,
     "longitude": 116.53165,
     "category": "free"
-  }
+  },
   {
     "name": "太平桥文体广场球场",
     "latitude": 39.874387,
     "longitude": 116.313963,
     "category": "free"
-  }
+  },
   {
     "name": "太阳宫公园球场",
     "latitude": 39.980938,
     "longitude": 116.446731,
     "category": "free"
-  }
+  },
   {
     "name": "奥北森林公园球场",
     "latitude": 40.054696,
     "longitude": 116.403267,
     "category": "free"
-  }
+  },
   {
     "name": "宋家庄顶秀金颐球场",
     "latitude": 39.84152,
     "longitude": 116.4321,
     "category": "free"
-  }
+  },
   {
     "name": "定慧公园球场",
     "latitude": 39.920414,
     "longitude": 116.28039,
     "category": "free"
-  }
+  },
   {
     "name": "定海园球场",
     "latitude": 39.79723,
     "longitude": 116.563866,
     "category": "free"
-  }
+  },
   {
     "name": "宛平街道球场",
     "latitude": 39.84048,
     "longitude": 116.240832,
     "category": "free"
-  }
+  },
   {
     "name": "宣武门西大街球场",
     "latitude": 39.899164,
     "longitude": 116.36589,
     "category": "free"
-  }
+  },
   {
     "name": "室内球场",
     "latitude": 40.109432,
     "longitude": 116.801651,
     "category": "free"
-  }
+  },
   {
     "name": "室外球场",
     "latitude": 40.01173,
     "longitude": 116.37158,
     "category": "free"
-  }
+  },
   {
     "name": "室外球场",
     "latitude": 40.096886,
     "longitude": 116.379135,
     "category": "free"
-  }
+  },
   {
     "name": "富强南里球场",
     "latitude": 39.737328,
     "longitude": 116.33836,
     "category": "free"
-  }
+  },
   {
     "name": "将府公园球场",
     "latitude": 39.976782,
     "longitude": 116.513517,
     "category": "free"
-  }
+  },
   {
     "name": "小公园球场",
     "latitude": 39.8957439,
     "longitude": 116.3392296,
     "category": "free"
-  }
+  },
   {
     "name": "小区室内球室",
     "latitude": 40.081356,
     "longitude": 116.34465,
     "category": "free"
-  }
+  },
   {
     "name": "小区球场",
     "latitude": 39.93102,
     "longitude": 116.32513,
     "category": "free"
-  }
+  },
   {
     "name": "小营公园球场",
     "latitude": 40.043232,
     "longitude": 116.347534,
     "category": "free"
-  }
+  },
   {
     "name": "岚山悦府球场",
     "latitude": 40.065216,
     "longitude": 116.13084,
     "category": "free"
-  }
+  },
   {
     "name": "工人体育馆球场",
     "latitude": 39.9321289,
     "longitude": 116.4405136,
     "category": "free"
-  }
+  },
   {
     "name": "巴沟公园球场",
     "latitude": 39.97371,
     "longitude": 116.29956,
     "category": "free"
-  }
+  },
   {
     "name": "巴沟新家园球场",
     "latitude": 39.974068,
     "longitude": 116.29765,
     "category": "free"
-  }
+  },
   {
     "name": "常营公园球场一",
     "latitude": 39.92156,
     "longitude": 116.6078,
     "category": "free"
-  }
+  },
   {
     "name": "常营公园球场二",
     "latitude": 39.934779,
     "longitude": 116.579987,
     "category": "free"
-  }
+  },
   {
     "name": "广外健身乐园球场",
     "latitude": 39.884392,
     "longitude": 116.335618,
     "category": "free"
-  }
+  },
   {
     "name": "庄怡公园球场",
     "latitude": 39.859741,
     "longitude": 116.30587,
     "category": "free"
-  }
+  },
   {
     "name": "庆丰公园球场",
     "latitude": 39.903107,
     "longitude": 116.45427,
     "category": "free"
-  }
+  },
   {
     "name": "康庄公园球场",
     "latitude": 39.755603,
     "longitude": 116.342253,
     "category": "free"
-  }
+  },
   {
     "name": "建国门健身乐园球场",
     "latitude": 39.910609,
     "longitude": 116.434162,
     "category": "free"
-  }
+  },
   {
     "name": "弘善公园球场",
     "latitude": 39.870319,
     "longitude": 116.446762,
     "category": "free"
-  }
+  },
   {
     "name": "彩虹城球场",
     "latitude": 39.837719,
     "longitude": 116.412359,
     "category": "free"
-  }
+  },
   {
     "name": "影湖楼公园球场",
     "latitude": 39.981737,
     "longitude": 116.249862,
     "category": "free"
-  }
+  },
   {
     "name": "念坛公园球场",
     "latitude": 39.699899,
     "longitude": 116.311545,
     "category": "free"
-  }
+  },
   {
     "name": "怡海花园球场",
     "latitude": 39.835752,
     "longitude": 116.300037,
     "category": "free"
-  }
+  },
   {
     "name": "惠新西街球场",
     "latitude": 39.987902,
     "longitude": 116.41706,
     "category": "free"
-  }
+  },
   {
     "name": "房山田家园球场",
     "latitude": 39.653365,
     "longitude": 116.063634,
     "category": "free"
-  }
+  },
   {
     "name": "西潞园公园球场",
     "latitude": 39.734116,
     "longitude": 116.111896,
     "category": "free"
-  }
+  },
   {
     "name": "新业广场球场",
     "latitude": 39.857346,
     "longitude": 116.446784,
     "category": "free"
-  }
+  },
   {
     "name": "新安城市公园球场",
     "latitude": 39.910072,
     "longitude": 116.173886,
     "category": "free"
-  }
+  },
   {
     "name": "方庄城市公园球场一",
     "latitude": 39.860673,
     "longitude": 116.448923,
     "category": "free"
-  }
+  },
   {
     "name": "方庄城市公园球场二",
     "latitude": 39.861187,
     "longitude": 116.451307,
     "category": "free"
-  }
-  
+  },
   {
     "name": "健身园球场",
     "latitude": 39.966854,
     "longitude": 116.29138,
     "category": "free"
-  }
+  },
   {
     "name": "长阳体育公园北球场",
     "latitude": 39.761356,
     "longitude": 116.20234,
     "category": "free"
-  }
+  },
   {
     "name": "长阳体育公园南球场",
     "latitude": 39.761265,
     "longitude": 116.202285,
     "category": "free"
-  }
+  },
   {
     "name": "黑山公园球场",
     "latitude": 39.940594,
     "longitude": 116.097567,
     "category": "free"
-  }
+  },
   {
     "name": "滨河公园球场",
     "latitude": 40.13315,
     "longitude": 116.13702,
     "category": "free"
-  }
+  },
   {
     "name": "陶然亭公园球场",
     "latitude": 39.874027,
     "longitude": 116.38494,
     "category": "free"
-  }
+  },
   {
     "name": "露天球场",
     "latitude": 39.72768,
     "longitude": 116.1796,
     "category": "free"
-  }
+  },
   {
     "name": "青塔球场",
     "latitude": 39.8931,
     "longitude": 116.26005,
     "category": "free"
-  }
+  },
   {
     "name": "青年汇球场",
     "latitude": 39.920963,
     "longitude": 116.5157,
     "category": "free"
-  }
+  },
   {
     "name": "颐慧佳园球场",
     "latitude": 39.93533,
     "longitude": 116.28783,
     "category": "free"
-  }
+  },
   {
     "name": "馨悦公园球场",
     "latitude": 40.129677,
     "longitude": 116.211235,
     "category": "free"
-  }
+  },
   {
     "name": "高米店公园球场",
     "latitude": 39.766976,
     "longitude": 116.341019,
     "category": "free"
-  }
+  },
   {
     "name": "黄渠公园球场",
     "latitude": 39.927559,
     "longitude": 116.568459,
     "category": "free"
-  }
+  },
   {
     "name": "黄渠公园北球场",
     "latitude": 39.928201,
     "longitude": 116.569662,
     "category": "free"
-  }
+  },
   {
     "name": "龙域社区球场",
     "latitude": 40.062752,
     "longitude": 116.304333,
     "category": "free"
-  }
+  },
   {
     "name": "龙旺庄公园球场",
     "latitude": 39.925601,
     "longitude": 116.685418,
     "category": "free"
-  }
+  },
   {
     "name": "龙潭中湖公园北球场",
     "latitude": 39.879063,
     "longitude": 116.435896,
     "category": "free"
-  }
+  },
   {
     "name": "龙潭中湖公园南球场",
     "latitude": 39.873335,
     "longitude": 116.427308,
     "category": "free"
-  }
+  },
   {
     "name": "东方翔烨球馆",
     "latitude": 39.895603,
     "longitude": 116.41641,
     "category": "training"
-  }
+  },
   {
     "name": "乐球俱乐部球馆",
     "latitude": 39.8948,
     "longitude": 116.51585,
     "category": "training"
-  }
+  },
   {
     "name": "享动球馆",
     "latitude": 39.90443,
     "longitude": 116.434151,
     "category": "training"
-  }
+  },
   {
     "name": "京一球训练基地球馆",
     "latitude": 39.919147,
     "longitude": 116.487305,
     "category": "training"
-  }
+  },
   {
     "name": "人大世纪馆球馆",
     "latitude": 39.969456,
     "longitude": 116.31102,
     "category": "training"
-  }
+  },
   {
     "name": "众人国增球馆",
     "latitude": 40.06453,
     "longitude": 116.34908,
     "category": "training"
-  }
+  },
   {
     "name": "健之翮球馆",
     "latitude": 39.8444,
     "longitude": 116.30121,
     "category": "training"
-  }
+  },
   {
     "name": "北交大球馆",
     "latitude": 39.952835,
     "longitude": 116.339111,
     "category": "training"
-  }
+  },
   {
     "name": "博鸣球馆",
     "latitude": 39.84684,
     "longitude": 116.37056,
     "category": "training"
-  }
+  },
   {
     "name": "回龙观体育公园球馆",
     "latitude": 40.078922,
     "longitude": 116.34196,
     "category": "training"
-  }
+  },
   {
     "name": "天通苑体育馆球馆",
     "latitude": 40.069736,
     "longitude": 116.42537,
     "category": "training"
-  }
+  },
   {
     "name": "奥体中心球馆",
     "latitude": 39.984533,
     "longitude": 116.40207,
     "category": "training"
-  }
+  },
   {
     "name": "姚家园公园球场",
     "latitude": 39.94536,
     "longitude": 116.523245,
     "category": "training"
-  }
+  },
   {
     "name": "搏鸣俱乐部球馆",
     "latitude": 39.96539,
     "longitude": 116.3232,
     "category": "training"
-  }
+  },
   {
     "name": "旋转星球体育馆球馆",
     "latitude": 39.856528,
     "longitude": 116.505954,
     "category": "training"
-  }
+  },
   {
     "name": "柳荫体育馆球馆",
     "latitude": 39.960442,
     "longitude": 116.404388,
     "category": "training"
-  }
+  },
   {
     "name": "永安厚力球馆",
     "latitude": 39.942413,
     "longitude": 116.655014,
     "category": "training"
-  }
+  },
   {
     "name": "测试球馆",
     "latitude": 39.905533,
     "longitude": 116.51567,
     "category": "training"
-  }
+  },
   {
     "name": "清华大学北球馆",
     "latitude": 40.007557,
     "longitude": 116.33285,
     "category": "training"
-  }
+  },
   {
     "name": "聚力球俱乐部球馆",
     "latitude": 39.944687,
     "longitude": 116.20478,
     "category": "training"
-  }
+  },
   {
     "name": "和平里腾翔球馆",
     "latitude": 39.957115,
     "longitude": 116.42744,
     "category": "training"
-  }
+  },
   {
     "name": "蓬大俱乐部球馆",
     "latitude": 39.918392,
     "longitude": 116.699997,
     "category": "training"
-  }
+  },
   {
     "name": "迪卡侬球馆",
     "latitude": 39.885532,
     "longitude": 116.48819,
     "category": "training"
-  }
+  },
   {
     "name": "龙泉体育馆球馆",
     "latitude": 39.838272,
     "longitude": 116.460144,
     "category": "training"
-  }
+  },
   {
     "name": "龙潭公园北球馆",
     "latitude": 39.880401,
     "longitude": 116.442226,
     "category": "training"
   }
+]
