@@ -1501,6 +1501,11 @@ function adminImportVenueRecords(records) {
   return callAdmin('importVenueRecords', { records })
 }
 
+/** 管理员一键备份：云端打包数据 + 音视频为 zip，返回 fileID */
+function createBackup() {
+  return callAdmin('createBackup')
+}
+
 function callAdmin(action, data) {
   return new Promise((resolve) => {
     if (!ready()) {
@@ -1569,6 +1574,7 @@ async function pushUserAccount(profile) {
           avatar: profile.avatar || '',
           gender: profile.gender || '',
           intro: profile.intro || '',
+          contact: profile.contact || '',
           createdAt: profile.createdAt || Date.now(),
           isHistory: false,
           updatedAt: Date.now()
@@ -1621,6 +1627,7 @@ async function refreshUsers(localUsers) {
         avatar: local.avatar || d.avatar || '',
         gender: local.gender || d.gender || '',
         intro: local.intro || d.intro || '',
+        contact: local.contact || d.contact || '',
         createdAt: d.createdAt || local.createdAt || 0
       })
     })
@@ -1702,5 +1709,6 @@ module.exports = {
   adminHistoryStats,
   adminDeleteHistory,
   adminImportVenueRecords,
+  createBackup,
   CLOUD_ENV
 }

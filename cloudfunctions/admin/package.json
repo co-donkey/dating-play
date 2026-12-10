@@ -4,6 +4,7 @@
   "description": "后端管理云函数：仅管理员（openid 名单）可管理搭子记录 / 留言 / 密码 / 过期数据",
   "main": "index.js",
   "dependencies": {
-    "wx-server-sdk": "~2.6.3"
+    "wx-server-sdk": "~2.6.3",
+    "adm-zip": "^0.5.10"
   }
 }

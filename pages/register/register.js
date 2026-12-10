@@ -18,18 +18,41 @@ const NICK_MIN = 2
 const NICK_MAX = 16
 const cloudSync = require('../../utils/cloud')
 
+/** 欢迎页运动卡片带入注册页的项目色（与欢迎页图标底块一致） */
+const SPORT_COLORS = {
+  乒乓球: '#FF7A4D',
+  羽毛球: '#5FB6FF',
+  骑行: '#B7ED3F',
+  郊游: '#FFC24D',
+  登山: '#B79CFF',
+  游泳: '#4FE0C0',
+  撸铁: '#FF6FA5',
+  定制: '#C9FF4F'
+}
+
 Page({
   data: {
     presets: PRESETS,
     nickname: '',
-    avatar: '',
+    avatar: '/assets/avatar-secret.png',
     gender: '',
     intro: '',
+    contact: '',
     isNew: true,
-    nickTip: ''
+    nickTip: '',
+    // 从欢迎页卡片进入时携带的项目（展示在页首横幅）
+    sport: '',
+    sportColor: '#C9FF4F',
+    // 记住我：勾选后加入本机用户列表，便于欢迎页「切换用户」；默认勾选
+    rememberMe: true
   },
 
-  onLoad() {
+  onLoad(options) {
+    const sport = options && options.sport ? decodeURIComponent(options.sport) : ''
+    if (sport) {
+      this.setData({ sport, sportColor: SPORT_COLORS[sport] || '#C9FF4F' })
+      wx.setNavigationBarTitle({ title: '约' + sport + ' · 注册' })
+    }
   /*
     const profile = this._readProfile()
     // 游客身份进入注册：昵称留空（游客昵称不能作为注册昵称，避免提示「不能用游客开头」）
@@ -56,12 +79,13 @@ Page({
     */
     const profile = this._readProfile()
     // 游客身份进入注册：昵称留空（游客昵称不能作为注册昵称，避免提示「不能用游客开头」）
-    if (/^游客/.test((profile.nickname || '').trim())) {
+    if (profile && /^游客/.test((profile.nickname || '').trim())) {
       this.setData({
         nickname: '',
-        avatar: profile.avatar || '',
+        avatar: profile.avatar || '/assets/avatar-secret.png',
         gender: profile.gender || '',
         intro: profile.intro || '',
+        contact: profile.contact || '',
         isNew: true,
         nickTip: ''
       })
@@ -120,6 +144,10 @@ Page({
     this.setData({ intro: e.detail.value })
   },
 
+  onContact(e) {
+    this.setData({ contact: e.detail.value || '' })
+  },
+
   /** 选择内置头像（男 / 女 / 神秘），同时决定地图人物 logo 的性别 */
   selectPreset(e) {
     const key = e.currentTarget.dataset.key || ''
@@ -161,6 +189,10 @@ Page({
     return String(nick || '').trim().toLowerCase() === 'admin'
   },
 
+  onRememberChange(e) {
+    this.setData({ rememberMe: !!e.detail.value })
+  },
+
   save() {
     const nickname = (this.data.nickname || '').trim()
     if (!nickname) {
@@ -174,15 +206,12 @@ Page({
       wx.showToast({ title: tip, icon: 'none' })
       return
     }
-    if (!this.data.avatar) {
-      wx.showToast({ title: '请选择内置头像或上传图片', icon: 'none' })
-      return
-    }
     const profile = {
       nickname,
-      avatar: this.data.avatar,
+      avatar: this.data.avatar || '/assets/avatar-secret.png',
       gender: this.data.gender || '',
       intro: (this.data.intro || '').trim(),
+      contact: (this.data.contact || '').trim(),
       updatedAt: Date.now()
     }
     this._doSave(profile)
@@ -202,8 +231,14 @@ Page({
     }
     if (!Array.isArray(list)) list = []
     const idx = list.findIndex((u) => u && u.nickname === nickname)
-    if (idx >= 0) list[idx] = profile
-    else list.push(profile)
+    if (this.data.rememberMe) {
+      // 记住我：加入 / 更新本机用户列表，欢迎页可切换用户
+      if (idx >= 0) list[idx] = profile
+      else list.push(profile)
+    } else if (idx >= 0) {
+      // 不记住：移除本机记录，当前会话仍可直接进入主程序
+      list.splice(idx, 1)
+    }
     wx.setStorageSync(USER_LIST_KEY, list)
     // 注册 / 资料更新：云端 user 表同步创建 / 更新账号文档（type = 'account'，
     // 文档 id 按昵称确定）。保证用户自助注销时有写权限（文档为本人创建）可标记历史

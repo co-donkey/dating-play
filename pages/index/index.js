@@ -112,18 +112,24 @@ const FORM_LABEL = {
   }
 }
 
-/** 欢迎页下方主题轮播卡片：logo 用单字简化，hints 对应四张提示卡（when/where/who/what） */
-const THEME_CARDS = [
-  { name: '撸铁', logo: '铁', color: '#dc2626', hints: ['哪天几点练', '哪个铁馆', '哪个搭子', '练哪个部位'] },
-  { name: '骑行', logo: '骑', color: '#0284c7', hints: ['哪天几点骑', '哪条路线', '哪个骑友', '骑多少公里'] },
-  { name: '登山', logo: '山', color: '#059669', hints: ['哪天几点爬', '哪座山头', '哪个山友', '爬多高'] },
-  { name: 'K歌', logo: '歌', color: '#7c3aed', hints: ['哪天几点唱', '哪家 KTV', '哪个麦友', '唱什么歌'] },
-  { name: '掼蛋', logo: '蛋', color: '#ea580c', hints: ['哪天几点打', '哪个牌局', '哪个牌友', '打几局'] },
-  { name: '聚餐', logo: '餐', color: '#db2777', hints: ['哪天几点吃', '哪家餐馆', '哪个饭友', '吃什么'] },
-  { name: '定制', logo: '定', color: '#475569', hints: ['哪天什么时候', '在什么地方', '和谁一起', '做什么'] }
+/**
+ * 欢迎页运动搭子卡片：logo 用单字（不依赖图片 / emoji），color 为图标底块，
+ * meta 为卡片副文案；custom 为整宽定制定制卡片
+ */
+const SPORT_CARDS = [
+  { name: '乒乓球', logo: '乒', color: '#FF7A4D', ink: '#0D1411', meta: '12 人正在约' },
+  { name: '羽毛球', logo: '羽', color: '#5FB6FF', ink: '#0D1411', meta: '9 人正在约' },
+  { name: '骑行', logo: '骑', color: '#B7ED3F', ink: '#0D1411', meta: '7 人正在约' },
+  { name: '郊游', logo: '郊', color: '#FFC24D', ink: '#0D1411', meta: '5 人正在约' },
+  { name: '登山', logo: '山', color: '#B79CFF', ink: '#0D1411', meta: '8 人正在约' },
+  { name: '游泳', logo: '泳', color: '#4FE0C0', ink: '#0D1411', meta: '11 人正在约' },
+  { name: '撸铁', logo: '铁', color: '#FF6FA5', ink: '#0D1411', meta: '6 人正在约' },
+  { name: '定制', logo: '＋', color: '#C9FF4F', ink: '#0D1411', meta: '时间地点你定', custom: true }
 ]
-/** 默认（约球）四张提示卡文案 */
-const DEFAULT_HINTS = ['哪一天几点几分', '哪个球场', '哪个球友', '哪种水平的搭子']
+
+/** 顶部城市选择条：城市顺序沿用数据层，默认北京 */
+const CITY_NAMES = CITIES.map((c) => c.name)
+const DEFAULT_CITY_INDEX = Math.max(0, CITY_NAMES.indexOf(CITY.name))
 
 /** 分类 → 标记类型（免费 free / 收费 paid） */
 function priceOfCategory(category) {
@@ -144,16 +150,16 @@ Page({
     activeLabel: '免费球场',
     cityName: CITY.name,
     addLabel: '添加球场',
-    // 欢迎封面（中上部 logo 与简介，头像点击进入地图）
+    // 欢迎封面：顶部城市选择条 + 运动搭子卡片
     showSplash: true,
     splashHide: false,
     splashTip: '正在定位所在城市…',
-    // 欢迎页主题轮播：未选中时显示默认「约球么」，选中后四张提示卡随主题变化
-    themeCards: THEME_CARDS,
-    selectedTheme: { name: '', logo: '', color: '' },
-    featureHints: DEFAULT_HINTS,
-    carouselPlaying: true,
-    centerThemeIndex: 1,
+    sportCards: SPORT_CARDS,
+    // 点选的卡片（渐隐前先给出按压 / 选中反馈）
+    pickedSport: '',
+    // 城市选择条：默认北京，可切换同城数据
+    cityNames: CITY_NAMES,
+    cityIndex: DEFAULT_CITY_INDEX,
     hasProfile: false,
     profileName: '',
     profileAvatar: '',
@@ -186,13 +192,31 @@ Page({
     // 「我」详情页：我发布的搭子（勾选删除）与我发出的留言
     myBuddyList: [],
     myBuddySel: {},
-    // 两个二级表单：我找搭子 / 联系搭子
+    // 两个二级表单：我找搭子 / 联系搭子（已改为弹窗统计列表，字段保留兼容）
     showMyBuddy: false,
     showContact: false,
     mySentMsgs: [],
+    // 「我」页统计弹窗
+    showMyStat: false,
+    myStatType: '',
+    myStatTitle: '',
+    myStatItems: [],
+    myStatSummary: null,
     // 管理员：历史数据管理（云端过期数据标记 / 按分类一键删除）
     showHistory: false,
     historyStats: null,
+    // 管理员备份：下载完成后暂存本地路径，下一次点击由用户手势触发转发/保存
+    backupFilePath: '',
+    // 附近搭子统计表单：欢迎页卡片 / 注册返回后首次进入搭子页时打开
+    showBuddyStat: false,
+    buddyStat: null,
+    // 欢迎页登录弹窗：当前是游客但本地有历史注册用户时浮出
+    showLoginModal: false,
+    loginUsers: [],
+    loginSelectedIndex: 0,
+    loginNickname: '',
+    loginRememberMe: true,
+    loginShowUsers: false,
     // 管理员页「用户管理」：用户列表展开态、数据与勾选集合
     showUserMgr: false,
     mgrUsers: [],
@@ -350,16 +374,20 @@ Page({
     // 管理员态已置空：第四项标签恢复「我」，欢迎页按未登录/普通用户展示
     const isAdmin = !!wx.getStorageSync(ADMIN_KEY)
     this.setData({ isAdmin, tabs: this._tabsData(isAdmin) })
-    // 启动默认城市：上次定位到的城市 → 内置默认城市
+    // 启动默认城市：上次定位到的城市 → 内置默认城市（北京）
     this.startCity = this._savedCity() || CITY
+    // 用户是否在城市选择条里手动选过城市（选过后进入地图不再被实时定位覆盖）
+    this._cityPicked = false
     this.setData({
       mapCenter: { latitude: this.startCity.latitude, longitude: this.startCity.longitude },
       cityName: this.startCity.name,
-      // 欢迎页城市显示框：先显示上次/默认城市，定位成功后更新为当前位置所在城市
+      // 欢迎页城市选择条：先显示上次/默认城市，定位成功后更新为当前位置所在城市
       splashCity: this.startCity.name,
-      splashCityLocated: false
+      splashCityLocated: false,
+      cityIndex: Math.max(0, CITY_NAMES.indexOf(this.startCity.name))
     })
     this.applyTab('free', { fit: false })
+    this._refreshSplashUser()
     // 清除超过 2 小时的搭子，之后每分钟检查一次
     this._purgeBuddies()
     this._expireTimer = setInterval(() => this._purgeBuddies(), 60000)
@@ -452,12 +480,19 @@ Page({
       this._draft = null
       this._lastFormUser = ''
       if (fromSplash) {
+        // 从欢迎页去注册但未保存就返回：恢复欢迎页（进入注册前已淡出）
+        this._sportLocked = false
+        this._registerSport = ''
+        this._registerTargetTab = ''
+        this._registerOpenBuddyStat = false
         this.setData({
           hasProfile: !!profile,
           profileName: profile ? profile.nickname : '',
           profileAvatar: profile ? profile.avatar || '' : '',
           splashTip: profile ? '' : this.data.splashTip,
-          userList: this._registeredUsers()
+          userList: this._registeredUsers(),
+          splashHide: false,
+          pickedSport: ''
         })
         return
       }
@@ -473,8 +508,8 @@ Page({
       this.setData({ isAdmin: regIsAdmin, tabs: this._tabsData(regIsAdmin) })
       // 用户管理打开时：注册返回刷新用户列表并清空勾选
       if (this.data.showUserMgr) this.setData({ mgrUsers: this._readUserList(), mgrSel: {} })
-      this._applyList(this.data.activeTab)
-      this._hideSplash()
+      // 欢迎页卡片带来目标页签：注册 / 游客进入后切到对应主程序页面
+      this._finishEntryAfterAuth()
     }
     // 游客提示页「注册账号」→ 注册完成返回：直接打开邀请搭子表单
     if (this._afterRegisterPick) {
@@ -540,6 +575,228 @@ Page({
     })
     return latest || this._readProfile()
   },
+
+  /** 欢迎页初始化：按当前登录资料判断是否已注册，不自动进入主界面 */
+  _refreshSplashUser() {
+    const profile = this._readProfile()
+    const registered =
+      !!profile && !this._isGuestNick(profile.nickname) && !this._isAdminNick(profile.nickname)
+    this.setData({
+      hasProfile: registered,
+      profileName: registered ? profile.nickname : '',
+      profileAvatar: registered ? profile.avatar || '' : '',
+      userList: this._registeredUsers()
+    })
+  },
+
+  /** 当前是否为注册用户：只看当前登录资料，游客 / 未登录视为非注册用户 */
+  _hasUserLoginRecord() {
+    const profile = this._readProfile()
+    return !!profile && !this._isGuestNick(profile.nickname) && !this._isAdminNick(profile.nickname)
+  },
+
+  /** 欢迎页非注册用户入口：有历史用户在欢迎页浮出登录框，否则打开注册页 */
+  _openEntryPage(sport) {
+    const profile = this._readProfile()
+    const nonRegistered =
+      !profile || this._isGuestNick(profile.nickname) || this._isAdminNick(profile.nickname)
+    const useLogin = nonRegistered && this._registeredUsers().length > 0
+    this._fromRegister = true
+    this._registerFromSplash = true
+    this._registerSport = sport || ''
+    this._registerTargetTab = sport === '撸铁' ? '' : 'buddy'
+    this._registerOpenBuddyStat = sport !== '撸铁'
+    if (useLogin) {
+      this.openLoginModal()
+      return
+    }
+    wx.navigateTo({
+      url: '/pages/register/register' + (sport ? '?sport=' + encodeURIComponent(sport) : '')
+    })
+  },
+
+  /** 欢迎页上浮出登录框：昵称默认最近使用的历史用户 */
+  openLoginModal() {
+    const users = this._registeredUsers()
+      .slice()
+      .sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0))
+    const first = users[0] || null
+    this.setData({
+      showLoginModal: true,
+      loginUsers: users,
+      loginSelectedIndex: 0,
+      loginNickname: first ? first.nickname : '',
+      loginRememberMe: true,
+      loginShowUsers: false
+    })
+  },
+
+  closeLoginModal() {
+    this._sportLocked = false
+    this._fromRegister = false
+    this._registerFromSplash = false
+    this._registerSport = ''
+    this._registerTargetTab = ''
+    this._registerOpenBuddyStat = false
+    this.setData({
+      showLoginModal: false,
+      loginShowUsers: false,
+      splashHide: false,
+      pickedSport: ''
+    })
+  },
+
+  /** 弹窗内部点击不冒泡到遮罩 */
+  onLoginModalStop() {},
+
+  toggleLoginUsers() {
+    this.setData({ loginShowUsers: !this.data.loginShowUsers })
+  },
+
+  onLoginUserPick(e) {
+    const idx = Number(e.currentTarget.dataset.index)
+    const user = this.data.loginUsers[idx]
+    if (!user) return
+    this.setData({
+      loginSelectedIndex: idx,
+      loginNickname: user.nickname,
+      loginShowUsers: false
+    })
+  },
+
+  onLoginNickInput(e) {
+    this.setData({ loginNickname: e.detail.value || '', loginShowUsers: false })
+  },
+
+  onLoginRememberChange(e) {
+    this.setData({ loginRememberMe: !!e.detail.value })
+  },
+
+  /** 登录框：从历史用户中确认身份并进入主程序 */
+  doLoginFromModal() {
+    const nickname = (this.data.loginNickname || '').trim()
+    if (!nickname) {
+      wx.showToast({ title: '请选择或输入用户昵称', icon: 'none' })
+      return
+    }
+    const idx = this.data.loginUsers.findIndex((u) => u.nickname === nickname)
+    if (idx < 0) {
+      wx.showToast({ title: '请从历史用户中选择昵称', icon: 'none' })
+      return
+    }
+    const user = this.data.loginUsers[idx]
+    const profile = Object.assign({}, user, {
+      contact: user.contact || '',
+      guest: false,
+      updatedAt: this.data.loginRememberMe ? Date.now() : (user.updatedAt || 0)
+    })
+    wx.setStorageSync(PROFILE_KEY, profile)
+    if (this.data.loginRememberMe) {
+      let list = []
+      try {
+        list = wx.getStorageSync(USER_LIST_KEY) || []
+      } catch (e) {
+        list = []
+      }
+      if (!Array.isArray(list)) list = []
+      const realIdx = list.findIndex((u) => u && u.nickname === nickname)
+      if (realIdx >= 0) list[realIdx] = profile
+      else list.push(profile)
+      wx.setStorageSync(USER_LIST_KEY, list)
+    }
+    this.setData({ showLoginModal: false, loginShowUsers: false })
+    wx.showToast({ title: '登录成功', icon: 'success' })
+    this._finishEntryAfterAuth()
+  },
+
+  /** 登录框：去注册页 */
+  goRegisterFromLogin() {
+    this.setData({ showLoginModal: false, loginShowUsers: false })
+    wx.navigateTo({ url: '/pages/register/register' })
+  },
+
+  /** 登录框：以游客身份进入（不打开注册窗口） */
+  guestEnterFromLogin() {
+    this.setData({ showLoginModal: false, loginShowUsers: false })
+    this._enterAsGuest()
+  },
+
+  /** 游客进入统一处理：提示游客发布限制 → 进入附近搭子统计页 */
+  _enterAsGuest() {
+    const suffix = Math.random().toString(36).slice(2, 10).toUpperCase()
+    const profile = {
+      nickname: '游客' + suffix,
+      avatar: '/assets/avatar-secret.png',
+      gender: '',
+      intro: '',
+      contact: '',
+      guest: true,
+      updatedAt: Date.now()
+    }
+    wx.setStorageSync(PROFILE_KEY, profile)
+    this._registerSport = ''
+    this._registerTargetTab = 'buddy'
+    this._registerOpenBuddyStat = true
+    wx.showModal({
+      title: '游客模式',
+      content: '游客只能发布当天找搭子信息',
+      showCancel: false,
+      confirmText: '我知道了',
+      success: () => this._finishEntryAfterAuth(),
+      fail: () => this._finishEntryAfterAuth()
+    })
+  },
+
+  /** 登录 / 注册成功后：按欢迎页入口目标进入对应主程序页面 */
+  _finishEntryAfterAuth() {
+    const targetTab = this._registerTargetTab || ''
+    const openBuddyStat = !!this._registerOpenBuddyStat
+    const registerSport = this._registerSport || ''
+    this._registerTargetTab = ''
+    this._registerOpenBuddyStat = false
+    this._registerSport = ''
+    this._fromRegister = false
+    this._registerFromSplash = false
+    this._sportLocked = false
+    if (targetTab && targetTab !== this.data.activeTab) {
+      this.applyTab(targetTab, { fit: true })
+      this.setData({ showList: true })
+    }
+    this._applyList(this.data.activeTab)
+    this._hideSplash()
+    if (registerSport === '撸铁') {
+      this._openGymMap()
+    } else if (targetTab === 'buddy' && openBuddyStat) {
+      setTimeout(() => this.openBuddyStat(), 350)
+    }
+  },
+
+  /** 欢迎页卡片进入主程序：撸铁进健身馆地图，其余先进附近搭子统计表单 */
+  _enterSportTarget(name) {
+    this._sportLocked = false
+    if (name === '撸铁') {
+      this._openGymMap()
+      return
+    }
+    this.applyTab('buddy', { fit: true })
+    this.setData({ showList: true })
+    this._hideSplash()
+    setTimeout(() => this.openBuddyStat(), 350)
+  },
+
+  /** 打开附近搭子统计表单 */
+  openBuddyStat() {
+    if (!this.data.buddyStat) this._buildBuddyTable()
+    this.setData({ showBuddyStat: true })
+  },
+
+  /** 关闭统计表单，回到附近搭子列表 */
+  closeBuddyStat() {
+    this.setData({ showBuddyStat: false })
+  },
+
+  /** 统计面板内部点击不冒泡到遮罩 */
+  onBuddyStatStop() {},
 
   /** 本机注册过的用户列表（旧版本只存过单用户时自动补进列表） */
   /** 切换用户下拉列表：只显示注册用户（游客不入列） */
@@ -664,55 +921,48 @@ Page({
     this.onAvatarTap()
   },
 
-  /** swiper 同时显示 3 项：current 为最左项，中间项 = (current + 1) % 总数 */
-  onThemeSwiperChange(e) {
-    const cur = Number(e && e.detail && e.detail.current) || 0
-    const total = this.data.themeCards.length
-    if (!total) return
-    const center = (cur + 1) % total
-    if (center !== this.data.centerThemeIndex) this.setData({ centerThemeIndex: center })
+  /**
+   * 点运动卡片：先给出选中反馈 →
+   * 非注册用户保持欢迎页，浮出登录框（有历史用户）或打开注册页；已注册直接进入对应主程序页面
+   * （撸铁进健身馆地图，其余先打开附近搭子统计表单）
+   */
+  onSportTap(e) {
+    if (this._sportLocked) return
+    const name = e.currentTarget.dataset.name
+    const card = this.data.sportCards.find((item) => item.name === name)
+    if (!card) return
+    this._sportLocked = true
+    this.setData({ pickedSport: name })
+
+    // 非注册用户：有历史用户浮出登录框，否则打开注册页（撸铁仍保留独立地图入口）
+    const hasRecord = this._hasUserLoginRecord()
+
+    setTimeout(() => {
+      if (hasRecord) {
+        this._enterSportTarget(name)
+        return
+      }
+      // 欢迎页保持显示：登录框直接浮在欢迎页上；注册页也在欢迎页之上打开
+      this._openEntryPage(name)
+      this._sportLocked = false
+    }, 160)
   },
 
-  /** 鼠标 / 手指划过主题卡片：暂停轮播，卡片由 hover-class 上浮弹起 */
-  pauseThemeCarousel() {
-    if (this.data.selectedTheme.name) return
-    if (this._themeResumeTimer) {
-      clearTimeout(this._themeResumeTimer)
-      this._themeResumeTimer = null
-    }
-    if (this.data.carouselPlaying) this.setData({ carouselPlaying: false })
-  },
-
-  /** 划过但未点击：3 秒后恢复从右向左轮播 */
-  scheduleThemeResume() {
-    if (this.data.selectedTheme.name) return
-    if (this._themeResumeTimer) clearTimeout(this._themeResumeTimer)
-    this._themeResumeTimer = setTimeout(() => {
-      this._themeResumeTimer = null
-      if (!this.data.selectedTheme.name) this.setData({ carouselPlaying: true })
-    }, 3000)
-  },
-
-  /** 点击主题卡片：品牌「约X么」中间换成该项目，四张提示卡同步换文案，轮播停止 */
-  onThemeCardTap(e) {
-    const idx = Number(e.currentTarget.dataset.index)
-    const item = this.data.themeCards[idx]
-    if (!item) return
-    // 撸铁是独立功能：直接进入地图搜索同城健身馆，不参与主题切换 / 提示卡逻辑
-    if (item.name === '撸铁') {
-      this._openGymMap()
-      return
-    }
-    if (this._themeResumeTimer) {
-      clearTimeout(this._themeResumeTimer)
-      this._themeResumeTimer = null
-    }
+  /** 顶部城市选择条：切换同城数据（默认北京） */
+  onCityPick(e) {
+    const idx = Number(e.detail.value)
+    const city = CITIES[idx]
+    if (!city) return
+    this.startCity = city
+    this._cityPicked = true
+    this._saveCity(city.name)
     this.setData({
-      selectedTheme: { name: item.name, logo: item.logo, color: item.color },
-      featureHints: item.hints.slice(),
-      carouselPlaying: false
+      cityIndex: idx,
+      splashCity: city.name,
+      splashCityLocated: false,
+      cityName: city.name,
+      mapCenter: { latitude: city.latitude, longitude: city.longitude }
     })
-    wx.showToast({ title: '已切换到' + item.name, icon: 'none' })
   },
 
   /** 独立功能入口：撸铁 → 进入主界面并打开同城健身馆地图页 */
@@ -726,7 +976,7 @@ Page({
     wx.navigateTo({ url: '/pages/gymmap/gymmap?city=' + encodeURIComponent(city) })
   },
 
-  /** 点「进入」按钮：已注册 → 进入地图；未注册 → 游客进入 */
+  /** 点「进入」按钮：已注册 → 进入地图；游客 / 未注册 → 先打开登录或注册页 */
   onEnterTap() {
     if (this.data.hasProfile) {
       this._hideSplash()
@@ -735,11 +985,9 @@ Page({
     this.onGuestTap()
   },
 
-  /** 进入注册页（欢迎页头像 / 欢迎语 / 导航菜单「用户注册」）：返回时仍回到欢迎页 */
+  /** 进入注册 / 登录页（欢迎页头像 / 欢迎语 / 导航菜单「用户注册」）：返回时仍回到欢迎页 */
   onEditProfile() {
-    this._fromRegister = true
-    this._registerFromSplash = true
-    wx.navigateTo({ url: '/pages/register/register' })
+    this._openEntryPage('')
   },
 
   /** 欢迎页导航「注销用户」：打开用户注销页（仅注册用户可注销；游客 / 管理员无需注销） */
@@ -817,10 +1065,9 @@ Page({
 
   onGuestTap() {
     this.setData({ showNavMenu: false, switching: false })
-    // 游客身份：退出管理员（删除按钮 / 复选框随之隐藏）
+    // 游客直接进入小程序：提示发布限制，不弹出登录 / 注册窗口
     this._adminLogout()
-    this._useGuestProfile()
-    this._hideSplash()
+    this._enterAsGuest()
   },
 
   /** 游客进入：自动生成「游客 + 8 位随机数」昵称作为当前用户 */
@@ -931,7 +1178,10 @@ Page({
     // 进入主界面：按当前登录用户重建列表与搭子表格（「我」标记随用户变化）
     this._draft = null
     this._applyList(this.data.activeTab)
-    this._fadeTimer = setTimeout(() => this.setData({ showSplash: false }), SPLASH_FADE)
+    this._fadeTimer = setTimeout(
+      () => this.setData({ showSplash: false, pickedSport: '' }),
+      SPLASH_FADE
+    )
     // 登录进入地图：取一次最新定位，以当前位置为地图显示中心
     wx.getLocation({
       type: 'gcj02',
@@ -939,7 +1189,8 @@ Page({
         const loc = { latitude: res.latitude, longitude: res.longitude }
         this.userLocation = loc
         this.meOverride = null
-        this._centerOnUser(LOCATED_SCALE)
+        // 手动选过城市：保留所选城市视野，不被实时定位覆盖
+        if (!this._cityPicked) this._centerOnUser(LOCATED_SCALE)
       },
       fail: () => {
         // 定位失败：沿用启动城市中心，不打断进入
@@ -1322,7 +1573,33 @@ Page({
       delete sec.map
     })
 
-    this.setData({ buddySections: sections, btSel: {} })
+    const todayKey = this._ymd(new Date(now))
+    let venueCount = 0
+    let mineCount = 0
+    let todayCount = 0
+    sections.forEach((sec) => {
+      venueCount += sec.groups.length
+      sec.groups.forEach((g) => {
+        mineCount += g.buddies.filter((b) => b.mine).length
+        if (sec.key === todayKey) todayCount += g.buddies.length
+      })
+    })
+    this.setData({
+      buddySections: sections,
+      btSel: {},
+      buddyStat: {
+        total: stats.shown,
+        raw: stats.buddy,
+        dates: sections.length,
+        venues: venueCount,
+        mine: mineCount,
+        today: todayCount,
+        expired: stats.expired,
+        otherCity: stats.otherCity,
+        badTime: stats.badTime,
+        lostVenue: stats.lostVenue
+      }
+    })
   },
 
   /** 附近搭子表格：点场地名称打开该场地详情页，并把地图移动该地点 */
@@ -2181,6 +2458,7 @@ Page({
       showMyBuddy: false,
       showContact: false,
       showHistory: false,
+      showMyStat: false,
       myBuddySel: {}
     })
   },
@@ -2217,6 +2495,7 @@ Page({
         return {
           id: v.id,
           userAdded: !!v.userAdded,
+          meetTs: v.meetTs || 0,
           meetText: v.meetTs ? table.formatTime(v.meetTs) : '时间未定',
           place: locVenue
             ? locVenue.name + (locVenue.address ? '（' + locVenue.address + '）' : '')
@@ -2296,24 +2575,65 @@ Page({
     })
   },
 
-  /** 「我找搭子」按钮：打开二级表单（我发布的找搭子信息） */
+  /** 「我找搭子」按钮：浮出统计列表弹窗（不再打开二级表单） */
   onMyBuddyOpen() {
-    this.setData({ showMyBuddy: true, showContact: false, myBuddySel: {} })
+    const mine = this._buildMyBuddyData()
+    this.setData({ myBuddyList: mine.myBuddyList, mySentMsgs: mine.mySentMsgs })
+    this._openMyStat('buddy', mine.myBuddyList)
   },
 
-  /** 我找搭子二级表单：返回我的详情页 */
-  onMyBuddyBack() {
-    this.setData({ showMyBuddy: false, myBuddySel: {} })
-  },
-
-  /** 「联系搭子」按钮：打开二级表单（我发出的信息列表） */
+  /** 「联系搭子」按钮：浮出统计列表弹窗（不再打开二级表单） */
   onContactOpen() {
-    this.setData({ showContact: true, showMyBuddy: false })
+    const mine = this._buildMyBuddyData()
+    this.setData({ myBuddyList: mine.myBuddyList, mySentMsgs: mine.mySentMsgs })
+    this._openMyStat('contact', mine.mySentMsgs)
   },
 
-  /** 联系搭子二级表单：返回我的详情页 */
+  /** 构建并打开「我」页统计弹窗 */
+  _openMyStat(type, items) {
+    const list = Array.isArray(items) ? items : []
+    let title = ''
+    let summary = {}
+    if (type === 'buddy') {
+      const today = this._ymd(new Date())
+      title = '我找搭子统计'
+      summary = {
+        total: list.length,
+        today: list.filter((i) => i.meetTs && this._ymd(new Date(i.meetTs)) === today).length,
+        msg: list.filter((i) => i.msgText).length,
+        places: new Set(list.map((i) => i.place).filter(Boolean)).size
+      }
+    } else {
+      title = '联系搭子统计'
+      summary = {
+        total: list.length,
+        people: new Set(list.map((i) => i.toNick).filter(Boolean)).size,
+        media: list.filter((i) => /^\[/.test(i.brief || '')).length,
+        text: list.filter((i) => i.brief && !/^\[/.test(i.brief)).length
+      }
+    }
+    this.setData({
+      showMyStat: true,
+      myStatType: type,
+      myStatTitle: title,
+      myStatItems: list,
+      myStatSummary: summary
+    })
+  },
+
+  closeMyStat() {
+    this.setData({ showMyStat: false })
+  },
+
+  onMyStatStop() {},
+
+  /** 兼容旧入口：返回按钮也关闭统计弹窗 */
+  onMyBuddyBack() {
+    this.closeMyStat()
+  },
+
   onContactBack() {
-    this.setData({ showContact: false })
+    this.closeMyStat()
   },
 
   /** 管理员页「用户管理」：展开注册用户列表（先按本地显示，云端同步完成后以云端为准重建） */
@@ -2503,6 +2823,101 @@ Page({
   },
 
   /** 管理员页「上传数据」：从聊天选择 JSON / CSV 文件，批量写入云端球场 / 场馆数据表 */
+  /** 管理员一键备份：云端打包四类数据 + 音视频，下载到本地 / 转发保存 */
+  async onAdminBackup() {
+    if (!this.data.isAdmin && !wx.getStorageSync(ADMIN_KEY)) {
+      wx.showToast({ title: '仅管理员可备份', icon: 'none' })
+      return
+    }
+    wx.showLoading({ title: '正在生成备份', mask: true })
+    try {
+      const res = await cloudSync.createBackup()
+      if (!res || !res.ok) {
+        throw new Error((res && res.msg) || '生成备份失败')
+      }
+      const dl = await new Promise((resolve, reject) => {
+        wx.cloud.downloadFile({
+          fileID: res.fileID,
+          success: resolve,
+          fail: reject
+        })
+      })
+      wx.hideLoading()
+      this.setData({ backupFilePath: dl.tempFilePath })
+      wx.showToast({ title: '备份已生成，请点「转发备份」', icon: 'none', duration: 2500 })
+    } catch (e) {
+      wx.hideLoading()
+      wx.showModal({
+        title: '备份失败',
+        content: (e && (e.message || e.errMsg)) || '请确认 cloudfunctions/admin 已部署',
+        showCancel: false
+      })
+    }
+  },
+
+  /** 用户手势触发：转发 / 保存已生成的备份文件 */
+  onExportBackup() {
+    const filePath = this.data.backupFilePath
+    if (!filePath) {
+      wx.showToast({ title: '请先点「数据备份」生成文件', icon: 'none' })
+      return
+    }
+    this._exportBackupFile(filePath)
+  },
+
+  /** PC 端保存到磁盘；手机端通过转发保存文件 */
+  async _exportBackupFile(filePath) {
+    if (typeof wx.saveFileToDisk === 'function') {
+      return new Promise((resolve) => {
+        wx.saveFileToDisk({
+          filePath,
+          success: () => {
+            wx.showToast({ title: '备份已保存', icon: 'success' })
+            resolve(true)
+          },
+          fail: (err) => {
+            const msg = (err && (err.errMsg || err.message)) || ''
+            if (/cancel/i.test(msg)) {
+              wx.showToast({ title: '已取消保存', icon: 'none' })
+              resolve(false)
+              return
+            }
+            return this._shareBackupFile(filePath).then(resolve)
+          }
+        })
+      })
+    }
+    return this._shareBackupFile(filePath)
+  },
+
+  _shareBackupFile(filePath) {
+    return new Promise((resolve) => {
+      wx.shareFileMessage({
+        filePath,
+        fileName: '0元约数据备份.zip',
+        success: () => {
+          wx.showToast({ title: '请在聊天中选择接收人', icon: 'success' })
+          resolve(true)
+        },
+        fail: (err) => {
+          const msg = (err && (err.errMsg || err.message)) || ''
+          if (/cancel/i.test(msg)) {
+            wx.showToast({ title: '已取消转发', icon: 'none' })
+          } else {
+            wx.showModal({
+              title: '转发失败',
+              content:
+                '请使用真机转发（开发者工具不支持此 API）。' +
+                (msg ? '\n原始错误：' + msg : ''),
+              showCancel: false
+            })
+          }
+          resolve(false)
+        }
+      })
+    })
+  },
+
   async onUploadVenueData() {
     wx.chooseMessageFile({
       count: 1,

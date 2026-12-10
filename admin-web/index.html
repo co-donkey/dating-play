@@ -1,0 +1,509 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+  <title>0元约 · 云托管管理面板</title>
+  <script src="https://static.cloudbase.net/cloudbase-js-sdk/3.11.3/cloudbase.full.js"></script>
+  <style>
+    :root {
+      --bg: #f4f7fb;
+      --card: #ffffff;
+      --text: #0f172a;
+      --muted: #64748b;
+      --line: #e2e8f0;
+      --brand: #2563eb;
+      --brand-dark: #1d4ed8;
+      --danger: #dc2626;
+      --ok: #16a34a;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+    }
+    button, input, textarea { font: inherit; }
+    button { cursor: pointer; }
+    .login-wrap {
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+    }
+    .login-card {
+      width: 100%;
+      max-width: 420px;
+      background: var(--card);
+      border-radius: 20px;
+      padding: 36px;
+      box-shadow: 0 18px 50px rgba(15, 23, 42, 0.1);
+    }
+    .login-card h1 { margin: 0 0 8px; font-size: 26px; }
+    .login-card p { margin: 0 0 24px; color: var(--muted); font-size: 14px; }
+    .field { margin-bottom: 16px; }
+    .field label { display: block; margin-bottom: 8px; font-size: 13px; color: var(--muted); }
+    .field input, .field textarea, .toolbar input {
+      width: 100%;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 10px 12px;
+      outline: none;
+      background: #fff;
+    }
+    .field input:focus, .field textarea:focus, .toolbar input:focus {
+      border-color: var(--brand);
+      box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+    }
+    .btn {
+      border: none;
+      border-radius: 10px;
+      padding: 10px 16px;
+      background: var(--brand);
+      color: #fff;
+      font-weight: 600;
+    }
+    .btn:hover { background: var(--brand-dark); }
+    .btn.ghost { background: #eef2ff; color: var(--brand-dark); }
+    .btn.danger { background: var(--danger); }
+    .btn.ok { background: var(--ok); }
+    .btn.block { width: 100%; }
+    .app { display: none; max-width: 1280px; margin: 0 auto; padding: 24px; }
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      margin-bottom: 20px;
+    }
+    .topbar h1 { margin: 0; font-size: 24px; }
+    .topbar .env { color: var(--muted); font-size: 13px; margin-top: 4px; }
+    .tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+    .tab {
+      border: 1px solid var(--line);
+      background: #fff;
+      color: var(--muted);
+      border-radius: 999px;
+      padding: 8px 16px;
+    }
+    .tab.active { background: var(--brand); border-color: var(--brand); color: #fff; }
+    .card {
+      background: var(--card);
+      border-radius: 18px;
+      padding: 20px;
+      box-shadow: 0 10px 30px rgba(15, 23, 42, 0.06);
+    }
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      align-items: center;
+      margin-bottom: 16px;
+    }
+    .toolbar input { max-width: 320px; }
+    .toolbar .spacer { flex: 1; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td {
+      text-align: left;
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--line);
+      vertical-align: top;
+      word-break: break-all;
+    }
+    th { background: #f8fafc; color: var(--muted); font-weight: 700; }
+    tr:hover td { background: #f8fafc; }
+    .actions { display: flex; flex-wrap: wrap; gap: 6px; }
+    .actions button { padding: 5px 10px; font-size: 12px; }
+    .empty { padding: 40px; text-align: center; color: var(--muted); }
+    .pager { display: flex; align-items: center; gap: 10px; margin-top: 16px; }
+    .mask {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.45);
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      z-index: 10;
+    }
+    .mask.show { display: flex; }
+    .modal {
+      width: 100%;
+      max-width: 720px;
+      max-height: 86vh;
+      overflow: auto;
+      background: #fff;
+      border-radius: 18px;
+      padding: 24px;
+    }
+    .modal h3 { margin: 0 0 12px; }
+    .modal textarea {
+      min-height: 360px;
+      font-family: ui-monospace, Consolas, monospace;
+      font-size: 12px;
+      line-height: 1.5;
+    }
+    .modal-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 16px; }
+    .toast {
+      position: fixed;
+      left: 50%;
+      bottom: 30px;
+      transform: translateX(-50%);
+      background: rgba(15, 23, 42, 0.9);
+      color: #fff;
+      padding: 10px 18px;
+      border-radius: 999px;
+      font-size: 13px;
+      display: none;
+      z-index: 20;
+    }
+    .toast.show { display: block; }
+    .status { color: var(--muted); font-size: 13px; }
+  </style>
+</head>
+<body>
+  <div class="login-wrap" id="loginWrap">
+    <div class="login-card">
+      <h1>0元约 · 云托管管理</h1>
+      <p>输入管理员密码登录（与小程序管理员密码一致）</p>
+      <div class="field">
+        <label>管理员密码</label>
+        <input id="pwd" type="password" placeholder="默认 123" />
+      </div>
+      <button class="btn block" onclick="doLogin()">登录</button>
+    </div>
+  </div>
+
+  <div class="app" id="app">
+    <div class="topbar">
+      <div>
+        <h1>0元约 · 云托管管理面板</h1>
+        <div class="env">环境：cloud1-d4g179qdffd9382ac</div>
+      </div>
+      <div>
+        <button class="btn ghost" onclick="doBackup()">一键备份并下载</button>
+        <button class="btn ghost" onclick="doLogout()">退出</button>
+      </div>
+    </div>
+
+    <div class="tabs" id="tabs"></div>
+
+    <div class="card">
+      <div class="toolbar">
+        <input id="keyword" placeholder="搜索当前分类数据" oninput="reload()" />
+        <span class="status" id="status"></span>
+        <div class="spacer"></div>
+        <button class="btn ghost" onclick="reload()">刷新</button>
+      </div>
+      <table>
+        <thead><tr id="thead"></tr></thead>
+        <tbody id="tbody"></tbody>
+      </table>
+      <div class="empty" id="empty" style="display:none">暂无数据</div>
+      <div class="pager">
+        <button class="btn ghost" onclick="prevPage()">上一页</button>
+        <span class="status" id="pageInfo"></span>
+        <button class="btn ghost" onclick="nextPage()">下一页</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="mask" id="mask">
+    <div class="modal">
+      <h3 id="modalTitle">编辑记录</h3>
+      <div class="field">
+        <label>JSON 内容（保存时按此内容覆盖字段）</label>
+        <textarea id="jsonText"></textarea>
+      </div>
+      <div class="modal-actions">
+        <button class="btn ghost" onclick="closeModal()">取消</button>
+        <button class="btn" onclick="saveModal()">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    const ENV = 'cloud1-d4g179qdffd9382ac'
+    const TOKEN_KEY = 'admin_web_token'
+    const TABS = [
+      { key: 'buddy', label: '搭子数据', cols: ['name', 'id', 'meetAtText', 'address', 'locId'] },
+      { key: 'free', label: '球场数据', cols: ['name', 'id', 'venueCode', 'address', 'createdAtText'] },
+      { key: 'training', label: '场馆数据', cols: ['name', 'id', 'venueCode', 'address', 'createdAtText'] },
+      { key: 'users', label: '注册用户', cols: ['nickname', 'type', 'lastLoginText', 'status'] },
+      { key: 'reviews', label: '资料审核', cols: ['venueName', 'user', 'status', 'createdAtText', 'desc'] },
+      { key: 'messages', label: '搭子留言', cols: ['id', 'buddyId', 'fromNick', 'toNick', 'createdAtText'] },
+      { key: 'details', label: '场馆详情覆盖', cols: ['id', 'venueCode', 'desc', 'address'] }
+    ]
+
+    let app = null
+    let token = localStorage.getItem(TOKEN_KEY) || ''
+    let current = TABS[0].key
+    let page = 1
+    let pageSize = 50
+    let editing = null
+
+    function toast(msg) {
+      const el = document.getElementById('toast')
+      el.textContent = msg
+      el.classList.add('show')
+      setTimeout(() => el.classList.remove('show'), 2200)
+    }
+
+    async function initSDK() {
+      if (typeof cloudbase === 'undefined') {
+        throw new Error('CloudBase SDK 未加载，请检查网络或 CDN 访问')
+      }
+      app = cloudbase.init({ env: ENV })
+      const auth = app.auth()
+      try {
+        const loginState = typeof auth.getLoginState === 'function'
+          ? await auth.getLoginState()
+          : null
+        if (!loginState || !loginState.isAnonymous) {
+          await auth.signInAnonymously()
+        }
+      } catch (e) {
+        console.error('[cloudbase] 匿名登录失败', e)
+        throw new Error('匿名登录失败：请在云开发控制台「身份认证 → 登录方式」开启匿名登录')
+      }
+    }
+
+    function cloudError(e, resource) {
+      const code = (e && (e.code || e.errCode)) || ''
+      const msg = (e && (e.message || e.errMsg)) || ''
+      if (/EXCEED_AUTHORITY|exceeds granted authority|authority|forbidden|权限/i.test(code + ' ' + msg)) {
+        const policy = resource === '云函数' ? 'FunctionsHttpApiAllow' : 'StoragesHttpApiAllow'
+        console.error('[cloudbase] ' + resource + '权限错误', e)
+        return new Error(resource + '权限不足（' + (code || msg) + '）：请在「身份认证 → 权限控制」为默认访客关联 ' +
+          policy + ' 策略，并等待 3 分钟后重试')
+      }
+      return e
+    }
+
+    async function callAction(data) {
+      if (data.action !== 'login') data.token = token
+      let res
+      try {
+        if (typeof app.callFunction === 'function') {
+          res = await app.callFunction({ name: 'webAdmin', data })
+        } else if (typeof app.cloud === 'function') {
+          res = await app.cloud().callFunction({ name: 'webAdmin', data })
+        } else {
+          throw new Error('当前 SDK 不支持云函数调用')
+        }
+      } catch (e) {
+        throw cloudError(e, '云函数')
+      }
+      const result = res && res.result ? res.result : { ok: false, msg: '云函数无返回' }
+      if (!result.ok) throw new Error(result.msg || '操作失败')
+      return result
+    }
+
+    async function doLogin() {
+      try {
+        await initSDK()
+        const pwd = document.getElementById('pwd').value
+        const res = await callAction({ action: 'login', password: pwd })
+        token = res.token
+        localStorage.setItem(TOKEN_KEY, token)
+        showApp()
+        reload()
+      } catch (e) {
+        toast(e.message || '登录失败')
+      }
+    }
+
+    function doLogout() {
+      localStorage.removeItem(TOKEN_KEY)
+      token = ''
+      document.getElementById('app').style.display = 'none'
+      document.getElementById('loginWrap').style.display = 'flex'
+    }
+
+    async function verify() {
+      await callAction({ action: 'check' })
+      showApp()
+      reload()
+    }
+
+    function showApp() {
+      document.getElementById('loginWrap').style.display = 'none'
+      document.getElementById('app').style.display = 'block'
+      renderTabs()
+    }
+
+    function renderTabs() {
+      const root = document.getElementById('tabs')
+      root.innerHTML = ''
+      TABS.forEach((tab) => {
+        const btn = document.createElement('button')
+        btn.className = 'tab' + (tab.key === current ? ' active' : '')
+        btn.textContent = tab.label
+        btn.onclick = () => {
+          current = tab.key
+          page = 1
+          renderTabs()
+          reload()
+        }
+        root.appendChild(btn)
+      })
+    }
+
+    function currentTab() {
+      return TABS.find((t) => t.key === current) || TABS[0]
+    }
+
+    function html(v) {
+      return String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      })[c])
+    }
+
+    function cellValue(row, key) {
+      const v = row[key]
+      if (Array.isArray(v)) return v.length + ' 项'
+      if (v && typeof v === 'object') return JSON.stringify(v).slice(0, 80)
+      if (typeof v === 'string' && v.indexOf('cloud://') === 0) return '云文件'
+      if (typeof v === 'number' && String(v).length > 10) return new Date(v).toLocaleString()
+      return v
+    }
+
+    function render(data) {
+      const tab = currentTab()
+      document.getElementById('thead').innerHTML =
+        tab.cols.map((c) => '<th>' + html(c) + '</th>').join('') + '<th>操作</th>'
+      const body = document.getElementById('tbody')
+      body.innerHTML = data.items.map((row) => {
+        const cells = tab.cols.map((c) => '<td>' + html(cellValue(row, c)) + '</td>').join('')
+        let acts = '<button class="btn ghost" data-act="edit" data-id="' + html(row._id || row.id || '') + '">编辑</button>'
+        if (current === 'reviews') {
+          acts += '<button class="btn ok" data-act="approve" data-id="' + html(row._id || row.id || '') + '">通过</button>'
+          acts += '<button class="btn danger" data-act="reject" data-id="' + html(row._id || row.id || '') + '">驳回</button>'
+        } else {
+          acts += '<button class="btn danger" data-act="remove" data-id="' + html(row._id || row.id || '') + '">删除</button>'
+        }
+        return '<tr>' + cells + '<td><div class="actions">' + acts + '</div></td></tr>'
+      }).join('')
+      document.getElementById('empty').style.display = data.items.length ? 'none' : 'block'
+      document.getElementById('status').textContent = '共 ' + data.total + ' 条'
+      document.getElementById('pageInfo').textContent = '第 ' + data.page + ' / ' + Math.max(1, Math.ceil(data.total / data.pageSize)) + ' 页'
+    }
+
+    async function reload() {
+      try {
+        const res = await callAction({
+          action: 'list',
+          category: current,
+          keyword: document.getElementById('keyword').value,
+          page,
+          pageSize
+        })
+        render(res)
+      } catch (e) {
+        toast(e.message || '加载失败')
+      }
+    }
+
+    function prevPage() {
+      if (page <= 1) return
+      page--
+      reload()
+    }
+
+    function nextPage() {
+      page++
+      reload()
+    }
+
+    document.getElementById('tbody').addEventListener('click', async (e) => {
+      const btn = e.target.closest('button[data-act]')
+      if (!btn) return
+      const id = btn.getAttribute('data-id')
+      const act = btn.getAttribute('data-act')
+      try {
+        if (act === 'edit') {
+          const res = await callAction({ action: 'list', category: current, keyword: id, page: 1, pageSize: 10 })
+          const row = res.items.find((x) => (x._id || x.id) === id)
+          if (!row) throw new Error('记录不存在')
+          editing = { id, row }
+          document.getElementById('modalTitle').textContent = '编辑记录：' + id
+          document.getElementById('jsonText').value = JSON.stringify(row, null, 2)
+          document.getElementById('mask').classList.add('show')
+          return
+        }
+        if (act === 'remove') {
+          if (!confirm('确认删除这条记录？')) return
+          await callAction({ action: 'remove', category: current, id })
+          toast('已删除')
+        } else if (act === 'approve') {
+          await callAction({ action: 'reviewApprove', id })
+          toast('已通过')
+        } else if (act === 'reject') {
+          await callAction({ action: 'reviewReject', id })
+          toast('已驳回')
+        }
+        reload()
+      } catch (e) {
+        toast(e.message || '操作失败')
+      }
+    })
+
+    function closeModal() {
+      document.getElementById('mask').classList.remove('show')
+      editing = null
+    }
+
+    async function saveModal() {
+      try {
+        if (!editing) return
+        const patch = JSON.parse(document.getElementById('jsonText').value)
+        await callAction({ action: 'update', category: current, id: editing.id, patch })
+        closeModal()
+        toast('已保存')
+        reload()
+      } catch (e) {
+        toast(e.message || 'JSON 格式错误')
+      }
+    }
+
+    async function doBackup() {
+      try {
+        toast('正在生成备份…')
+        const res = await callAction({ action: 'backup' })
+        let urlRes
+        try {
+          if (typeof app.storage === 'function') {
+            urlRes = await app.storage().getTempFileURL({ fileList: [res.fileID] })
+          } else if (typeof app.cloud === 'function') {
+            urlRes = await app.cloud().getTempFileURL({ fileList: [res.fileID] })
+          } else {
+            throw new Error('当前 SDK 不支持获取下载链接')
+          }
+        } catch (e) {
+          throw cloudError(e, '云存储')
+        }
+        const file = urlRes.fileList && urlRes.fileList[0]
+        if (!file || !file.tempFileURL) throw new Error('未获取到下载链接')
+        const a = document.createElement('a')
+        a.href = file.tempFileURL
+        a.download = '0元约数据备份.zip'
+        document.body.appendChild(a)
+        a.click()
+        a.remove()
+        toast('备份已开始下载')
+      } catch (e) {
+        toast(e.message || '备份失败')
+      }
+    }
+
+    if (token) {
+      initSDK().then(verify).catch(() => doLogout())
+    }
+  </script>
+</body>
+</html>

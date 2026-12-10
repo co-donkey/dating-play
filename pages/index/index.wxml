@@ -65,125 +65,141 @@ module.exports.firstLevel = firstLevel
       </view>
     </view>
 
-    <!-- 顶部品牌区：城市 + 品牌标识 + 主标题 -->
-    <view class="splash-hero">
-      <view class="splash-hero-dot"></view>
+    <!-- 背景光晕：纯装饰，不承载信息 -->
+    <view class="splash-glow glow-a"></view>
+    <view class="splash-glow glow-b"></view>
 
-      <!-- 城市显示框：显示定位所在城市名称（暂不支持选择）；搭子 / 场馆列表只显示该城市同城数据 -->
-      <view class="splash-city-picker">
-        <view class="splash-city-inner">
-          <view class="splash-city-dot"></view>
-          <text class="splash-city-name">{{splashCity || '定位中…'}}</text>
-          <text class="splash-city-loc" wx:if="{{splashCityLocated}}">当前位置</text>
+    <!-- 顶部城市选择条：默认北京，点按切换同城数据 -->
+    <view class="splash-top">
+      <picker
+        class="city-picker"
+        mode="selector"
+        range="{{cityNames}}"
+        value="{{cityIndex}}"
+        bindchange="onCityPick"
+      >
+        <view class="city-bar">
+          <view class="city-pin"></view>
+          <text class="city-name">{{splashCity || '北京'}}</text>
+          <view class="city-caret"></view>
+          <view class="city-split"></view>
+          <text class="city-hint">同城 · 有场地 · 有时间</text>
         </view>
-      </view>
-
-      <!-- 品牌标识：0 元大字 + 角标，强化「免费」心智 -->
-      <view class="splash-brand">
-        <view class="splash-brand-mark">
-          <text class="splash-brand-zero">约</text>
-          <view wx:if="{{selectedTheme.name}}" class="splash-brand-theme" style="background:{{selectedTheme.color}}">{{selectedTheme.logo}}</view>
-          <image wx:else class="splash-avatar" src="/assets/ppq.jpg" mode="aspectFill"></image>
-        </view>
-        <text class="splash-brand-name">么</text>
-      </view>
-
-      <!-- 主标题：选中主题后显示「约X么」，否则沿用欢迎语 / 价值主张 -->
-      <text class="splash-title" wx:if="{{selectedTheme.name}}" bindtap="onWelcomeTap">约{{selectedTheme.name}}么 · 何时何地轻松约</text>
-      <text class="splash-title welcome" wx:elif="{{hasProfile}}" bindtap="onWelcomeTap">欢迎回来，{{profileName}}</text>
-      <text class="splash-title" wx:else bindtap="onWelcomeTap">何时、何地、何人、何种打法轻松约</text>
+      </picker>
     </view>
 
-    <!-- 浅色功能区：四大核心功能 + 头像 / CTA -->
+    <!-- 欢迎主体：动态海报 + 运动搭子卡片 -->
     <view class="splash-body">
-      <!-- 四大核心功能：免费球场 / 找球搭子 / 训练场馆 / 用户自行标注 -->
-      <view class="splash-features">
-        <view class="splash-feature" hover-class="splash-feature-hover" hover-stay-time="120">
-          <view class="splash-feature-icon feature-free">
-            <view class="fi-pin"></view>
+      <view class="splash-hero">
+        <view class="brand-row">
+          <view class="brand-mark">0</view>
+          <view class="brand-copy">
+            <text class="brand-name">0元约</text>
+            <text class="brand-slogan">SPORTS MATE</text>
           </view>
-           <text class="splash-feature-title">when</text>
-          <text class="splash-feature-desc">{{featureHints[0]}}</text>
         </view>
-        <view class="splash-feature" hover-class="splash-feature-hover" hover-stay-time="120">
-          <view class="splash-feature-icon feature-buddy">
-            <view class="fi-person"></view>
-            <view class="fi-person"></view>
-          </view>
 
-          <text class="splash-feature-title">where</text>
-          <text class="splash-feature-desc">{{featureHints[1]}}</text>
-        </view>
-        <view class="splash-feature" hover-class="splash-feature-hover" hover-stay-time="120">
-          <view class="splash-feature-icon feature-training">
-            <view class="fi-hoop"></view>
+        <view class="hero-title">
+          <text class="hero-line">有场地，有时间</text>
+          <view class="hero-line hero-line-strong">
+            <text class="hero-line-text">就差一个</text>
+            <view class="hero-mark"><text>搭子</text></view>
           </view>
-          <text class="splash-feature-title">who</text>
-          <text class="splash-feature-desc">{{featureHints[2]}}</text>
         </view>
-        <view class="splash-feature" hover-class="splash-feature-hover" hover-stay-time="120">
-          <view class="splash-feature-icon feature-mark">
-            <view class="fi-plus"></view>
-          </view>
-          <text class="splash-feature-title">what</text>
-          <text class="splash-feature-desc">{{featureHints[3]}}</text>
-        </view>
-      </view>
 
-      <!-- 主题轮播：从右向左自动轮播；鼠标/手指划过暂停并弹起，不点击 3 秒后恢复 -->
-      <swiper
-        class="theme-swiper"
-        autoplay="{{carouselPlaying}}"
-        circular="{{true}}"
-        interval="2200"
-        duration="450"
-        display-multiple-items="3"
-        previous-margin="30rpx"
-        next-margin="30rpx"
-        bindchange="onThemeSwiperChange"
-      >
-        <swiper-item wx:for="{{themeCards}}" wx:key="name">
+        <view class="hero-sub">
+          <text class="hero-sub-line">点一个项目，<text class="hero-sub-strong">0 元</text>约上同城伙伴</text>
+          <text class="hero-sub-line">场地和时间，我们都帮你对齐</text>
+        </view>
+
+        <view class="sport-head">
+          <text class="sport-head-title">今天想约什么</text>
+          <text class="sport-head-hint">轻点卡片，马上开约</text>
+        </view>
+
+        <view class="sport-grid">
           <view
-            class="theme-card {{index === centerThemeIndex ? 'theme-card-center' : ''}}"
-            hover-class="theme-card-hover"
-            hover-stay-time="120"
-            data-index="{{index}}"
-            bindtap="onThemeCardTap"
-            bindtouchstart="pauseThemeCarousel"
-            bindtouchend="scheduleThemeResume"
-            bindtouchcancel="scheduleThemeResume"
-            bindmouseenter="pauseThemeCarousel"
-            bindmouseleave="scheduleThemeResume"
+            wx:for="{{sportCards}}"
+            wx:key="name"
+            class="sport-card {{item.custom ? 'sport-card--custom' : ''}} {{pickedSport === item.name ? 'is-picked' : ''}}"
+            hover-class="sport-card--hover"
+            hover-start-time="0"
+            hover-stay-time="100"
+            data-name="{{item.name}}"
+            bindtap="onSportTap"
+            aria-role="button"
+            aria-label="约{{item.name}}"
           >
-            <view class="theme-logo" style="background:{{item.color}}">{{item.logo}}</view>
-            <text class="theme-name">{{item.name}}</text>
+            <view class="sport-tile" style="background: {{item.color}}">
+              <text class="sport-tile-text" style="color: {{item.ink}}">{{item.logo}}</text>
+            </view>
+            <view class="sport-info">
+              <text class="sport-name">{{item.name}}</text>
+              <text class="sport-meta">{{item.meta}}</text>
+            </view>
+            <view class="sport-arrow" wx:if="{{item.custom}}"></view>
           </view>
-        </swiper-item>
-      </swiper>
+        </view>
 
-      <!-- 头像 / 注册入口 + 状态提示：紧跟功能区，不再沉底 -->
-      <view class="splash-avatar-wrap" bindtap="onAvatarTap">
-        <image
-          wx:if="{{profileAvatar}}"
-          class="splash-avatar"
-          src="{{profileAvatar}}"
-          mode="aspectFill"
-        />
-        <view wx:else class="splash-avatar splash-avatar-empty">
-          <text class="splash-avatar-plus">点击注册</text>
+        <view class="splash-foot">
+          <view class="foot-avatars">
+            <view class="foot-avatar fa-1"></view>
+            <view class="foot-avatar fa-2"></view>
+            <view class="foot-avatar fa-3"></view>
+          </view>
+          <text class="foot-text">12,480 位搭子已在这里相遇</text>
         </view>
       </view>
-      <text class="splash-user-name" wx:if="{{hasProfile}}">{{profileName}}</text>
-      <!-- <text class="splash-tip" wx:if="{{!splashCity && splashTip}}">{{splashTip}}</text>
-      <text class="splash-tip" wx:else>{{hasProfile ? '已登录，可直接进入' : '注册后解锁全部功能'}}</text> -->
+    </view>
+  </view>
 
-      <!-- 进入按钮：已注册直接进入；未注册走游客进入 -->
-      <view class="splash-enter" bindtap="onEnterTap">
-        <text class="splash-enter-text">进 入</text>
+  <!-- 欢迎页登录弹窗：游客进入且本机有历史注册用户时浮出 -->
+  <view class="login-modal-mask" wx:if="{{showLoginModal}}" bindtap="closeLoginModal">
+    <view class="login-modal-card" catchtap="onLoginModalStop">
+      <text class="login-modal-title">搭子来了</text>
+
+      <view class="login-modal-field-wrap">
+        <view class="login-modal-field-row">
+          <input
+            class="login-modal-input"
+            value="{{loginNickname}}"
+            bindinput="onLoginNickInput"
+            placeholder="用户昵称"
+            placeholder-class="login-modal-ph"
+            maxlength="16"
+          />
+          <text class="login-modal-arrow" catchtap="toggleLoginUsers">⌄</text>
+        </view>
+        <view class="login-modal-users" wx:if="{{loginShowUsers}}">
+          <view
+            class="login-modal-user {{index === loginSelectedIndex ? 'active' : ''}}"
+            wx:for="{{loginUsers}}"
+            wx:key="nickname"
+            data-index="{{index}}"
+            bindtap="onLoginUserPick"
+          >
+            <view class="login-modal-user-main">
+              <text class="login-modal-user-name">{{item.nickname}}</text>
+              <text class="user-contact">{{item.contact || '未填写联系方式'}}</text>
+            </view>
+            <text class="login-modal-user-check" wx:if="{{index === loginSelectedIndex}}">✓</text>
+          </view>
+        </view>
       </view>
-      <!-- 副文案：已注册强调「继续找搭子」，未注册降低注册门槛 -->
-      <text class="splash-enter-sub" wx:if="{{hasProfile}}">继续查看附近球场与搭子</text>
-      <text class="splash-enter-sub" wx:else>游客只能约当天 ·  注册随心约</text>
+
+      <view class="login-modal-options">
+        <label class="login-modal-remember">
+          <checkbox value="remember" checked="{{loginRememberMe}}" bindchange="onLoginRememberChange" color="#ff6b81" />
+          <text class="login-modal-remember-text">记住我 免登录</text>
+        </label>
+      </view>
+
+      <view class="login-modal-btn" bindtap="doLoginFromModal">登录</view>
+      <view class="login-modal-foot">
+        <text>还没有账号？</text>
+        <text class="login-modal-link" catchtap="goRegisterFromLogin">立即注册</text>
+      </view>
+      <view class="login-modal-guest" catchtap="guestEnterFromLogin">游客进入</view>
     </view>
   </view>
 
@@ -438,6 +454,30 @@ module.exports.firstLevel = firstLevel
     <!-- 列表底部中间：半透明灰色圆形 + 按钮，点击关闭列表进行地图选点 -->
     <view class="list-fab" bindtap="onListAddTap">
       <text class="list-fab-plus">＋</text>
+    </view>
+  </view>
+
+  <!-- 附近搭子统计表单：进入搭子页时展示同城搭子汇总 -->
+  <view class="buddy-stat-mask" wx:if="{{showBuddyStat}}" bindtap="closeBuddyStat">
+    <view class="buddy-stat-panel" catchtap="onBuddyStatStop">
+      <view class="buddy-stat-head">
+        <text class="buddy-stat-title">搭子统计</text>
+        <text class="buddy-stat-close" bindtap="closeBuddyStat">×</text>
+      </view>
+      <view class="buddy-stat-body">
+        <view class="buddy-stat-grid">
+          <view class="buddy-stat-cell"><text class="buddy-stat-num">{{buddyStat.total || 0}}</text><text class="buddy-stat-label">有效搭子</text></view>
+          <view class="buddy-stat-cell"><text class="buddy-stat-num">{{buddyStat.today || 0}}</text><text class="buddy-stat-label">今天约定</text></view>
+          <view class="buddy-stat-cell"><text class="buddy-stat-num">{{buddyStat.dates || 0}}</text><text class="buddy-stat-label">约定天数</text></view>
+          <view class="buddy-stat-cell"><text class="buddy-stat-num">{{buddyStat.venues || 0}}</text><text class="buddy-stat-label">涉及场地</text></view>
+          <view class="buddy-stat-cell"><text class="buddy-stat-num">{{buddyStat.mine || 0}}</text><text class="buddy-stat-label">我发布的</text></view>
+          <view class="buddy-stat-cell"><text class="buddy-stat-num">{{buddyStat.raw || 0}}</text><text class="buddy-stat-label">本地总数</text></view>
+        </view>
+        <view class="buddy-stat-note">以下数据未计入「有效搭子」：过期 {{buddyStat.expired || 0}} 条、异地 {{buddyStat.otherCity || 0}} 条、时间无效 {{buddyStat.badTime || 0}} 条、场地丢失 {{buddyStat.lostVenue || 0}} 条</view>
+      </view>
+      <view class="buddy-stat-actions">
+        <view class="buddy-stat-btn" bindtap="closeBuddyStat">查看搭子列表</view>
+      </view>
     </view>
   </view>
 
@@ -1558,6 +1598,14 @@ module.exports.firstLevel = firstLevel
               <text>上传数据</text>
               <text class="admin-menu-arrow">›</text>
             </view>
+            <view class="admin-menu-item" bindtap="onAdminBackup">
+              <text>数据备份</text>
+              <text class="admin-menu-arrow">›</text>
+            </view>
+            <view class="admin-menu-item" wx:if="{{backupFilePath}}" bindtap="onExportBackup">
+              <text>转发备份</text>
+              <text class="admin-menu-arrow">›</text>
+            </view>
             <view class="admin-menu-item" bindtap="onReviewOpen">
               <text>场馆信息审核</text>
               <text class="admin-menu-arrow">{{reviewList.length ? reviewList.length + ' 条 ›' : '›'}}</text>
@@ -1672,6 +1720,53 @@ module.exports.firstLevel = firstLevel
           <view class="profile-page-logout" bindtap="onLogoutTap">退出</view>
         </block>
       </block>
+    </view>
+  </view>
+
+  <!-- 「我」页统计弹窗：我找搭子 / 联系搭子 -->
+  <view class="my-stat-mask" wx:if="{{showMyStat}}" bindtap="closeMyStat">
+    <view class="my-stat-panel" catchtap="onMyStatStop">
+      <view class="my-stat-head">
+        <text class="my-stat-title">{{myStatTitle}}</text>
+        <text class="my-stat-close" bindtap="closeMyStat">×</text>
+      </view>
+      <view class="my-stat-body">
+        <view class="my-stat-grid" wx:if="{{myStatType === 'buddy'}}">
+          <view class="my-stat-cell"><text class="my-stat-num">{{myStatSummary.total || 0}}</text><text class="my-stat-label">发布总数</text></view>
+          <view class="my-stat-cell"><text class="my-stat-num">{{myStatSummary.today || 0}}</text><text class="my-stat-label">今日约定</text></view>
+          <view class="my-stat-cell"><text class="my-stat-num">{{myStatSummary.msg || 0}}</text><text class="my-stat-label">有留言</text></view>
+          <view class="my-stat-cell"><text class="my-stat-num">{{myStatSummary.places || 0}}</text><text class="my-stat-label">涉及场地</text></view>
+        </view>
+        <view class="my-stat-grid" wx:elif="{{myStatType === 'contact'}}">
+          <view class="my-stat-cell"><text class="my-stat-num">{{myStatSummary.total || 0}}</text><text class="my-stat-label">发出总数</text></view>
+          <view class="my-stat-cell"><text class="my-stat-num">{{myStatSummary.people || 0}}</text><text class="my-stat-label">联系人数</text></view>
+          <view class="my-stat-cell"><text class="my-stat-num">{{myStatSummary.text || 0}}</text><text class="my-stat-label">文字信息</text></view>
+          <view class="my-stat-cell"><text class="my-stat-num">{{myStatSummary.media || 0}}</text><text class="my-stat-label">媒体信息</text></view>
+        </view>
+
+        <scroll-view class="my-stat-list" scroll-y>
+          <block wx:if="{{myStatType === 'buddy'}}">
+            <view class="my-stat-row" wx:for="{{myStatItems}}" wx:key="id">
+              <view class="my-stat-line"><text class="my-stat-key">约定时间</text><text class="my-stat-val">{{item.meetText}}</text></view>
+              <view class="my-stat-line"><text class="my-stat-key">约定地点</text><text class="my-stat-val">{{item.place}}</text></view>
+              <view class="my-stat-line"><text class="my-stat-key">期望</text><text class="my-stat-val">{{item.wish}}</text></view>
+              <view class="my-stat-line" wx:if="{{item.msgText}}"><text class="my-stat-key">留言</text><text class="my-stat-val">{{item.msgText}}</text></view>
+            </view>
+            <view class="my-stat-empty" wx:if="{{!myStatItems.length}}">暂无发布的找搭子信息</view>
+          </block>
+          <block wx:else>
+            <view class="my-stat-row" wx:for="{{myStatItems}}" wx:key="id">
+              <view class="my-stat-line"><text class="my-stat-key">收件搭子</text><text class="my-stat-val">{{item.toNick}}</text></view>
+              <view class="my-stat-line"><text class="my-stat-key">发送时间</text><text class="my-stat-val">{{item.sentText}}</text></view>
+              <view class="my-stat-line"><text class="my-stat-key">内容</text><text class="my-stat-val">{{item.brief}}</text></view>
+            </view>
+            <view class="my-stat-empty" wx:if="{{!myStatItems.length}}">暂未给搭子发送过信息</view>
+          </block>
+        </scroll-view>
+      </view>
+      <view class="my-stat-actions">
+        <view class="my-stat-btn" bindtap="closeMyStat">关闭</view>
+      </view>
     </view>
   </view>
 

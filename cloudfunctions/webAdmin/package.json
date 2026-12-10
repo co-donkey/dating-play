@@ -1,0 +1,10 @@
+{
+  "name": "webAdmin",
+  "version": "1.0.0",
+  "description": "独立云托管管理面板后端：分类数据操作、资料审核与数据备份",
+  "main": "index.js",
+  "dependencies": {
+    "wx-server-sdk": "~2.6.3",
+    "adm-zip": "^0.5.10"
+  }
+}

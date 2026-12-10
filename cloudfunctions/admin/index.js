@@ -21,10 +21,15 @@
  *   deleteHistory         —— 按分类一键清除历史数据（event.cat = free|training|buddy|message|all）
  *   importVenueRecords    —— 批量导入 / 更新球场场馆（event.records：name / latitude / longitude / category）
  *   updateVenueRecord     —— 管理员直接更新正式场馆记录，场地条件压缩为 12 位 venueCode
+ *   createBackup          —— 一键打包搭子 / 球场 / 场馆 / 用户 / 留言数据及音视频为 zip
  *
  * 除 login 外的所有操作：调用者 openid 必须已在管理员名单中，否则拒绝。
  */
 const cloud = require('wx-server-sdk')
+const fs = require('fs')
+const path = require('path')
+const os = require('os')
+const AdmZip = require('adm-zip')
 cloud.init({ env: cloud.DYNAMIC_CURRENT_ENV })
 const db = cloud.database()
 const _ = db.command
@@ -37,6 +42,44 @@ const COL_BUDDY = 'buddy_records'
 const RECORD_COLS = [COL_FREE, COL_TRAINING, COL_BUDDY]
 const COL_MSGS = 'messages'
 const COL_CONFIG = 'admin_config'
+const COL_USERS = 'user'
+const COL_SUPPLEMENTS = 'venue_supplements'
+const COL_DETAILS = 'venue_details'
+
+/** 分页读取整个集合 */
+async function fetchAll(collectionName) {
+  const out = []
+  const PAGE = 100
+  for (let skip = 0; ; skip += PAGE) {
+    const res = await db.collection(collectionName).skip(skip).limit(PAGE).get()
+    const list = (res && res.data) || []
+    out.push(...list)
+    if (list.length < PAGE) break
+  }
+  return out
+}
+
+/** 递归收集记录中的云存储 fileID */
+function collectCloudFileIds(value, set) {
+  if (!value) return
+  if (typeof value === 'string') {
+    if (value.indexOf('cloud://') === 0) set.add(value)
+    return
+  }
+  if (Array.isArray(value)) {
+    value.forEach((v) => collectCloudFileIds(v, set))
+    return
+  }
+  if (typeof value === 'object') {
+    Object.keys(value).forEach((k) => collectCloudFileIds(value[k], set))
+  }
+}
+
+function safeBackupName(fileID, index) {
+  const extMatch = String(fileID).match(/\.([a-zA-Z0-9]{1,8})(?:\?|$)/)
+  const ext = extMatch ? extMatch[1].toLowerCase() : 'bin'
+  return String(index).padStart(4, '0') + '_' + String(fileID).replace(/[^a-zA-Z0-9]/g, '_').slice(-60) + '.' + ext
+}
 
 /** 分类 → 云端集合 */
 function recordCol(category) {
@@ -273,6 +316,75 @@ async function handle(event) {
   }
 
   switch (action) {
+    case 'createBackup': {
+      try {
+        const collections = {
+          buddy: COL_BUDDY,
+          free: COL_FREE,
+          training: COL_TRAINING,
+          users: COL_USERS,
+          messages: COL_MSGS,
+          supplements: COL_SUPPLEMENTS,
+          details: COL_DETAILS
+        }
+        const data = {}
+        for (const key of Object.keys(collections)) {
+          data[key] = await fetchAll(collections[key])
+        }
+
+        const fileIDs = new Set()
+        Object.keys(data).forEach((key) => {
+          data[key].forEach((row) => collectCloudFileIds(row, fileIDs))
+        })
+
+        const zip = new AdmZip()
+        const media = []
+        let index = 0
+        for (const fileID of fileIDs) {
+          index++
+          try {
+            const dl = await cloud.downloadFile({ fileID })
+            const buf = fs.readFileSync(dl.tempFilePath)
+            const fileName = safeBackupName(fileID, index)
+            zip.addFile('media/' + fileName, buf)
+            media.push({ fileID, fileName, size: buf.length })
+          } catch (e) {
+            media.push({ fileID, error: (e && (e.message || e.errMsg)) || '下载失败' })
+          }
+        }
+
+        Object.keys(data).forEach((key) => {
+          zip.addFile('data/' + key + '.json', Buffer.from(JSON.stringify(data[key], null, 2)))
+        })
+        const stamp = Date.now()
+        const manifest = {
+          createdAt: new Date(stamp).toISOString(),
+          source: 'cloud',
+          counts: Object.keys(data).reduce((acc, key) => {
+            acc[key] = data[key].length
+            return acc
+          }, {}),
+          mediaCount: media.length,
+          media
+        }
+        zip.addFile('manifest.json', Buffer.from(JSON.stringify(manifest, null, 2)))
+
+        const cloudPath = 'backup/backup_' + stamp + '.zip'
+        const uploaded = await cloud.uploadFile({
+          cloudPath,
+          fileContent: zip.toBuffer()
+        })
+        return {
+          ok: true,
+          fileID: uploaded.fileID,
+          cloudPath,
+          counts: manifest.counts,
+          mediaCount: media.length
+        }
+      } catch (e) {
+        return { ok: false, msg: (e && (e.message || e.errMsg)) || '生成备份失败' }
+      }
+    }
     case 'updateVenueRecord': {
       // 管理员保存场馆资料：只写 8 位特征字符串，正式云端记录不再冗余存条件明细
       const id = String(event.id || '').trim()

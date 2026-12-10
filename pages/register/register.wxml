@@ -15,7 +15,7 @@
 
   <!-- 头像：内置男 / 女 / 神秘 logo，或上传图片 -->
   <view class="card">
-    <text class="card-title">头像（必选）</text>
+    <text class="card-title">头像</text>
     <view class="preset-row">
       <view
         class="preset-item {{avatar === item.src ? 'active' : ''}}"
@@ -36,7 +36,18 @@
         <text class="preset-label">上传图片</text>
       </view>
     </view>
-    <text class="card-tip">选择男 / 女头像后，地图上的搭子人物 logo 会显示对应样式；「神秘」与上传图片显示黑色人物轮廓</text>
+  </view>
+
+  <!-- 联系方式：手机号或微信 -->
+  <view class="card">
+    <text class="card-title">联系方式</text>
+    <input
+      class="nick-input"
+      value="{{contact}}"
+      bindinput="onContact"
+      placeholder="手机号或者微信"
+      maxlength="60"
+    />
   </view>
 
   <!-- 个人简介 -->
@@ -51,6 +62,10 @@
     ></textarea>
   </view>
 
+  <label class="remember-row">
+    <checkbox value="remember" checked="{{rememberMe}}" bindchange="onRememberChange" color="#16a34a" />
+    <text class="remember-label">记住我</text>
+  </label>
   <view class="btn primary" bindtap="save">{{isNew ? '完成注册' : '保存修改'}}</view>
   <text class="foot-tip">注册后，「等搭子来」描述页将自动填入以上资料，可随时修改</text>
 </view>

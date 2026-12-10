@@ -11,6 +11,58 @@ page {
   flex-direction: column;
 }
 
+/* 从欢迎页运动卡片进入时的项目横幅：深墨底 + 项目色圆点，与欢迎页视觉衔接 */
+.sport-banner {
+  display: flex;
+  align-items: center;
+  padding: 24rpx 26rpx;
+  margin-bottom: 24rpx;
+  border-radius: 24rpx;
+  background: #0d1411;
+  box-shadow: 0 12rpx 28rpx rgba(13, 20, 17, 0.14);
+}
+
+.sport-banner-dot {
+  flex-shrink: 0;
+  width: 16rpx;
+  height: 16rpx;
+  margin-right: 20rpx;
+  border-radius: 50%;
+  box-shadow: 0 0 0 8rpx rgba(201, 255, 79, 0.14);
+}
+
+.sport-banner-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.sport-banner-title {
+  font-size: 28rpx;
+  font-weight: 700;
+  line-height: 1.3;
+  color: #f4f7f2;
+}
+
+.sport-banner-sub {
+  margin-top: 6rpx;
+  font-size: 20rpx;
+  line-height: 1.4;
+  color: #a7b2aa;
+}
+
+.sport-banner-tag {
+  flex-shrink: 0;
+  margin-left: 12rpx;
+  padding: 6rpx 16rpx;
+  border-radius: 999rpx;
+  background: #c9ff4f;
+  font-size: 20rpx;
+  font-weight: 700;
+  color: #0d1411;
+}
+
 .card {
   background: #ffffff;
   border-radius: 22rpx;
@@ -139,6 +191,20 @@ page {
 
 .btn.primary:active {
   opacity: 0.85;
+}
+
+.remember-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  padding-left: 26rpx;
+  margin: 12rpx 0 16rpx;
+  font-size: 24rpx;
+  color: #475569;
+}
+
+.remember-label {
+  margin-left: 8rpx;
 }
 
 .foot-tip {
