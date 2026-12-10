@@ -208,7 +208,7 @@ module.exports.firstLevel = firstLevel
     <!-- 标题只在第一级列表页显示：详情 / 表单 / 速览 / 消息等子页面一律隐藏 -->
     <view class="toolbar-left" wx:if="{{topbar.firstLevel(showList, selected, route, showForm, showMenu, buddyPeek, showProfile, showMsgPanel, showInbox, showGuestTip, showAdminLogin)}}">
       <text class="toolbar-title">{{activeLabel}}</text>
-      <text class="toolbar-count">{{list.length}} 个{{cityName ? ' · ' + cityName + '同城' : ''}}</text>
+      <text class="toolbar-count">{{totalCount}} 个{{cityName ? ' · ' + cityName + '同城' : ''}}</text>
     </view>
     <view class="toolbar-left" wx:else></view>
   </view>

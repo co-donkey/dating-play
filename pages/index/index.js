@@ -5,6 +5,8 @@ const table = require('../../utils/table')
 const venueInfo = require('../../utils/venueInfo')
 /** 云开发数据层：搭子 / 留言 / 媒体 / 场馆地址回填的远端存储与同步 */
 const cloudSync = require('../../utils/cloud')
+/** 通用关键词 POI 检索：登录后台无头同步使用，不需要打开 POI 地图页 */
+const poi = require('../../utils/poi')
 
 /** marker 图标（tools/gen-icons.js 生成） */
 const ICON = {
@@ -30,6 +32,8 @@ const FORM_MARKER_ID = 9995
 const LOCATED_SCALE = 16
 /** 列表为空时地图自动缩放参考的距离（仅用于比例尺，不再限制显示范围） */
 const FREE_RADIUS = 10000
+/** 从附近搭子页「+」进入邀请表单时，地图只显示当前位置周边 5 公里 */
+const NEARBY_FORM_RADIUS = 5000
 /** 三个菜单首次进入时统一的地图缩放级别：先给一个较远视野，之后再按实际数据计算 */
 const FIRST_TAB_SCALE = 11
 /** 选中场地 / 搭子后地图放大的目标比例 */
@@ -119,13 +123,51 @@ const FORM_LABEL = {
 const SPORT_CARDS = [
   { name: '乒乓球', logo: '乒', color: '#FF7A4D', ink: '#0D1411', meta: '12 人正在约' },
   { name: '羽毛球', logo: '羽', color: '#5FB6FF', ink: '#0D1411', meta: '9 人正在约' },
-  { name: '骑行', logo: '骑', color: '#B7ED3F', ink: '#0D1411', meta: '7 人正在约' },
-  { name: '郊游', logo: '郊', color: '#FFC24D', ink: '#0D1411', meta: '5 人正在约' },
-  { name: '登山', logo: '山', color: '#B79CFF', ink: '#0D1411', meta: '8 人正在约' },
   { name: '游泳', logo: '泳', color: '#4FE0C0', ink: '#0D1411', meta: '11 人正在约' },
   { name: '撸铁', logo: '铁', color: '#FF6FA5', ink: '#0D1411', meta: '6 人正在约' },
-  { name: '定制', logo: '＋', color: '#C9FF4F', ink: '#0D1411', meta: '时间地点你定', custom: true }
+  { name: '养生', logo: '养', color: '#8FD14F', ink: '#0D1411', meta: '养生场馆' },
+  { name: 'K歌', logo: '唱', color: '#C084FC', ink: '#ffffff', meta: 'KTV 场馆' },
+  { name: '跳舞', logo: '舞', color: '#F472B6', ink: '#ffffff', meta: '舞蹈场馆' },
+  { name: '骑行', logo: '骑', color: '#B7ED3F', ink: '#0D1411', meta: '5 人正在约' },
+  { name: '郊游', logo: '郊', color: '#FFC24D', ink: '#0D1411', meta: '5 人正在约' },
+  { name: '登山', logo: '山', color: '#B79CFF', ink: '#0D1411', meta: '8 人正在约' },
+  { name: '定制', logo: '＋', color: '#C9FF4F', ink: '#0D1411', meta: '自定义关键词', custom: true }
 ]
+
+/**
+ * 运动卡片 → 腾讯位置服务关键词 / 云数据库集合 / 地图标题
+ * 复用原来「撸铁 → 健身馆地图」的逻辑，统一走 keyword + collection。
+ */
+const SPORT_POI_CONFIG = {
+  乒乓球: { keyword: '乒乓球', collection: 'training_records', label: '乒乓球馆' },
+  羽毛球: { keyword: '羽毛球', collection: 'badminton', label: '羽毛球馆' },
+  游泳: { keyword: '游泳', collection: 'swim', label: '游泳馆' },
+  撸铁: { keyword: '健身', collection: 'fit', label: '健身馆' },
+  养生: { keyword: '养生', collection: 'health', label: '养生馆' },
+  K歌: { keyword: 'KTV', collection: 'KTV', label: 'KTV' },
+  跳舞: { keyword: '舞蹈', collection: 'dance', label: '舞蹈场馆' },
+  骑行: { keyword: '骑行', collection: 'custom', label: '骑行' },
+  郊游: { keyword: '郊游', collection: 'custom', label: '郊游' },
+  登山: { keyword: '登山', collection: 'custom', label: '登山' }
+}
+
+/** 兼容大小写：k歌 / K歌 都命中同一份配置 */
+function poiConfigOf(name) {
+  const key = String(name || '').trim()
+  if (key.indexOf('定制:') === 0) {
+    const kw = key.slice(3).trim()
+    return kw ? { keyword: kw, collection: 'custom', label: kw } : null
+  }
+  if (SPORT_POI_CONFIG[key]) return SPORT_POI_CONFIG[key]
+  const lower = key.toLowerCase()
+  if (lower === 'k歌') return SPORT_POI_CONFIG['K歌']
+  return null
+}
+
+/** 这些卡片点击后直接进入「附近搭子」列表，不打开独立 POI 地图页 */
+function isBuddySport(name) {
+  return String(name || '').trim() === '乒乓球'
+}
 
 /** 顶部城市选择条：城市顺序沿用数据层，默认北京 */
 const CITY_NAMES = CITIES.map((c) => c.name)
@@ -175,6 +217,8 @@ Page({
     myProfile: { nickname: '', avatar: '', intro: '' },
     // 游客点「附近搭子 +」时的注册提示页
     showGuestTip: false,
+    // 附近搭子「+」邀请表单：地图限定当前位置周边半径（米），0 = 不限
+    formNearbyRadius: 0,
     // 搭子详情「发送信息」面板：收件人 / 内容 / 语音 / 媒体附件
     showMsgPanel: false,
     // 二级内联页面（发送信息 / 规划路线）打开时：上一级详情面板置灰、按钮禁用
@@ -299,6 +343,7 @@ Page({
     // 渐进加载：已显示数量 / 目标总数 / 是否仍在补齐
     loadedCount: 0,
     loadTarget: 0,
+    totalCount: 0,
     loadingMore: false,
     markers: [],
     polyline: [],
@@ -352,6 +397,9 @@ Page({
     this._loadCursor = 0 // 全量列表中已写入 data.list 的位置
     this._shownCount = 0 // 已显示数量（列表 + 地图标记共用）
     this._loadTimer = null
+    // 地图中心刷新防闭环：避免 setData(mapCenter) 触发 regionchange 后重复重建列表
+    this._centerRefreshKey = ''
+    this._centerRefreshPending = false
     // 三个菜单是否已被点击过：首次统一用 FIRST_TAB_SCALE，之后按数据计算
     this._tabVisited = {}
     // 从详情页打开下一级页面时保存父详情，取消后返回
@@ -485,6 +533,7 @@ Page({
         this._registerSport = ''
         this._registerTargetTab = ''
         this._registerOpenBuddyStat = false
+        this._registerShowMain = false
         this.setData({
           hasProfile: !!profile,
           profileName: profile ? profile.nickname : '',
@@ -604,8 +653,11 @@ Page({
     this._fromRegister = true
     this._registerFromSplash = true
     this._registerSport = sport || ''
-    this._registerTargetTab = sport === '撸铁' ? '' : 'buddy'
-    this._registerOpenBuddyStat = sport !== '撸铁'
+    const buddyHome = isBuddySport(sport)
+    const isPoi = !buddyHome && !!poiConfigOf(sport)
+    this._registerShowMain = false
+    this._registerTargetTab = buddyHome || isPoi ? (buddyHome ? 'buddy' : '') : 'buddy'
+    this._registerOpenBuddyStat = !buddyHome && !isPoi
     if (useLogin) {
       this.openLoginModal()
       return
@@ -638,6 +690,7 @@ Page({
     this._registerSport = ''
     this._registerTargetTab = ''
     this._registerOpenBuddyStat = false
+    this._registerShowMain = false
     this.setData({
       showLoginModal: false,
       loginShowUsers: false,
@@ -712,17 +765,20 @@ Page({
   /** 登录框：去注册页 */
   goRegisterFromLogin() {
     this.setData({ showLoginModal: false, loginShowUsers: false })
-    wx.navigateTo({ url: '/pages/register/register' })
+    const sport = this._registerSport || ''
+    wx.navigateTo({
+      url: '/pages/register/register' + (sport ? '?sport=' + encodeURIComponent(sport) : '')
+    })
   },
 
   /** 登录框：以游客身份进入（不打开注册窗口） */
   guestEnterFromLogin() {
     this.setData({ showLoginModal: false, loginShowUsers: false })
-    this._enterAsGuest()
+    this._enterAsGuest(this._registerSport)
   },
 
-  /** 游客进入统一处理：提示游客发布限制 → 进入附近搭子统计页 */
-  _enterAsGuest() {
+  /** 游客进入统一处理：提示游客发布限制 → 按来源进入对应地图 / 统计页 */
+  _enterAsGuest(sport) {
     const suffix = Math.random().toString(36).slice(2, 10).toUpperCase()
     const profile = {
       nickname: '游客' + suffix,
@@ -734,9 +790,12 @@ Page({
       updatedAt: Date.now()
     }
     wx.setStorageSync(PROFILE_KEY, profile)
-    this._registerSport = ''
-    this._registerTargetTab = 'buddy'
-    this._registerOpenBuddyStat = true
+    const buddyHome = isBuddySport(sport)
+    const isPoi = !buddyHome && !!poiConfigOf(sport)
+    this._registerShowMain = false
+    this._registerSport = isPoi ? sport : ''
+    this._registerTargetTab = buddyHome || isPoi ? (buddyHome ? 'buddy' : '') : 'buddy'
+    this._registerOpenBuddyStat = !buddyHome && !isPoi
     wx.showModal({
       title: '游客模式',
       content: '游客只能发布当天找搭子信息',
@@ -752,9 +811,12 @@ Page({
     const targetTab = this._registerTargetTab || ''
     const openBuddyStat = !!this._registerOpenBuddyStat
     const registerSport = this._registerSport || ''
+    const showMain = !!this._registerShowMain
+    if (registerSport) this._entrySport = registerSport
     this._registerTargetTab = ''
     this._registerOpenBuddyStat = false
     this._registerSport = ''
+    this._registerShowMain = false
     this._fromRegister = false
     this._registerFromSplash = false
     this._sportLocked = false
@@ -764,18 +826,30 @@ Page({
     }
     this._applyList(this.data.activeTab)
     this._hideSplash()
-    if (registerSport === '撸铁') {
-      this._openGymMap()
+    if (showMain) {
+      // 乒乓等卡片：只显示主地图 + tab 菜单，不打开 POI 地图页
+      this.setData({ showList: true })
+      return
+    }
+    if (poiConfigOf(registerSport)) {
+      this._openPoiMap(registerSport)
     } else if (targetTab === 'buddy' && openBuddyStat) {
       setTimeout(() => this.openBuddyStat(), 350)
     }
   },
 
-  /** 欢迎页卡片进入主程序：撸铁进健身馆地图，其余先进附近搭子统计表单 */
+  /** 欢迎页卡片进入主程序：按卡片关键词打开对应 POI 地图 */
   _enterSportTarget(name) {
     this._sportLocked = false
-    if (name === '撸铁') {
-      this._openGymMap()
+    this._entrySport = name
+    if (isBuddySport(name)) {
+      this.applyTab('buddy', { fit: true })
+      this.setData({ showList: true })
+      this._hideSplash()
+      return
+    }
+    if (poiConfigOf(name)) {
+      this._openPoiMap(name)
       return
     }
     this.applyTab('buddy', { fit: true })
@@ -922,9 +996,8 @@ Page({
   },
 
   /**
-   * 点运动卡片：先给出选中反馈 →
-   * 非注册用户保持欢迎页，浮出登录框（有历史用户）或打开注册页；已注册直接进入对应主程序页面
-   * （撸铁进健身馆地图，其余先打开附近搭子统计表单）
+   * 点运动卡片：先确定关键词（定制卡由用户输入）→
+   * 已注册直接进入对应关键词地图；非注册保持欢迎页并浮出登录框 / 打开注册页
    */
   onSportTap(e) {
     if (this._sportLocked) return
@@ -934,18 +1007,38 @@ Page({
     this._sportLocked = true
     this.setData({ pickedSport: name })
 
-    // 非注册用户：有历史用户浮出登录框，否则打开注册页（撸铁仍保留独立地图入口）
-    const hasRecord = this._hasUserLoginRecord()
+    const proceed = (sportName) => {
+      const hasRecord = this._hasUserLoginRecord()
+      setTimeout(() => {
+        if (hasRecord) {
+          this._enterSportTarget(sportName)
+          return
+        }
+        this._openEntryPage(sportName)
+        this._sportLocked = false
+      }, 160)
+    }
 
-    setTimeout(() => {
-      if (hasRecord) {
-        this._enterSportTarget(name)
-        return
-      }
-      // 欢迎页保持显示：登录框直接浮在欢迎页上；注册页也在欢迎页之上打开
-      this._openEntryPage(name)
-      this._sportLocked = false
-    }, 160)
+    if (card.custom) {
+      wx.showModal({
+        title: '定制关键词',
+        editable: true,
+        placeholderText: '请输入搜索关键词，如：瑜伽',
+        confirmText: '确定',
+        cancelText: '取消',
+        success: (res) => {
+          const kw = res && res.confirm && String(res.content || '').trim()
+          if (!kw) {
+            this._sportLocked = false
+            return
+          }
+          proceed('定制:' + kw)
+        },
+        fail: () => { this._sportLocked = false }
+      })
+      return
+    }
+    proceed(name)
   },
 
   /** 顶部城市选择条：切换同城数据（默认北京） */
@@ -965,15 +1058,32 @@ Page({
     })
   },
 
-  /** 独立功能入口：撸铁 → 进入主界面并打开同城健身馆地图页 */
-  _openGymMap() {
+  /** 按运动卡片关键词打开同城 POI 地图（云数据库优先 + 腾讯位置服务补充） */
+  _openPoiMap(sport) {
+    const cfg = poiConfigOf(sport)
+    if (!cfg) return
     if (this._themeResumeTimer) {
       clearTimeout(this._themeResumeTimer)
       this._themeResumeTimer = null
     }
     this._hideSplash()
     const city = this.data.cityName || this.data.splashCity || '北京'
-    wx.navigateTo({ url: '/pages/gymmap/gymmap?city=' + encodeURIComponent(city) })
+    const loc = this.userLocation || {}
+    const query = [
+      'city=' + encodeURIComponent(city),
+      'keyword=' + encodeURIComponent(cfg.keyword),
+      'collection=' + encodeURIComponent(cfg.collection),
+      'label=' + encodeURIComponent(cfg.label),
+      'sport=' + encodeURIComponent(sport),
+      'lat=' + encodeURIComponent(loc.latitude || ''),
+      'lng=' + encodeURIComponent(loc.longitude || '')
+    ].join('&')
+    wx.navigateTo({ url: '/pages/gymmap/gymmap?' + query })
+  },
+
+  /** 兼容旧调用：撸铁 → 健身馆 POI 地图 */
+  _openGymMap() {
+    this._openPoiMap('撸铁')
   },
 
   /** 点「进入」按钮：已注册 → 进入地图；游客 / 未注册 → 先打开登录或注册页 */
@@ -1163,6 +1273,49 @@ Page({
     }
   },
 
+  /**
+   * 登录后台 POI 同步：先 checkPoiSync 判断是否需要更新；
+   * 仅在超过 30km / 3 个月（或首次）时才检索腾讯 POI 并回写云端，不打开 POI 地图页。
+   */
+  _backgroundSyncPoiForEntry(loc) {
+    const sport = this._entrySport || this._registerSport || ''
+    // 没有明确卡片关键词时，默认同步健身/fit，保证登录后台始终能拿到 POI
+    const cfg = poiConfigOf(sport) || SPORT_POI_CONFIG['撸铁']
+    const point = loc || this.userLocation || this._centerPoint() || {}
+    const city = this.data.cityName || this._resolveCity() || CITY.name
+    console.info('[poi bg] start', { sport, keyword: cfg.keyword, collection: cfg.collection, city, point })
+
+    const fetchAndSync = () => poi.searchPois(cfg.keyword, city, {
+      latitude: Number(point.latitude) || 0,
+      longitude: Number(point.longitude) || 0
+    }).then((list) => {
+      console.info('[poi bg] 腾讯返回 POI 数量', (list || []).length)
+      if (!list.length) return null
+      return cloudSync.upsertPois(cfg.collection, list)
+    })
+
+    cloudSync.checkPoiSync(cfg.collection, point)
+      .then((res) => {
+        if (!res || !res.ok) {
+          // 云端校验失败不阻断：仍尝试检索，同时把错误打到控制台便于定位
+          console.warn('[poi bg] checkPoiSync 失败，改为直接同步', res)
+          return fetchAndSync()
+        }
+        if (!res.needSync) {
+          console.info('[poi bg] 无需同步', res.reason)
+          return null
+        }
+        console.info('[poi bg] 需要同步', res.reason)
+        return fetchAndSync()
+      })
+      .then((res) => {
+        if (res) console.info('[poi bg] upsert 结果', res)
+      })
+      .catch((err) => {
+        console.warn('[poi bg] 同步异常', err)
+      })
+  },
+
   /** 封面逐步透明消失，露出主界面；进入后地图以当前位置为显示中心 */
   _hideSplash() {
     if (this._splashHidden) return
@@ -1170,11 +1323,6 @@ Page({
     this.setData({ splashHide: true })
     // 用户进入主界面第一时间：本地缓存与云端比对（云端为准），过期缓存立即清理
     cloudSync.syncAll().catch(() => {})
-    // 登录用户（含游客）：基本信息 + 登录时间记入云端 user 表；退出时补记退出时间
-    const enterProfile = this._readProfile()
-    if (enterProfile && enterProfile.nickname) {
-      cloudSync.userLogin(enterProfile).catch(() => {})
-    }
     // 进入主界面：按当前登录用户重建列表与搭子表格（「我」标记随用户变化）
     this._draft = null
     this._applyList(this.data.activeTab)
@@ -1182,6 +1330,15 @@ Page({
       () => this.setData({ showSplash: false, pickedSport: '' }),
       SPLASH_FADE
     )
+    // 登录用户（含游客）：登录时间 + 登录位置经纬度写入云端 user 表
+    const enterProfile = this._readProfile()
+    const recordLogin = (loc) => {
+      if (enterProfile && enterProfile.nickname) {
+        cloudSync.userLogin(enterProfile, loc || null).catch(() => {})
+      }
+      // 后台无头同步：先检查时间地点戳，需要时再取 POI
+      this._backgroundSyncPoiForEntry(loc)
+    }
     // 登录进入地图：取一次最新定位，以当前位置为地图显示中心
     wx.getLocation({
       type: 'gcj02',
@@ -1189,10 +1346,12 @@ Page({
         const loc = { latitude: res.latitude, longitude: res.longitude }
         this.userLocation = loc
         this.meOverride = null
+        recordLogin(loc)
         // 手动选过城市：保留所选城市视野，不被实时定位覆盖
         if (!this._cityPicked) this._centerOnUser(LOCATED_SCALE)
       },
       fail: () => {
+        recordLogin(null)
         // 定位失败：沿用启动城市中心，不打断进入
       }
     })
@@ -1271,7 +1430,8 @@ Page({
       showVideo: false,
       mediaIndex: 0,
       route: null,
-      polyline: []
+      polyline: [],
+      formNearbyRadius: 0
     }
     // 逻辑状态先行（供 _syncMarkers 判定），视觉状态随列表 / 标记一起提交
     Object.assign(this.data, extra)
@@ -1281,6 +1441,12 @@ Page({
   /** 距离计算基准点：地图当前中心 → 我的位置 → 默认城市 */
   _centerPoint() {
     return this.viewCenter || this.userLocation || this.data.mapCenter
+  },
+
+  /** 地图中心去重 key：约 0.1 米精度，避免同一中心重复刷新 */
+  _centerKey(p) {
+    const point = p || {}
+    return Math.round(Number(point.latitude) * 1e6) + ',' + Math.round(Number(point.longitude) * 1e6)
   },
 
   /**
@@ -1339,6 +1505,8 @@ Page({
       list: first,
       loadedCount: shown,
       loadTarget: target,
+      // 顶部标题总数固定为本次匹配总量，不随渐进加载的 list.length 变化
+      totalCount: target,
       loadingMore: shown < target,
       cityName: cityName || '',
       addLabel: ADD_LABEL[key] || '添加',
@@ -1849,10 +2017,10 @@ Page({
    */
   _buildList(key, cityName) {
     // 距离基准点：球场 / 场馆列表用地地图选点（无选点用地地图中心点）；
-    // 搭子列表用当前实际位置（未定位退回地图中心点）
+    // 搭子列表同样跟随地图显示中心（拖动地图后按新中心重排）
     const center =
       key === 'buddy'
-        ? this.userLocation || this._centerPoint()
+        ? this._centerPoint()
         : (this.data.pickPoint && this.data.pickPoint.latitude
             ? this.data.pickPoint
             : this._centerPoint())
@@ -2172,6 +2340,41 @@ Page({
         zIndex: 95
       })
     }
+    // 邀请搭子表单（从附近搭子「+」进入）：只显示当前位置周边 5 公里的场馆和搭子
+    // 仅在邀请表单真正打开时生效：防止关闭表单后残留半径把普通球场/场馆标记过滤掉
+    const nearbyRadius = this.data.showForm ? (this.data.formNearbyRadius || 0) : 0
+    const nearbyCenter = this._centerPoint()
+    if (nearbyRadius && nearbyCenter) {
+      const inRange = (v) =>
+        v && isFinite(Number(v.latitude)) && isFinite(Number(v.longitude)) &&
+        metersBetween(nearbyCenter, v) <= nearbyRadius
+      const venues = (this._buddyOverviewVenues || VENUES.concat(table.allVenues()))
+        .filter((v) => v && v.category !== 'buddy' && inRange(v))
+      venues.forEach((v, i) => {
+        markers.push({
+          id: 20000 + i,
+          latitude: Number(v.latitude),
+          longitude: Number(v.longitude),
+          iconPath: this._markerIcon(v),
+          width: 30,
+          height: 30,
+          anchor: { x: 0.5, y: 1 },
+          zIndex: 10
+        })
+      })
+      ;(list || []).filter((v) => v && v.category === 'buddy' && inRange(v)).forEach((v, i) => {
+        markers.push({
+          id: 40000 + i,
+          latitude: Number(v.latitude),
+          longitude: Number(v.longitude),
+          iconPath: this._markerIcon(v),
+          width: 30,
+          height: 30,
+          anchor: { x: 0.5, y: 1 },
+          zIndex: 12
+        })
+      })
+    }
     // 菜单「附近搭子」获取焦点：地图标注所有球场 / 场馆地标；
     // 有搭子的场地「地标 ↔ 搭子数量 logo」交替闪烁，不在场地上的搭子在实际位置闪烁
     const buddyOverview =
@@ -2184,7 +2387,7 @@ Page({
       !this.data.selected &&
       !this.data.route
     this._ensureBlinkTimer(buddyOverview)
-    if (!buddyOverview) {
+    if (!nearbyRadius && !buddyOverview) {
       list.forEach((v, i) => {
         const sel = !!selId && v.id === selId
         const dragging = this.data.dragMode && i + 1 === this._dragMarkerId
@@ -2200,7 +2403,7 @@ Page({
           zIndex: dragging ? 120 : sel ? 100 : 10
         })
       })
-    } else {
+    } else if (!nearbyRadius) {
       this._appendBuddyOverview(markers, list)
     }
     // 添加表单打开期间：在选点位置显示对应分类的 logo（搭子为男/女/神秘人物图标）
@@ -3384,6 +3587,7 @@ Page({
     }
     // 程序内触发的居中/缩放不参与筛选
     if (Date.now() < (this._ignoreRegionUntil || 0)) return
+    if (this._centerRefreshPending) return
     // 拖动 / 缩放地图：添加菜单失去焦点，自动关闭
     if (this.data.showMenu) this.closeMenu()
     if (this._regionTimer) clearTimeout(this._regionTimer)
@@ -3391,12 +3595,38 @@ Page({
   },
 
   _refreshByMapCenter() {
-    if (!this.mapCtx) return
+    if (!this.mapCtx || this._centerRefreshPending) return
+    // 当前定时回调已消费，避免多个 regionchange 叠加排队
+    if (this._regionTimer) {
+      clearTimeout(this._regionTimer)
+      this._regionTimer = null
+    }
+    this._centerRefreshPending = true
     this.mapCtx.getCenterLocation({
       success: (res) => {
-        this.viewCenter = { latitude: res.latitude, longitude: res.longitude }
+        const center = { latitude: res.latitude, longitude: res.longitude }
+        const key = this._centerKey(center)
+        const needRefresh = key !== this._centerRefreshKey
+        this.viewCenter = center
+        // 程序性回写 mapCenter 前屏蔽 regionchange，切断 mapCenter → regionchange 闭环
+        const old = this.data.mapCenter || {}
+        const sameAsData =
+          Math.abs(Number(old.latitude) - center.latitude) < 1e-6 &&
+          Math.abs(Number(old.longitude) - center.longitude) < 1e-6
+        if (!sameAsData) {
+          this._ignoreRegion()
+          this.setData({ mapCenter: center })
+        }
+        this._centerRefreshPending = false
+        // 同一中心不重建列表，避免渐进加载反复重置为 50
+        if (!needRefresh) return
         if (this.data.selected || this.data.route) return
+        if (this.data.dragMode || this.data.pickMode || this.data.showForm) return
+        this._centerRefreshKey = key
         this._refreshList()
+      },
+      fail: () => {
+        this._centerRefreshPending = false
       }
     })
   },
@@ -3412,8 +3642,11 @@ Page({
         this.setData({ showGuestTip: true })
         return
       }
-      // 注册用户：取消地图选点，直接打开表单
-      this._openAddForm({ latitude: start.latitude, longitude: start.longitude })
+      // 注册用户：取消地图选点，直接打开表单；地图限定当前位置周边 10 公里
+      this._openAddForm(
+        { latitude: start.latitude, longitude: start.longitude },
+        { nearby: true }
+      )
       return
     }
     // 免费球场 / 训练场馆：先选点（起点为当前位置 / 地图中心），选完打开表单
@@ -3726,7 +3959,8 @@ Page({
   },
 
   /** 选点完成 → 打开描述页面（可一键切换免费球场 / 训练场馆 / 搭子） */
-  _openAddForm(point) {
+  _openAddForm(point, opts) {
+    const nearby = !!(opts && opts.nearby)
     let draft = this._draft
     // 校验用户：当前登录昵称与草稿所属用户不一致（退出后换号 / 改名重新登录）
     // → 丢弃上一用户的草稿，表单内容按新用户名生成
@@ -3746,6 +3980,7 @@ Page({
       showForm: true,
       showLocSheet: false,
       showList: false,
+      formNearbyRadius: nearby ? NEARBY_FORM_RADIUS : 0,
       hint: this._hintFor(this.data.cityName),
       selected: null,
       route: null,
@@ -3759,6 +3994,23 @@ Page({
     // 搭子表单：时间选择框下限每分钟刷新
     if (category === 'buddy') this._startMeetTimer()
     this._syncMarkers()
+    if (nearby) this._focusNearbyOnMap(point)
+  },
+
+  /** 邀请搭子表单：把地图居中到当前位置，并显示约 5 公里视野 */
+  _focusNearbyOnMap(point) {
+    const at = this.userLocation || point
+    if (!at) return
+    const center = {
+      latitude: Number(at.latitude),
+      longitude: Number(at.longitude)
+    }
+    if (!isFinite(center.latitude) || !isFinite(center.longitude)) return
+    this.setData({ mapCenter: center, mapScale: this._scaleFor(NEARBY_FORM_RADIUS) })
+    if (this.mapCtx && this.mapCtx.moveToLocation) {
+      if (typeof this._ignoreRegion === 'function') this._ignoreRegion()
+      this.mapCtx.moveToLocation({ latitude: center.latitude, longitude: center.longitude })
+    }
   },
 
   onFormInput(e) {
@@ -4352,37 +4604,66 @@ Page({
     const form = this.data.form
     if (!form || form.locLockedToVenue) return
     const detail = e && e.detail ? e.detail : e || {}
-    // 点击地图传入的是地图点击坐标；点击按钮则使用表单 / 地图中心当前坐标
+    // 点击地图传入坐标；点按钮则取当前地图显示中心
     const point =
       detail.latitude != null
-        ? { latitude: detail.latitude, longitude: detail.longitude }
-        : {
-            latitude: Number(form.latitude) || this.data.mapCenter.latitude,
-            longitude: Number(form.longitude) || this.data.mapCenter.longitude
-          }
-    this.closeLocSheet()
-    this._landmarkPickMode = false
-    this.setData({ showPoiSheet: false, hint: '' })
-    this._openNativeLocationChoice(
-      point,
-      (picked, poi) => {
-        const text = String((poi && (poi.name || poi.address)) || '').trim()
-        this.setData({
-          'form.locMode': 'custom',
-          'form.locVenueId': '',
-          'form.latitude': picked.latitude,
-          'form.longitude': picked.longitude,
-          'form.locationText': text,
-          'form.locPicked': !!text
-        })
-        this._focusOnPoint(picked, DETAIL_SCALE)
-        this._syncMarkers()
+        ? { latitude: Number(detail.latitude), longitude: Number(detail.longitude) }
+        : this._centerPoint()
+    if (!point || !isFinite(Number(point.latitude)) || !isFinite(Number(point.longitude))) return
+
+    const apply = (focusScale) => this._applyBuddyLongPressPoi(point, focusScale)
+    // 先取当前缩放：小于 16 放大到 16；否则保持视野不变，直接取该点 POI
+    if (!this.mapCtx || typeof this.mapCtx.getScale !== 'function') {
+      apply(DETAIL_SCALE)
+      return
+    }
+    this.mapCtx.getScale({
+      success: (res) => {
+        const current = Number(res && res.scale) || 0
+        apply(current < 16 ? 16 : 0)
       },
-      () => {
-        this.setData({ showPoiSheet: false, hint: this._hintFor(this.data.cityName) })
-      },
-      'chooseLandmark wx.chooseLocation (默认)'
-    )
+      fail: () => apply(DETAIL_SCALE)
+    })
+  },
+
+  /**
+   * 邀请搭子表单内长按地图：直接把长按点的 POI 写入约定位置，
+   * 等效于自动点中「地图选点」，不弹添加场地 / 搭子菜单。
+   */
+  _applyBuddyLongPressPoi(point, focusScale) {
+    if (!point || point.latitude == null || point.longitude == null) return
+    const picked = {
+      latitude: Number(point.latitude),
+      longitude: Number(point.longitude)
+    }
+    if (!isFinite(picked.latitude) || !isFinite(picked.longitude)) return
+    // 先同步写入坐标并刷新标记：长按当帧就显示位置 logo，不等逆地理编码返回
+    this.setData({
+      showMenu: false,
+      menuPoint: null,
+      showLocSheet: false,
+      showPoiSheet: false,
+      hint: '',
+      'form.locMode': 'custom',
+      'form.locVenueId': '',
+      'form.latitude': picked.latitude,
+      'form.longitude': picked.longitude,
+      'form.locationText': '正在获取位置…',
+      'form.locPicked': false,
+      'form.locEmpty': false
+    })
+    // focusScale = 0 表示保持当前地图视野不变，只取 POI
+    if (focusScale !== 0) this._focusOnPoint(picked, focusScale || DETAIL_SCALE)
+    this._syncMarkers()
+    // POI 名称异步回填；失败时保留坐标，提示用户可编辑详细地址
+    this._landmarkText(picked, (text) => {
+      const poiText = String(text || '').trim()
+      this.setData({
+        'form.locationText': poiText || '地图选点',
+        'form.locPicked': !!poiText
+      })
+      this._syncMarkers()
+    })
   },
 
   /** 应用内地图选点：拉取附近 POI 并弹出地址选择列表 */
@@ -4534,6 +4815,26 @@ Page({
     if (this._multiTouch) return
     if (Date.now() - (this._lastLongPressAt || 0) < 1200) return
     this._lastLongPressAt = Date.now()
+    // 邀请搭子表单内长按地图：直接以该点 POI 作为约定位置，不弹添加菜单
+    if (
+      this.data.showForm &&
+      this.data.form &&
+      this.data.form.category === 'buddy' &&
+      !this.data.form.locLockedToVenue
+    ) {
+      // focusScale = 0：只在手指按下的位置加标记，不移动地图视图
+      const apply = (point) => this._applyBuddyLongPressPoi(point, 0)
+      if (hasPoint || x == null || y == null) {
+        apply(fallbackPoint)
+        return
+      }
+      this._hitTestMarker(x, y, (markerId) => {
+        const marker = markerId ? this.data.markers.find((m) => m.id === markerId) : null
+        if (marker) apply({ latitude: marker.latitude, longitude: marker.longitude })
+        else this._latLngFromScreen(x, y, apply)
+      })
+      return
+    }
     // 选点模式：长按地图直接打开当前菜单项的添加表单
     if (this.data.pickMode) {
       if (hasPoint || x == null || y == null) {
@@ -5202,7 +5503,7 @@ Page({
       clearTimeout(this._voiceTipTimer)
       this._voiceTipTimer = null
     }
-    this.setData({ showForm: false, showLocSheet: false, showPoiSheet: false, hint: '', voiceTip: false, mediaReview: false })
+    this.setData({ showForm: false, showLocSheet: false, showPoiSheet: false, formNearbyRadius: 0, hint: '', voiceTip: false, mediaReview: false })
     // 详情「补充资料」表单：取消后回到当前场馆详情
     if (isSupplement) {
       const venue = VENUES.concat(table.allVenues()).find((v) => v.id === form.supplementVenueId)
@@ -5624,7 +5925,7 @@ Page({
     // 保存后进入新记录展示，不再返回父详情
     this._parentDetail = null
     // 表单关闭：菜单项 / 二级列表表单与地图上方说明一并取消
-    this.setData({ showForm: false, showLocSheet: false, showPoiSheet: false, hint: '' })
+    this.setData({ showForm: false, showLocSheet: false, showPoiSheet: false, formNearbyRadius: 0, hint: '' })
     // 切到对应菜单，并把地图移到新位置，立即看到新标记
     this.applyTab(form.category, { fit: false })
     this._logMapScale('save form -> mapScale', LOCATED_SCALE)

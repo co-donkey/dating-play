@@ -12,18 +12,23 @@
 
   <view class="gym-topbar">
     <view class="gym-back" bindtap="onBack">‹ 返回</view>
-    <view class="gym-title">同城健身馆 · {{list.length}} 家</view>
+    <view class="gym-title">{{label}} · {{list.length}} 家</view>
+    <view class="gym-refresh" bindtap="onRefresh">刷新</view>
   </view>
 
-  <view wx:if="{{loading}}" class="gym-tip">正在搜索{{city}}健身馆…</view>
-  <view wx:elif="{{!list.length}}" class="gym-tip">未找到{{city}}的健身馆</view>
+  <view wx:if="{{loading}}" class="gym-tip">正在读取{{city}}{{label}}云端数据…</view>
+  <view wx:elif="{{syncTip}}" class="gym-sync-tip {{syncing ? 'syncing' : ''}}">{{syncTip}}</view>
+  <view wx:elif="{{!list.length}}" class="gym-tip">未找到{{city}}的{{label}}</view>
 
   <view wx:if="{{selected}}" class="gym-detail">
     <view class="gym-detail-head">
       <text class="gym-detail-name">{{selected.name}}</text>
       <text class="gym-detail-close" bindtap="closeDetail">×</text>
     </view>
-    <view class="gym-detail-addr">{{selected.address || '地址未提供'}}</view>
+    <view class="gym-detail-line"><text class="gym-detail-key">地址</text><text class="gym-detail-val">{{selected.address || '地址未提供'}}</text></view>
+    <view class="gym-detail-line"><text class="gym-detail-key">联系电话</text><text class="gym-detail-val">{{selected.phone || '未收录'}}</text></view>
+    <view class="gym-detail-line"><text class="gym-detail-key">营业时间</text><text class="gym-detail-val">{{selected.businessHours || '未收录'}}</text></view>
+    <view class="gym-detail-line"><text class="gym-detail-key">类别</text><text class="gym-detail-val">{{selected.category || '未收录'}}</text></view>
   </view>
 
   <scroll-view wx:if="{{list.length}}" class="gym-list" scroll-x enable-flex>
@@ -32,10 +37,11 @@
       wx:for="{{list}}"
       wx:key="id"
       data-index="{{index}}"
-      bindtap="onGymItemTap"
+      bindtap="onPoiItemTap"
     >
       <text class="gym-item-name">{{item.name}}</text>
       <text class="gym-item-addr">{{item.address || '地址未提供'}}</text>
+      <text class="gym-item-phone" wx:if="{{item.phone}}">{{item.phone}}</text>
     </view>
   </scroll-view>
 </view>

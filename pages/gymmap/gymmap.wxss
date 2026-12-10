@@ -135,3 +135,61 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.gym-refresh {
+  padding: 8rpx 18rpx;
+  border-radius: 999rpx;
+  background: #2563eb;
+  color: #ffffff;
+  font-size: 24rpx;
+  font-weight: 600;
+}
+
+.gym-sync-tip {
+  position: fixed;
+  left: 24rpx;
+  top: 110rpx;
+  z-index: 9;
+  max-width: calc(100vw - 48rpx);
+  padding: 14rpx 20rpx;
+  border-radius: 14rpx;
+  background: rgba(255, 255, 255, 0.94);
+  color: #475569;
+  font-size: 22rpx;
+  box-shadow: 0 6rpx 18rpx rgba(15, 23, 42, 0.1);
+}
+
+.gym-sync-tip.syncing {
+  color: #2563eb;
+}
+
+.gym-detail-line {
+  display: flex;
+  align-items: flex-start;
+  margin-top: 10rpx;
+}
+
+.gym-detail-key {
+  flex-shrink: 0;
+  width: 130rpx;
+  font-size: 22rpx;
+  color: #94a3b8;
+}
+
+.gym-detail-val {
+  flex: 1;
+  min-width: 0;
+  font-size: 24rpx;
+  color: #0f172a;
+  line-height: 1.45;
+  word-break: break-all;
+}
+
+.gym-item-phone {
+  margin-top: 6rpx;
+  font-size: 20rpx;
+  color: #2563eb;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

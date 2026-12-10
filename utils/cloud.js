@@ -695,7 +695,7 @@ function fetchLoginIp() {
  * 文档结构：基本信息 + sessions 数组（[{ loginAt, exitAt }]，每次登录追加一项，退出时回写对应 exitAt）。
  * 流程：先判断 docId 文档是否存在（get 不存在报 -502004 / not exist）→ 不存在先生成空文档 →
  * 再 get / update 追加本次登录时间；集合不存在 / 云端不可用 / 权限不足时仅打日志，不阻断进入 */
-async function userLogin(profile) {
+async function userLogin(profile, location) {
   if (!ready() || !profile || !profile.nickname) {
     cloudLog('user 表登录记录跳过（云端不可用或无登录资料）')
     return
@@ -703,6 +703,8 @@ async function userLogin(profile) {
   const nick = String(profile.nickname || '').trim()
   const docId = userSessionDocId(nick)
   const loginAt = Date.now()
+  const loginLat = location && isFinite(Number(location.latitude)) ? Number(location.latitude) : 0
+  const loginLng = location && isFinite(Number(location.longitude)) ? Number(location.longitude) : 0
   _userDocId = docId
   _userSessionIdx = -1
 
@@ -743,6 +745,9 @@ async function userLogin(profile) {
             guest: !!profile.guest,
             createdAt: loginAt,
             updatedAt: loginAt,
+            lastLoginLatitude: loginLat,
+            lastLoginLongitude: loginLng,
+            lastLoginAt: loginAt,
             sessions: []
           }
         })
@@ -761,7 +766,16 @@ async function userLogin(profile) {
         data: {
           updatedAt: loginAt,
           lastIp: ip,
-          sessions: cmd().push([{ loginAt: loginAt, exitAt: 0, ip: ip }])
+          lastLoginLatitude: loginLat,
+          lastLoginLongitude: loginLng,
+          lastLoginAt: loginAt,
+          sessions: cmd().push([{
+            loginAt: loginAt,
+            exitAt: 0,
+            ip: ip,
+            latitude: loginLat,
+            longitude: loginLng
+          }])
         }
       })
     // 登录文档只是本机会话信息，不抬远端 rev / 不触发数据同步（避免无谓的全量读写）
@@ -1675,6 +1689,62 @@ async function markDeregister() {
   }
 }
 
+/* ---------------- 通用关键词 POI 云数据库（poiSync 云函数） ---------------- */
+
+function callPoiSync(action, data) {
+  return new Promise((resolve) => {
+    if (!ready()) {
+      resolve({ ok: false, msg: '云开发未配置' })
+      return
+    }
+    wx.cloud.callFunction({
+      name: 'poiSync',
+      data: Object.assign({ action }, data || {}),
+      success: (res) => resolve(res.result || { ok: false }),
+      fail: (e) => {
+        const err = (e && (e.errMsg || e.message)) || '未知错误'
+        cloudLog('云函数 poiSync 调用失败（' + action + '）：' + err)
+        resolve({ ok: false, msg: '云函数 poiSync 调用失败：' + err })
+      }
+    })
+  })
+}
+
+/** 读取指定关键词集合的云端 POI（地图优先展示的数据源） */
+function listPois(collection) {
+  return callPoiSync('list', { collection })
+}
+
+/** 比对本次登录位置/时间与云端更新时间地点戳，决定是否要联网搜索 */
+function checkPoiSync(collection, location) {
+  const loc = location || {}
+  return callPoiSync('check', {
+    collection,
+    latitude: Number(loc.latitude) || 0,
+    longitude: Number(loc.longitude) || 0
+  })
+}
+
+/** 按 30 公里 / 3 个月规则批量同步腾讯 POI 到云端；自动分批，每批 100 条 */
+async function upsertPois(collection, records) {
+  const list = Array.isArray(records) ? records : []
+  if (!list.length) return { ok: false, msg: '没有可同步的数据' }
+  const total = { ok: true, created: 0, updated: 0, skipped: 0, failed: 0, msg: '' }
+  for (let i = 0; i < list.length; i += 100) {
+    const res = await callPoiSync('upsert', { collection, records: list.slice(i, i + 100) })
+    if (!res || !res.ok) {
+      total.ok = false
+      total.msg = (res && res.msg) || '同步失败'
+      break
+    }
+    total.created += res.created || 0
+    total.updated += res.updated || 0
+    total.skipped += res.skipped || 0
+    total.failed += res.failed || 0
+  }
+  return total
+}
+
 module.exports = {
   init,
   ready,
@@ -1710,5 +1780,8 @@ module.exports = {
   adminDeleteHistory,
   adminImportVenueRecords,
   createBackup,
+  listPois,
+  checkPoiSync,
+  upsertPois,
   CLOUD_ENV
 }
