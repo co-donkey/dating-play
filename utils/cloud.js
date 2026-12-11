@@ -3,7 +3,7 @@
  *
  * 云数据库集合（数据表）：
  *   free_records     —— 免费球场（free）运行时新增记录（场地条件压缩为 12 位 venueCode）
- *   training_records —— 训练场馆（training）运行时新增记录（同上）
+ *   training_records —— 运动场馆（training）运行时新增记录（同上）
  *   buddy_records    —— 搭子（buddy）运行时新增记录
  *   messages         —— 搭子留言（_id = 留言 id）
  *   venue_supplements —— 用户在详情页提交的场馆描述 / 音视频补充表单（status = pending / approved / rejected）
@@ -54,7 +54,7 @@ const VENUE_OPTIONAL_FIELDS = [
 ]
 /** 不依赖特征值、始终需要的基础字段 */
 const VENUE_BASE_FIELDS = [
-  'id', 'category', 'name', 'address', 'latitude', 'longitude', 'city', 'price',
+  'id', 'category', 'name', 'address', 'phone', 'latitude', 'longitude', 'city', 'price',
   'creator', 'loginNick', 'createdAt', 'updatedAt', 'isHistory', 'expireAt',
   'locId', 'meetAt', 'meetTs', 'subtitle', 'badge', 'badgeColor', 'bg', 'venueCode'
 ]
@@ -349,7 +349,7 @@ async function pushSupplement(s) {
 
 /** 推送管理员审核后的正式覆盖到云端（内置场馆也能跨端生效） */
 async function pushVenueDetail(id) {
-  if (!ready() || !id) return false
+  if (!ready() || !id || venueInfo.isImportedId(id)) return false
   const d = venueInfo.detailOf(id)
   if (!d) return false
   try {
@@ -472,6 +472,10 @@ async function pullAll(collectionName) {
 async function pullRecords() {
   if (!ready()) return null
   const cols = [COL_FREE, COL_TRAINING, COL_BUDDY]
+  const categoryByCol = {}
+  categoryByCol[COL_FREE] = 'free'
+  categoryByCol[COL_TRAINING] = 'training'
+  categoryByCol[COL_BUDDY] = 'buddy'
   const all = []
   const seen = {}
   const counts = {}
@@ -480,9 +484,19 @@ async function pullRecords() {
     if (!rows) return null // 任一集合拉取失败都不能当作远端为空
     counts[col] = rows.length
     rows.forEach((d) => {
-      if (!seen[d.id]) {
-        seen[d.id] = true
-        all.push(d)
+      // 集合即分类：写入端已去重，载入时不再校验记录自身 category / source，
+      // training_records 一律按 training 载入，只要没被标记 isHistory 就显示。
+      const doc = Object.assign({}, d, { category: categoryByCol[col] })
+      if (doc.id === 'imp-free-39.714420%2C116.066823') {
+        cloudLog('[免费球场诊断] 云端拉取命中：' + JSON.stringify({
+          id: doc.id, category: doc.category, isHistory: doc.isHistory,
+          expireAt: doc.expireAt, city: doc.city,
+          latitude: doc.latitude, longitude: doc.longitude
+        }))
+      }
+      if (!seen[doc.id]) {
+        seen[doc.id] = true
+        all.push(doc)
       }
     })
   }
@@ -1023,20 +1037,11 @@ function contentEq(local, remote) {
     delete c.cloudSynced
     delete c._openid
     delete c.id
-    // 本地行保留明细字段用于渲染，云端只存 venueCode；比较前统一成同一种结构
     if (c.category !== 'buddy') {
-      const code = c.venueCode || encodeVenueCode(c)
-      const pointer = venueCodeFields(code)
-      const optional = {}
-      VENUE_OPTIONAL_FIELDS.forEach((key) => {
-        optional[key] = c[key]
-        delete c[key]
-      })
-      pointer.forEach((key) => {
-        if (optional[key] !== undefined) c[key] = optional[key]
-      })
+      // 明细字段必须参与比较：否则只改 desc/images/video 而 venueCode 没变时，
+      // 云端变化会被误判为相同，其他客户端永远拿不到更新。
       VENUE_CODE_FIELDS.forEach((key) => { delete c[key] })
-      c.venueCode = code
+      c.venueCode = c.venueCode || encodeVenueCode(c)
     }
     return JSON.stringify(c)
   }
@@ -1287,8 +1292,20 @@ async function doSyncAll(out) {
   })
 
   // 4b. 合并远端有效记录
+  const keyByCat = { free: 'table_free', training: 'table_training', buddy: 'table_buddy' }
   remote.forEach((doc) => {
     if (!isValidDoc(doc)) return // 历史 / 过期：不进本机（上面已同步移除本地已有行）
+    if (doc.id === 'imp-free-39.714420%2C116.066823') {
+      cloudLog('[场馆拉取] 目标记录：' + JSON.stringify({
+        id: doc.id,
+        desc: doc.desc,
+        images: (doc.images || []).length,
+        media: (doc.media || []).length,
+        video: doc.video,
+        venueCode: doc.venueCode,
+        updatedAt: doc.updatedAt
+      }))
+    }
     let found = null
     let idx = -1
     for (const key of TABLE_KEYS) {
@@ -1304,32 +1321,34 @@ async function doSyncAll(out) {
     if (doc.category !== 'buddy' && doc.venueCode) {
       const decoded = decodeVenueCode(doc.venueCode, localRow || doc)
       if (decoded) {
-        // 只取基础字段 + venueCode 指针命中的字段，不枚举对象内容
-        const picked = {}
-        VENUE_BASE_FIELDS.forEach((key) => {
-          if (doc[key] !== undefined) picked[key] = doc[key]
-        })
-        Object.assign(picked, decoded)
-        venueCodeFields(doc.venueCode).forEach((key) => {
-          if (doc[key] !== undefined) picked[key] = doc[key]
-        })
-        row = Object.assign(picked, { cloudSynced: true })
+        // 保留云端所有字段（含 desc / images / video / voice），再叠加 code 解码出的条件字段；
+        // media 是旧的派生字段：清空它，避免 images 删除后旧媒体被回退读取。
+        row = Object.assign({}, doc, decoded, { media: [], cloudSynced: true })
       }
     }
     delete row._openid
+    const targetKey = keyByCat[doc.category] || 'table_buddy'
     if (found) {
-      // 本地已有该 id：内容一致 → 跳过（避免重复写入与页面重建）
-      if (!contentEq(tableRows[found][idx], doc)) {
+      // 旧数据曾按腾讯 category 落进 table_buddy：迁移到集合对应的表，
+      // 否则会被「清除超过 2 小时的搭子」当成过期搭子清掉
+      if (found !== targetKey) {
+        tableRows[found].splice(idx, 1)
+        tableRows[targetKey].push(row)
+        dirtyKeys[found] = true
+        dirtyKeys[targetKey] = true
+        out.pulled++
+      } else if (!tableRows[found][idx].cloudSynced && !contentEq(tableRows[found][idx], doc)) {
+        // 本地刚修改、尚未推云成功：不能被旧云端内容覆盖
+      } else if (!contentEq(tableRows[found][idx], doc)) {
+        // 本地已有该 id：内容一致 → 跳过（避免重复写入与页面重建）
         tableRows[found][idx] = row
         dirtyKeys[found] = true
         out.pulled++
       }
     } else {
-      // 远端有、本地没有：按 category 落到对应表的本地缓存
-      const keyByCat = { free: 'table_free', training: 'table_training', buddy: 'table_buddy' }
-      const key = keyByCat[doc.category] || 'table_buddy'
-      tableRows[key].push(row)
-      dirtyKeys[key] = true
+      // 远端有、本地没有：按集合对应的分类落到本地缓存
+      tableRows[targetKey].push(row)
+      dirtyKeys[targetKey] = true
       out.pulled++
     }
   })
@@ -1419,7 +1438,7 @@ async function doSyncAll(out) {
     let detailDirty = false
     remoteVenueInfo.details.forEach((doc) => {
       const id = doc.venueId || doc.id
-      if (!id) return
+      if (!id || venueInfo.isImportedId(id)) return
       const row = Object.assign({}, doc, { cloudSynced: true })
       delete row._openid
       delete row.id

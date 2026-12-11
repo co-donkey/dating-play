@@ -1,5 +1,5 @@
 /**
- * 三张数据表格的读写：免费球场 / 训练场馆 / 附近搭子
+ * 三张数据表格的读写：免费球场 / 运动场馆 / 附近搭子
  *
  * 表格文件：data/table-free.js、data/table-training.js、data/table-buddy.js
  * 运行时新增记录写入 wx.storage（小程序不能写包内文件），读取时与表格文件 rows 合并。
@@ -38,7 +38,7 @@ const STYLE = {
   }
 }
 
-/** 分类对应的默认 price（免费球场 free / 训练场馆 paid / 搭子 空） */
+/** 分类对应的默认 price（免费球场 free / 运动场馆 paid / 搭子 空） */
 function priceOf(category, price) {
   if (price) return price
   if (category === 'free') return 'free'
@@ -47,6 +47,14 @@ function priceOf(category, price) {
 }
 
 let cache = null
+/** 当前运动卡片入口对应的云端 POI 场馆（只合并到 allVenues，不写本地表） */
+let sportVenues = []
+
+/** 设置入口运动对应的云端 POI 场馆；传空数组即退出该运动模式 */
+function setSportVenues(list) {
+  sportVenues = Array.isArray(list) ? list : []
+  cache = null
+}
 
 function tableOf(category) {
   return TABLES[category] || TABLES.free
@@ -165,6 +173,8 @@ function toVenue(row) {
     avatar: row.avatar || '',
     voice: row.voice || '',
     voiceDuration: row.voiceDuration || 0,
+    // 搭子：入口运动类别（乒乓球 / 羽毛球 / 定制关键词等）
+    sport: row.sport || '',
     // 搭子：关联的球场 / 场馆 id（约定位置选了球场或场馆时记录）
     locId: row.locId || '',
     // 搭子：约定时间（显示文本 + 时间戳，用于排序）
@@ -179,6 +189,7 @@ function toVenue(row) {
       : null
       ? { title: '搭子视频', url: row.video, poster: row.videoThumb || '', bg: style.bg }
       : null,
+    phone: row.phone || '',
     media,
     userAdded: true
   }
@@ -196,6 +207,7 @@ function allVenues() {
       out.push(toVenue(Object.assign({ category }, row)))
     })
   })
+  if (sportVenues.length) out.push.apply(out, sportVenues)
   cache = out
   return out
 }
@@ -229,6 +241,7 @@ function add(category, data) {
     subtitle: data.subtitle || '',
     desc: data.desc || '',
     address: data.address || '',
+    phone: data.phone || '',
     latitude: Number(data.latitude),
     longitude: Number(data.longitude),
     city: data.city || '',
@@ -248,6 +261,8 @@ function add(category, data) {
     openEnd2: data.openEnd2 || '',
     openTime: data.openTime || '',
     createdAt: Date.now(),
+    // 搭子：运动类别（来自欢迎页卡片入口，如 乒乓球 / 羽毛球 / 游泳）
+    sport: String(data.sport || ''),
     // 搭子：关联的球场 / 场馆 id（约定位置选了球场或场馆时记录）
     locId: data.locId || '',
     // 搭子：约定时间（显示文本 + 时间戳）
@@ -423,6 +438,28 @@ function updateById(category, id, data) {
   return true
 }
 
+/** 标记某条记录已与云端一致（管理员详情直存成功后调用，避免下一轮同步重复推送） */
+function markSynced(category, id) {
+  const t = tableOf(category)
+  let stored = []
+  try {
+    stored = wx.getStorageSync(t.storageKey)
+  } catch (e) {
+    return false
+  }
+  if (!Array.isArray(stored)) return false
+  const idx = stored.findIndex((r) => r && r.id === id)
+  if (idx < 0) return false
+  stored[idx].cloudSynced = true
+  try {
+    wx.setStorageSync(t.storageKey, stored)
+  } catch (e) {
+    return false
+  }
+  cache = null
+  return true
+}
+
 /** 某张表的记录条数 */
 function count(category) {
   return rows(category).length
@@ -432,7 +469,8 @@ function count(category) {
 function venueMediaInfo(v) {
   const src = v || {}
   let images = Array.isArray(src.images) ? src.images.filter(Boolean).slice() : []
-  if (!images.length) {
+  // 有 venueCode 的正式记录以 images 为准；images 为空就是已删除，不能再回退到旧 media
+  if (!images.length && !(src.venueCode && Array.isArray(src.images))) {
     images = (src.media || [])
       .filter((m) => {
         if (!m) return false
@@ -558,7 +596,9 @@ module.exports = {
   removeById,
   removeByName,
   rows,
+  setSportVenues,
   updateById,
+  markSynced,
   updateByName,
   updatePosition
 }

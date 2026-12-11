@@ -41,12 +41,17 @@ function haversineKm(lat1, lng1, lat2, lng2) {
   return 2 * R * Math.asin(Math.sqrt(s))
 }
 
-function normalizePoi(row, now) {
+function normalizePoi(row, now, collection) {
   if (!row || !row.id) return null
   const name = String(row.name || '').trim()
   const lat = Number(row.latitude)
   const lng = Number(row.longitude)
   if (!name || !isFinite(lat) || !isFinite(lng)) return null
+  // category 必须是小程序记录分类，否则 _buildList 会按 category 过滤掉；
+  // 腾讯自己的类别另存 poiCategory，供地图详情展示。
+  const recordCategory =
+    String(row.recordCategory || '').trim() ||
+    (collection === 'free_records' ? 'free' : 'training')
   return {
     id: String(row.id),
     name,
@@ -55,7 +60,8 @@ function normalizePoi(row, now) {
     longitude: lng,
     phone: String(row.phone || '').trim(),
     businessHours: String(row.businessHours || '').trim(),
-    category: String(row.category || '').trim(),
+    category: recordCategory,
+    poiCategory: String(row.category || '').trim(),
     fetchLat: Number(row.fetchLat) || 0,
     fetchLng: Number(row.fetchLng) || 0,
     fetchedAt: Number(row.fetchedAt) || now,
@@ -131,7 +137,7 @@ async function upsertPois(collection, records) {
     const chunk = records.slice(i, i + 10)
     await Promise.all(
       chunk.map(async (raw) => {
-        const poi = normalizePoi(raw, now)
+        const poi = normalizePoi(raw, now, collection)
         if (!poi) {
           result.failed++
           return

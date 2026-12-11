@@ -108,6 +108,35 @@ page {
   color: #16a34a;
 }
 
+/* 联系方式：电话 / 微信两栏 */
+.contact-grid {
+  display: flex;
+  align-items: flex-start;
+}
+
+.contact-col {
+  flex: 1;
+  min-width: 0;
+}
+
+.contact-col:first-child {
+  margin-right: 18rpx;
+}
+
+.contact-label {
+  display: block;
+  margin-bottom: 10rpx;
+  font-size: 22rpx;
+  color: #64748b;
+}
+
+.contact-input {
+  width: 100%;
+  padding: 0 18rpx;
+  box-sizing: border-box;
+  font-size: 26rpx;
+}
+
 .preset-row {
   display: flex;
   align-items: flex-start;

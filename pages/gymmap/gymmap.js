@@ -66,6 +66,15 @@ Page({
       })
   },
 
+  /** 是否管理员：只有管理员维持云端 POI，普通用户只读 */
+  _isAdmin() {
+    try {
+      return !!wx.getStorageSync('admin_session')
+    } catch (e) {
+      return false
+    }
+  },
+
   /** 定位用户当前位置，作为云端时间地点戳比对基准 */
   _locateThenCheck() {
     const finish = (loc) => {
@@ -83,8 +92,12 @@ Page({
     })
   },
 
-  /** 云端时间地点戳比对：不满足 30km / 3 个月条件时直接跳过腾讯搜索 */
+  /** 云端时间地点戳比对：管理员才可能触发搜索；普通用户只读取云端数据 */
   _checkThenSync() {
+    if (!this._isAdmin()) {
+      this.setData({ syncTip: '当前为只读模式：仅显示云端已同步的 POI 数据' })
+      return
+    }
     cloudSync.checkPoiSync(this.data.collection, this._fetchLoc)
       .then((res) => {
         if (!res || !res.ok) {
@@ -108,6 +121,7 @@ Page({
     const { keyword, city, collection, label } = this.data
     this.setData({ syncing: true, syncTip: '正在搜索' + label + '并同步云端…' })
     poi.searchPois(keyword, city, {
+      collection,
       latitude: this._fetchLoc.latitude,
       longitude: this._fetchLoc.longitude
     })
@@ -136,6 +150,10 @@ Page({
   },
 
   onRefresh() {
+    if (!this._isAdmin()) {
+      this._loadCloud()
+      return
+    }
     this._checkThenSync()
   },
 

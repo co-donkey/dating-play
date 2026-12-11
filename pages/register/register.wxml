@@ -38,16 +38,34 @@
     </view>
   </view>
 
-  <!-- 联系方式：手机号或微信 -->
+  <!-- 联系方式：分两栏填写电话 / 微信 -->
   <view class="card">
     <text class="card-title">联系方式</text>
-    <input
-      class="nick-input"
-      value="{{contact}}"
-      bindinput="onContact"
-      placeholder="手机号或者微信"
-      maxlength="60"
-    />
+    <view class="contact-grid">
+      <view class="contact-col">
+        <text class="contact-label">电话</text>
+        <input
+          class="nick-input contact-input"
+          type="tel"
+          value="{{phone}}"
+          bindinput="onPhone"
+          placeholder="手机号 / 座机（选填）"
+          maxlength="24"
+        />
+      </view>
+      <view class="contact-col">
+        <text class="contact-label">微信</text>
+        <input
+          class="nick-input contact-input"
+          value="{{wechat}}"
+          bindinput="onWechat"
+          placeholder="微信号（选填）"
+          maxlength="60"
+        />
+      </view>
+    </view>
+    <text class="nick-tip" wx:if="{{phoneTip}}">{{phoneTip}}</text>
+    <text class="card-tip">电话支持手机号、座机及 +86 前缀；微信可直接填写微信号</text>
   </view>
 
   <!-- 个人简介 -->

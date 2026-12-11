@@ -3,7 +3,7 @@
  *
  * 数据表（集合）：
  *   free_records     —— 免费球场（free）记录
- *   training_records —— 训练场馆（training）记录
+ *   training_records —— 运动场馆（training）记录
  *   buddy_records    —— 搭子（buddy）记录
  *   messages         —— 搭子留言
  *   admin_config     —— doc 'password'（管理员密码，缺省 123）、doc 'openids'（管理员 openid 名单）
@@ -166,7 +166,7 @@ function importDocId(category, lat, lng) {
   return 'imp-' + category + '-' + encodeURIComponent(coordKey(lat, lng))
 }
 
-/** 云端是否已有同一经纬度的有效场地（免费球场 + 训练场馆） */
+/** 云端是否已有同一经纬度的有效场地（免费球场 + 运动场馆） */
 async function coordExists(lat, lng) {
   const counts = await Promise.all(
     [COL_FREE, COL_TRAINING].map((col) =>
@@ -405,18 +405,26 @@ async function handle(event) {
         const hasConditionPatch = conditionKeys.some((k) =>
           Object.prototype.hasOwnProperty.call(patch, k)
         )
+        // desc / images / video / voice 也决定 venueCode 的后四位指针；
+        // 只改这些字段时同样要重算 code，否则云端会按旧指针把新字段丢掉。
+        const hasOptionalPatch = ['desc', 'images', 'video', 'videoThumb', 'voice', 'voiceDuration']
+          .some((k) => Object.prototype.hasOwnProperty.call(patch, k))
         const oldCodeValid = /^\d{12}$/.test(String(old.venueCode || ''))
-        const venueCode = hasConditionPatch || !oldCodeValid
+        const venueCode = hasConditionPatch || hasOptionalPatch || !oldCodeValid
           ? encodeVenueCode(merged)
           : old.venueCode
         const data = {
           category,
           name: String(merged.name || '').trim(),
           address: String(merged.address || '').trim(),
+          // 联系电话是基础字段，不依赖 venueCode 指针
+          phone: String(merged.phone || '').trim(),
           desc: String(merged.desc || '').trim(),
           voice: merged.voice || '',
           voiceDuration: Number(merged.voiceDuration) || 0,
           images: Array.isArray(merged.images) ? merged.images : [],
+          // 旧 media 字段会掩盖 images 的删除结果，正式记录统一清空
+          media: [],
           video: merged.video || '',
           videoThumb: merged.videoThumb || '',
           venueCode,
@@ -430,12 +438,30 @@ async function handle(event) {
         // 可选字段按 venueCode 指针写入，避免云端存储无意义空字段
         const pointer = venueCodeFields(venueCode)
         const optional = {}
+        // media 不在 venueCode 指针里，但必须显式清空，否则旧的派生媒体会一直保留
+        data.media = []
         VENUE_OPTIONAL_FIELDS.forEach((key) => {
           optional[key] = data[key]
           delete data[key]
         })
         pointer.forEach((key) => {
           if (optional[key] !== undefined) data[key] = optional[key]
+        })
+        // update() 不会删除未出现的字段：被删除的可选内容必须显式写空，
+        // 否则旧 desc / images / video / voice 会继续留在云端并在下次拉取时复活。
+        VENUE_OPTIONAL_FIELDS.forEach((key) => {
+          if (pointer.indexOf(key) < 0 && data[key] === undefined) {
+            if (key === 'images') {
+              data[key] = []
+            } else if (key === 'openStart' || key === 'openEnd' ||
+              key === 'openStart2' || key === 'openEnd2' || key === 'openTime') {
+              data[key] = ''
+            } else if (key === 'voiceDuration') {
+              data[key] = 0
+            } else {
+              data[key] = ''
+            }
+          }
         })
         if (!data.name || !isFinite(data.latitude) || !isFinite(data.longitude)) {
           return { ok: false, msg: '场馆名称或坐标无效' }

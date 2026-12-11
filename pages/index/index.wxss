@@ -581,7 +581,7 @@ page {
   margin-right: 0;
 }
 
-/* 约定位置：免费球场 / 训练场馆 下拉列表 */
+/* 约定位置：免费球场 / 运动场馆 下拉列表 */
 .loc-list {
   margin-top: 12rpx;
   max-height: 360rpx;
@@ -1196,7 +1196,7 @@ page {
   white-space: nowrap;
 }
 
-/* 训练场馆 / 附近搭子：竖直列表（由近到远） */
+/* 运动场馆 / 附近搭子：竖直列表（由近到远） */
 .venue-list {
   flex: 0 0 46%;
   min-height: 0;
@@ -1429,7 +1429,7 @@ page {
   color: #1e293b;
 }
 
-/* 填充色：免费球场 → 浅绿；训练场馆 → 浅粉；自定位置 → 浅紫 */
+/* 填充色：免费球场 → 浅绿；运动场馆 → 浅粉；自定位置 → 浅紫 */
 .bt-row-free {
   background: #ecfdf5;
 }
@@ -2860,7 +2860,7 @@ page {
   background: #dcfce7;
 }
 
-/* 训练场馆：红色表头（含粗线）+ 白 / 浅红隔行换色 */
+/* 运动场馆：红色表头（含粗线）+ 白 / 浅红隔行换色 */
 .list-panel.theme-training .list-head {
   padding: 20rpx 28rpx;
   background: #da4f4f;
@@ -2897,7 +2897,7 @@ page {
   background: #fee2e2;
 }
 
-/* 附近搭子：蓝色表头（含粗线）+ 浅蓝底，与免费球场（绿）/ 训练场馆（红）同一套面板样式。
+/* 附近搭子：蓝色表头（含粗线）+ 浅蓝底，与免费球场（绿）/ 运动场馆（红）同一套面板样式。
    内容结构保持：第一行日期 → 第二行分类标题表头 → 按次序排列的搭子信息行 */
 .list-panel.theme-buddy .list-head {
   padding: 20rpx 28rpx;
@@ -3163,6 +3163,65 @@ page {
   font-size: 24rpx;
   line-height: 1.6;
   color: #dc2626;
+}
+
+.poi-update-body {
+  padding: 24rpx 30rpx 30rpx;
+}
+
+.poi-update-label {
+  display: block;
+  margin-bottom: 16rpx;
+  font-size: 25rpx;
+  font-weight: 600;
+  color: #334155;
+}
+
+.poi-keyword-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14rpx;
+}
+
+.poi-keyword-item {
+  padding: 14rpx 22rpx;
+  border-radius: 999rpx;
+  background: #f1f5f9;
+  color: #475569;
+  font-size: 25rpx;
+}
+
+.poi-keyword-item.active {
+  background: #ec4899;
+  color: #ffffff;
+}
+
+.poi-update-custom {
+  margin-top: 24rpx;
+}
+
+.poi-update-tip {
+  display: block;
+  margin: 20rpx 0;
+  font-size: 23rpx;
+  line-height: 1.6;
+  color: #64748b;
+}
+
+.poi-update-btn {
+  width: 100%;
+}
+
+.poi-update-result {
+  display: block;
+  margin-top: 20rpx;
+  padding: 18rpx 20rpx;
+  border-radius: 14rpx;
+  background: #f8fafc;
+  color: #334155;
+  font-size: 23rpx;
+  line-height: 1.6;
+  white-space: pre-line;
 }
 
 .admin-act.danger {
@@ -3715,7 +3774,7 @@ page {
   text-overflow: ellipsis;
 }
 
-/* ---------------- 约定位置二级列表表单（免费球场=绿 / 训练场馆=红） ---------------- */
+/* ---------------- 约定位置二级列表表单（免费球场=绿 / 运动场馆=红） ---------------- */
 /* 居中卡片：高度自适应内容，超出约一屏（80vh）时列表区滚动 */
 .loc-sheet-mask {
   position: fixed;
@@ -3743,7 +3802,7 @@ page {
   box-shadow: 0 12rpx 48rpx rgba(15, 23, 42, 0.3);
 }
 
-/* 表头 + 下方粗线：免费球场绿 / 训练场馆红 */
+/* 表头 + 下方粗线：免费球场绿 / 运动场馆红 */
 .loc-sheet-head {
   display: flex;
   align-items: center;
@@ -3815,7 +3874,7 @@ page {
   background: #bbf7d0;
 }
 
-/* 训练场馆：淡红底色 + 浅红分割线，隔行浅红 */
+/* 运动场馆：淡红底色 + 浅红分割线，隔行浅红 */
 .loc-sheet.venue .loc-sheet-body {
   background: #fef2f2;
 }
@@ -4059,6 +4118,22 @@ page {
   display: flex;
   align-items: center;
   min-width: 0;
+}
+
+/* 我的详情页：昵称后显示联系方式 */
+.profile-page-contact {
+  flex: 1;
+  min-width: 0;
+  margin-left: 16rpx;
+  font-size: 22rpx;
+  color: #0f172a;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.profile-page-contact.placeholder {
+  color: #94a3b8;
 }
 
 .profile-page-exit {
@@ -4485,6 +4560,29 @@ page {
   font-size: 24rpx;
   color: #64748b;
   line-height: 1.5;
+}
+
+/* 场馆详情：地址下方的联系电话 */
+.v-phone-row {
+  display: flex;
+  align-items: flex-start;
+  margin-top: 8rpx;
+  font-size: 24rpx;
+  line-height: 1.5;
+}
+
+.v-phone-label {
+  flex-shrink: 0;
+  margin-right: 8rpx;
+  color: #0f172a;
+  font-weight: 600;
+}
+
+.v-phone-value {
+  flex: 1;
+  min-width: 0;
+  color: #2563eb;
+  text-decoration: underline;
 }
 
 .v-condition-row {

@@ -11,10 +11,20 @@ const STATUS_MESSAGES = {
   199: '位置服务 Key 未开启 WebserviceAPI，请在腾讯位置服务控制台开启'
 }
 const PAGE_SIZE = 20
-const MAX_PAGE = 5
+const MAX_PAGE = 10
 const CACHE_PREFIX = 'poi_search_'
 const CACHE_TTL = 6 * 60 * 60 * 1000
 const MARKER_BASE = 6000
+
+/**
+ * POI 写入云数据库时必须带小程序记录分类，否则会被 _buildList 的 category 过滤掉。
+ * 腾讯 POI 自身的「运动健身：健身房」等类别另存到 poiCategory。
+ */
+function recordCategoryOfCollection(collection) {
+  if (collection === 'free_records') return 'free'
+  if (collection === 'training_records') return 'training'
+  return 'training'
+}
 
 function _cacheKey(keyword, city) {
   return CACHE_PREFIX + encodeURIComponent(keyword) + '_' + encodeURIComponent(city)
@@ -71,9 +81,10 @@ function searchPois(keyword, city, opts) {
       reject(new Error('缺少城市信息'))
       return
     }
+    const recordCategory = recordCategoryOfCollection(opts && (opts.collection || opts.recordCategory))
     const cached = !(opts && opts.forceRefresh) && _readCache(kw, city)
     if (cached) {
-      resolve(cached)
+      resolve(cached.map((r) => Object.assign({ recordCategory }, r)))
       return
     }
     const fetchLat = opts && isFinite(Number(opts.latitude)) ? Number(opts.latitude) : 0
@@ -120,6 +131,7 @@ function searchPois(keyword, city, opts) {
               phone: _field(p, ['phone', 'tel']),
               businessHours: _field(p, ['open_time', 'business_time', 'openTime']),
               category: _field(p, ['category', 'type']),
+              recordCategory,
               fetchLat,
               fetchLng,
               fetchedAt
@@ -168,5 +180,6 @@ function toMarkers(list) {
 module.exports = {
   searchPois,
   toMarkers,
+  recordCategoryOfCollection,
   MARKER_BASE
 }

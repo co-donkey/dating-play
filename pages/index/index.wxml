@@ -83,7 +83,7 @@ module.exports.firstLevel = firstLevel
           <text class="city-name">{{splashCity || '北京'}}</text>
           <view class="city-caret"></view>
           <view class="city-split"></view>
-          <text class="city-hint">同城 · 有场地 · 有时间</text>
+          <text class="city-hint"> 场地 · 时间 · 搭子</text>
         </view>
       </picker>
     </view>
@@ -107,10 +107,10 @@ module.exports.firstLevel = firstLevel
           </view>
         </view>
 
-        <view class="hero-sub">
-          <text class="hero-sub-line">点一个项目，<text class="hero-sub-strong">0 元</text>约上同城伙伴</text>
-          <text class="hero-sub-line">场地和时间，我们都帮你对齐</text>
-        </view>
+        <!-- <view class="hero-sub">
+          <text class="hero-sub-line">场地时间和搭子，<text class="hero-sub-strong">0 元</text>约</text>
+          <text class="hero-sub-line">想怎么约就怎么约</text>
+        </view> -->
 
         <view class="sport-head">
           <text class="sport-head-title">今天想约什么</text>
@@ -288,14 +288,14 @@ module.exports.firstLevel = firstLevel
       <text class="pm-text">到这去</text>
       <text class="pm-arrow">›</text>
     </view>
-    <view class="pm-item" data-action="free" bindtap="onMenuAction">
+    <view class="pm-item" wx:if="{{!sportMode}}" data-action="free" bindtap="onMenuAction">
       <view class="pm-icon free">免</view>
       <text class="pm-text">添加免费球场</text>
       <text class="pm-arrow">›</text>
     </view>
     <view class="pm-item" data-action="paid" bindtap="onMenuAction">
       <view class="pm-icon paid">收</view>
-      <text class="pm-text">添加训练场馆</text>
+      <text class="pm-text">添加运动场馆</text>
       <text class="pm-arrow">›</text>
     </view>
     <view class="pm-item" data-action="buddy" bindtap="onMenuAction">
@@ -566,6 +566,18 @@ module.exports.firstLevel = firstLevel
               maxlength="60"
             />
           </view>
+          <view class="field">
+            <text class="field-label">联系方式</text>
+            <input
+              class="field-input"
+              type="tel"
+              value="{{form.phone}}"
+              data-field="phone"
+              bindinput="onFormInput"
+              placeholder="联系电话（选填，手机号 / 座机）"
+              maxlength="24"
+            />
+          </view>
         </view>
 
         <view class="form-card">
@@ -673,14 +685,14 @@ module.exports.firstLevel = firstLevel
             class="loc-btn {{form.locMode === 'venue' ? 'active' : ''}}"
             data-mode="venue"
             bindtap="onLocMode"
-          >训练场馆</view>
+          >运动场馆</view>
           <view
             class="loc-btn {{form.locMode === 'custom' ? 'active' : ''}}"
             bindtap="chooseLandmark"
           >地图选点</view>
         </view>
 
-        <!-- 免费球场 / 训练场馆：点上方按钮弹出二级列表表单（页面底部统一实现） -->
+        <!-- 免费球场 / 运动场馆：点上方按钮弹出二级列表表单（页面底部统一实现） -->
 
         <!-- 地点名称：仅地图选点时显示可编辑输入框；选中球场 / 场馆不在此显示 -->
         <view class="loc-custom-row" wx:if="{{form.locMode === 'custom' && !form.locLockedToVenue}}">
@@ -938,11 +950,23 @@ module.exports.firstLevel = firstLevel
                 bindinput="onFormInput"
                 placeholder="球场在选点位置的具体方位说明"
                 maxlength="60"
-              />
-            </view>
-          </view>
+                />
+                </view>
+                <view class="field">
+                <text class="field-label">联系方式</text>
+                <input
+                class="field-input"
+                type="tel"
+                value="{{form.phone}}"
+                data-field="phone"
+                bindinput="onFormInput"
+                placeholder="联系电话（选填，手机号 / 座机）"
+                maxlength="24"
+                />
+                </view>
+                </view>
 
-          <view class="form-card">
+                <view class="form-card">
             <!-- <view class="section-head">
               <text class="section-title">场地状况</text>
             </view> -->
@@ -1101,6 +1125,10 @@ module.exports.firstLevel = firstLevel
         </view>
         <view class="v-address-row">
           <text class="v-address">{{selected.addressText || '暂无地址'}}</text>
+        </view>
+        <view class="v-phone-row" wx:if="{{selected.phone}}">
+          <text class="v-phone-label">联系电话</text>
+          <text class="v-phone-value" bindtap="callVenuePhone" data-phone="{{selected.phone}}">{{selected.phone}}</text>
         </view>
         <view class="v-condition-row" wx:if="{{selected.conditionText}}">
           <text class="v-condition-label">场地状况</text>
@@ -1459,6 +1487,10 @@ module.exports.firstLevel = firstLevel
         <view class="profile-page-info">
           <view class="profile-page-name-row">
             <text class="profile-page-name">{{myProfile.nickname}}</text>
+            <!-- 昵称后显示联系方式 -->
+            <text class="profile-page-contact" wx:if="{{myProfile.contact}}">{{myProfile.contact}}</text>
+            <!-- 未填写联系方式时显示占位提示 -->
+            <text class="profile-page-contact placeholder" wx:else>未填写联系方式</text>
             <!-- 管理员：退出按钮放在第一行，管理员名称右侧 -->
             <text class="profile-page-exit" wx:if="{{isAdmin}}" bindtap="onLogoutTap">退出</text>
           </view>
@@ -1468,6 +1500,39 @@ module.exports.firstLevel = firstLevel
       </view>
       <!-- 管理员：分组菜单（常规布局） -->
       <block wx:if="{{isAdmin}}">
+        <!-- 更新场馆 POI：关键词列表 + 自定义关键词 + 异步更新 -->
+        <block wx:if="{{showPoiUpdate}}">
+          <view class="admin-menu-group">
+            <view class="admin-user-head">
+              <text class="admin-user-count">更新场馆 POI</text>
+              <text class="admin-user-del-all" bindtap="closePoiUpdate">返回</text>
+            </view>
+            <view class="poi-update-body">
+              <text class="poi-update-label">选择关键词</text>
+              <view class="poi-keyword-list">
+                <view
+                  class="poi-keyword-item {{poiUpdateIndex === index ? 'active' : ''}}"
+                  wx:for="{{poiUpdateNames}}"
+                  wx:key="*this"
+                  data-index="{{index}}"
+                  bindtap="onPoiUpdatePick"
+                >{{item}}</view>
+              </view>
+              <view wx:if="{{poiUpdateNames[poiUpdateIndex] === '自定义关键词'}}" class="poi-update-custom">
+                <text class="poi-update-label">自定义关键词</text>
+                <input
+                  class="admin-input"
+                  placeholder="请输入关键词，如：瑜伽"
+                  value="{{poiUpdateKeyword}}"
+                  bindinput="onPoiUpdateKeywordInput"
+                />
+              </view>
+              <text class="poi-update-tip">更新时会调用腾讯位置服务检索同城 POI，并与云端已有数据逐条比对；只写入新增或发生变化的记录。</text>
+              <view class="btn primary poi-update-btn" bindtap="confirmPoiUpdate">{{poiUpdating ? '正在更新…' : '更新'}}</view>
+              <text wx:if="{{poiUpdateResult}}" class="poi-update-result">{{poiUpdateResult}}</text>
+            </view>
+          </view>
+        </block>
         <!-- 场馆信息审核：普通用户补充的描述 / 音视频 -->
         <block wx:if="{{showReview}}">
           <view class="admin-menu-group">
@@ -1592,6 +1657,10 @@ module.exports.firstLevel = firstLevel
             </view>
             <view class="admin-menu-item" data-key="training" bindtap="onAdminManage">
               <text>场馆管理</text>
+              <text class="admin-menu-arrow">›</text>
+            </view>
+            <view class="admin-menu-item" bindtap="openPoiUpdate">
+              <text>更新场馆 POI</text>
               <text class="admin-menu-arrow">›</text>
             </view>
             <view class="admin-menu-item" bindtap="onUploadVenueData">
@@ -1784,7 +1853,7 @@ module.exports.firstLevel = firstLevel
     </view>
   </view>
 
-  <!-- 二级列表表单：免费球场（绿）/ 训练场馆（红）；无「+」添加入口，仅点行选择；点表单外 / 失去焦点关闭 -->
+  <!-- 二级列表表单：免费球场（绿）/ 运动场馆（红）；无「+」添加入口，仅点行选择；点表单外 / 失去焦点关闭 -->
   <view wx:if="{{showLocSheet}}" class="loc-sheet-mask" catchtap="closeLocSheet">
     <view class="loc-sheet {{locSheetTone}}" catchtap="onLocSheetStop">
       <view class="loc-sheet-head">

@@ -31,6 +31,24 @@ function details() {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : {}
 }
 
+/** 批量导入场馆（imp- 前缀）以正式记录为准，不使用详情覆盖 */
+function isImportedId(id) {
+  return String(id || '').indexOf('imp-') === 0
+}
+
+/** 清除历史遗留的导入场馆详情覆盖，避免旧数据继续遮挡正式记录 */
+function purgeImportedDetails() {
+  const all = details()
+  let changed = false
+  Object.keys(all).forEach((id) => {
+    if (isImportedId(id)) {
+      delete all[id]
+      changed = true
+    }
+  })
+  return changed ? write(DETAIL_KEY, all) : false
+}
+
 function detailOf(id) {
   if (!id) return null
   return details()[id] || null
@@ -41,11 +59,20 @@ function detailAddressMap() {
   const all = details()
   const map = {}
   Object.keys(all).forEach((id) => {
+    if (isImportedId(id)) return
     if (Object.prototype.hasOwnProperty.call(all[id], 'address')) {
       map[id] = all[id].address || ''
     }
   })
   return map
+}
+
+function removeDetail(id) {
+  if (!id) return false
+  const all = details()
+  if (!Object.prototype.hasOwnProperty.call(all, id)) return false
+  delete all[id]
+  return write(DETAIL_KEY, all)
 }
 
 function saveDetail(id, data) {
@@ -139,11 +166,13 @@ function formOf(venue) {
 /** 把正式覆盖数据应用到场地对象；未覆盖的字段保留原值 */
 function applyTo(venue) {
   if (!venue || !venue.id) return venue
+  if (isImportedId(venue.id)) return venue
   const d = detailOf(venue.id)
   if (!d) return venue
   const out = Object.assign({}, venue)
   if (Object.prototype.hasOwnProperty.call(d, 'desc')) out.desc = d.desc || ''
   if (Object.prototype.hasOwnProperty.call(d, 'address')) out.address = d.address || ''
+  if (Object.prototype.hasOwnProperty.call(d, 'phone')) out.phone = d.phone || ''
   // 详情页展示的场馆数据：正式覆盖后同步到详情对象
   const venueFields = [
     'venueCode', 'venueType', 'courtCount', 'hasFence', 'hasLight', 'hasCourt', 'hasNet',
@@ -186,6 +215,9 @@ module.exports = {
   SUPPLEMENT_KEY,
   details,
   detailOf,
+  isImportedId,
+  purgeImportedDetails,
+  removeDetail,
   saveDetail,
   supplements,
   pendingSupplements,

@@ -46,7 +46,7 @@ splash (整屏 fixed)
 | `--color-muted-foreground` | `#64748B` | 功能卡片副文案 |
 | `--color-border` | `#FECACA` | 卡片描边（装饰性） |
 | `--color-accent-2` | `#1D4ED8` | 找球搭子图标 |
-| `--color-accent-3` | `#B45309` | 训练场馆图标 |
+| `--color-accent-3` | `#B45309` | 图标 |
 | `--color-accent-4` | `#059669` | 随手标注图标 |
 
 ### 无障碍对比度（已实测）
@@ -100,7 +100,7 @@ splash (整屏 fixed)
 | --- | --- | --- |
 | 免费球场 | 定位图钉 | `.fi-pin` 圆点 + 光晕 |
 | 找球搭子 | 双人形 | 两个 `.fi-person`（圆头 + `::after` 梯形身） |
-| 训练场馆 | 篮球框 | `.fi-hoop` 底部开放圆角矩形 |
+| 运动场馆 | 篮球框 | `.fi-hoop` 底部开放圆角矩形 |
 | 随手标注 | 加号 | `.fi-plus` 两条 `::before/::after` 横竖条 |
 
 > 微信小程序无 Phosphor/Heroicons 组件库，故不用 Phosphor 图标。

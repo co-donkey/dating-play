@@ -76,6 +76,8 @@ const BUDDY_TTL = 2 * 60 * 60 * 1000
 const VENUE_HIDDEN_KEY = 'venue_hidden'
 /** 腾讯位置服务 Key（逆地理编码用；需开启 WebServiceAPI，并把 apis.map.qq.com 加入 request 合法域名） */
 const LBS_KEY = 'TJXBZ-ST6L4-KYMUE-FFHEL-KDIXS-KWFSD'
+/** 场馆联系电话：手机号（含 +86）/ 座机（含区号、可选分机） */
+const VENUE_PHONE_RE = /^(?:(?:\+?86[\s-]?)?1[3-9]\d{9}|0\d{2,3}[\s-]?\d{7,8}(?:[\s-]?\d{1,6})?)$/
 /** 管理员登录会话标记（storage） */
 const ADMIN_KEY = 'admin_session'
 /** 管理员密码（密码管理中可修改），缺省 123 */
@@ -97,7 +99,7 @@ const FORM_LABEL = {
     descPh: '请上传场地图片或者视频，文字描述或者语音说明交通、周边设施等（选填）'
   },
   paid: {
-    title: '添加训练场馆',
+    title: '添加运动场馆',
     name: '场馆名称',
     subtitle: '备注',
     desc: '补充说明',
@@ -164,6 +166,24 @@ function poiConfigOf(name) {
   return null
 }
 
+/** 检索结果与云端 POI 是否有业务字段变化（忽略每次检索都会变的抓取时间） */
+function poiRecordChanged(poi, cloudRow) {
+  if (!cloudRow) return true
+  const text = (v) => String(v == null ? '' : v).trim()
+  const num = (v) => {
+    const n = Number(v)
+    return isFinite(n) ? Math.round(n * 1000000) / 1000000 : 0
+  }
+  return text(poi.name) !== text(cloudRow.name) ||
+    text(poi.address) !== text(cloudRow.address) ||
+    num(poi.latitude) !== num(cloudRow.latitude) ||
+    num(poi.longitude) !== num(cloudRow.longitude) ||
+    text(poi.phone) !== text(cloudRow.phone) ||
+    text(poi.businessHours) !== text(cloudRow.businessHours) ||
+    text(poi.recordCategory) !== text(cloudRow.category) ||
+    text(poi.category) !== text(cloudRow.poiCategory)
+}
+
 /** 这些卡片点击后直接进入「附近搭子」列表，不打开独立 POI 地图页 */
 function isBuddySport(name) {
   return String(name || '').trim() === '乒乓球'
@@ -186,10 +206,12 @@ function labelOfForm(category, price) {
 
 Page({
   data: {
-    // 底部菜单：附近搭子 / 免费球场 / 训练场馆 / 我（me 非数据分类，单独处理）
+    // 底部菜单：附近搭子 / 免费球场 / 运动场馆 / 我（me 非数据分类，单独处理）
     tabs: TABS.concat([{ key: 'me', label: '我', color: '#0f172a' }]),
     activeTab: 'free',
     activeLabel: '免费球场',
+    // 非乒乓运动卡片入口：隐藏免费球场相关入口（底部 tab、已选位置菜单）
+    sportMode: false,
     cityName: CITY.name,
     addLabel: '添加球场',
     // 欢迎封面：顶部城市选择条 + 运动搭子卡片
@@ -214,7 +236,7 @@ Page({
     showList: false,
     // 「我」详情页：昵称 / 头像 / 简介 / 退出
     showProfile: false,
-    myProfile: { nickname: '', avatar: '', intro: '' },
+    myProfile: { nickname: '', avatar: '', intro: '', contact: '' },
     // 游客点「附近搭子 +」时的注册提示页
     showGuestTip: false,
     // 附近搭子「+」邀请表单：地图限定当前位置周边半径（米），0 = 不限
@@ -251,6 +273,14 @@ Page({
     historyStats: null,
     // 管理员备份：下载完成后暂存本地路径，下一次点击由用户手势触发转发/保存
     backupFilePath: '',
+    // 管理员：更新场馆 POI（关键词选择 / 自定义关键词 / 结果提示）
+    showPoiUpdate: false,
+    poiUpdateNames: Object.keys(SPORT_POI_CONFIG).concat(['自定义关键词']),
+    poiUpdateIndex: -1,
+    poiUpdateKeyword: '',
+    poiUpdateCollection: '',
+    poiUpdateResult: '',
+    poiUpdating: false,
     // 附近搭子统计表单：欢迎页卡片 / 注册返回后首次进入搭子页时打开
     showBuddyStat: false,
     buddyStat: null,
@@ -281,7 +311,7 @@ Page({
     voiceTip: false,
     // 照片 / 视频缩略图预览层（可删除）
     mediaReview: false,
-    // 搭子「约定位置」下拉可选项（免费球场 / 训练场馆，按距离由近到远）
+    // 搭子「约定位置」下拉可选项（免费球场 / 运动场馆，按距离由近到远）
     locOptions: [],
     locIndex: -1,
     // 长按地图空白处选点后的下拉菜单（失去焦点自动关闭）
@@ -302,7 +332,7 @@ Page({
     // 选点模式下单击地图选中的位置（显示定位图标，长按才打开表单）
     pickPoint: null,
     showForm: false,
-    // 约定位置二级列表表单（免费球场=绿 / 训练场馆=红；无添加入口，仅选择）
+    // 约定位置二级列表表单（免费球场=绿 / 运动场馆=红；无添加入口，仅选择）
     showLocSheet: false,
     locSheetTitle: '',
     locSheetTone: 'court',
@@ -434,6 +464,8 @@ Page({
       splashCityLocated: false,
       cityIndex: Math.max(0, CITY_NAMES.indexOf(this.startCity.name))
     })
+    // 导入场馆统一以正式记录为准：清掉早期写入的详情覆盖，避免旧说明/媒体挡住云端数据
+    if (venueInfo.purgeImportedDetails) venueInfo.purgeImportedDetails()
     this.applyTab('free', { fit: false })
     this._refreshSplashUser()
     // 清除超过 2 小时的搭子，之后每分钟检查一次
@@ -443,6 +475,9 @@ Page({
     if (cloudSync.onSynced) {
       cloudSync.onSynced((res) => {
         if (res && (res.pulled || res.msgsPulled || res.venueInfoPulled || res.removed)) {
+          // 同步后重新打印一次训练列表诊断，避免第一轮诊断发生在云端合并之前
+          this._trainingDiagDone = false
+          this._freeTargetDiagDone = false
           // _refreshList 内部已重建列表与标记，不再重复 setData 全量 marker
           this._refreshList()
           if (this.data.isAdmin) this._refreshReviewList()
@@ -459,10 +494,13 @@ Page({
    // this._startSplash()
   },
 
-  /** 底部菜单数据：第四项标签随管理员态变化（我 / 管理员） */
+  /** 底部菜单数据：非乒乓运动卡片入口隐藏「免费球场」，第四项标签随管理员态变化 */
   _tabsData(isAdmin) {
     const admin = typeof isAdmin === 'boolean' ? isAdmin : !!(this.data && this.data.isAdmin)
-    return TABS.concat([
+    const base = this._sportPoiCfg
+      ? TABS.filter((t) => t.key !== 'free')
+      : TABS
+    return base.concat([
       { key: 'me', label: admin ? '管理员' : '我', color: '#0f172a' }
     ])
   },
@@ -656,7 +694,7 @@ Page({
     const buddyHome = isBuddySport(sport)
     const isPoi = !buddyHome && !!poiConfigOf(sport)
     this._registerShowMain = false
-    this._registerTargetTab = buddyHome || isPoi ? (buddyHome ? 'buddy' : '') : 'buddy'
+    this._registerTargetTab = buddyHome ? 'buddy' : (isPoi ? 'training' : 'buddy')
     this._registerOpenBuddyStat = !buddyHome && !isPoi
     if (useLogin) {
       this.openLoginModal()
@@ -687,6 +725,7 @@ Page({
     this._sportLocked = false
     this._fromRegister = false
     this._registerFromSplash = false
+    this._clearSportMode()
     this._registerSport = ''
     this._registerTargetTab = ''
     this._registerOpenBuddyStat = false
@@ -794,7 +833,7 @@ Page({
     const isPoi = !buddyHome && !!poiConfigOf(sport)
     this._registerShowMain = false
     this._registerSport = isPoi ? sport : ''
-    this._registerTargetTab = buddyHome || isPoi ? (buddyHome ? 'buddy' : '') : 'buddy'
+    this._registerTargetTab = buddyHome ? 'buddy' : (isPoi ? 'training' : 'buddy')
     this._registerOpenBuddyStat = !buddyHome && !isPoi
     wx.showModal({
       title: '游客模式',
@@ -804,6 +843,107 @@ Page({
       success: () => this._finishEntryAfterAuth(),
       fail: () => this._finishEntryAfterAuth()
     })
+  },
+
+  /**
+   * 非乒乓运动卡片入口：隐藏免费球场 tab；运动场馆 tab 展示该运动云端 POI。
+   * POI 记录只作为展示 / 详情数据源，不写回本地三张表。
+   */
+  _setSportMode(name) {
+    const cfg = poiConfigOf(name)
+    this._sportPoiCfg = cfg || null
+    this._sportPoiVenues = []
+    table.setSportVenues([])
+    const patch = { tabs: this._tabsData(this.data.isAdmin), sportMode: !!cfg }
+    Object.assign(this.data, patch)
+    this.setData(patch)
+    if (cfg) this._loadSportPoiVenues()
+  },
+
+  /** 退出运动卡片模式：恢复全部底部 tab 与默认场馆列表 */
+  _clearSportMode() {
+    if (!this._sportPoiCfg && !(this._sportPoiVenues || []).length) return
+    this._sportPoiCfg = null
+    this._sportPoiVenues = []
+    table.setSportVenues([])
+    this.setData({ tabs: this._tabsData(this.data.isAdmin), sportMode: false })
+  },
+
+  /**
+   * 当前入口运动类别：欢迎页非乒乓卡片 → 卡片名（含「定制:关键词」）；
+   * 乒乓 / 普通入口 → 乒乓球。新增搭子记录据此分类别保存。
+   */
+  _currentSport() {
+    const name = String(this._entrySport || '').trim()
+    return name || '乒乓球'
+  },
+
+  /** 搭子记录是否属于当前入口运动；历史记录（无 sport 字段）按乒乓球处理 */
+  _sameSport(v) {
+    if (!v || v.category !== 'buddy') return true
+    const s = String(v.sport || '乒乓球').trim()
+    return s === this._currentSport()
+  },
+
+  /** 读取当前运动关键词对应的云端 POI，格式化成主列表可直接使用的场馆行 */
+  _loadSportPoiVenues() {
+    const cfg = this._sportPoiCfg
+    if (!cfg) return
+    const token = (this._poiLoadToken || 0) + 1
+    this._poiLoadToken = token
+    cloudSync.listPois(cfg.collection)
+      .then((res) => {
+        if (token !== this._poiLoadToken || this._sportPoiCfg !== cfg) return
+        const rows = res && res.ok && Array.isArray(res.list) ? res.list : []
+        const venues = rows
+          .map((row) => this._poiRowToVenue(row, cfg))
+          .filter(Boolean)
+        this._sportPoiVenues = venues
+        table.setSportVenues(venues)
+        this._refreshList()
+      })
+      .catch(() => {})
+  },
+
+  /** 云端 POI → 场馆行：字段沿用主流程，类别固定 training，空媒体避免误报 */
+  _poiRowToVenue(row, cfg) {
+    const lat = Number(row.latitude)
+    const lng = Number(row.longitude)
+    const name = String(row.name || '').trim()
+    if (!name || !isFinite(lat) || !isFinite(lng)) return null
+    const address = String(row.address || '').trim()
+    const hours = String(row.businessHours || '').trim()
+    const phone = String(row.phone || '').trim()
+    const meta = []
+    if (hours) meta.push({ label: '营业时间', value: hours })
+    if (phone) meta.push({ label: '联系电话', value: phone })
+    if (row.poiCategory) meta.push({ label: '类别', value: row.poiCategory })
+    return {
+      id: String(row.id),
+      category: 'training',
+      price: 'paid',
+      name,
+      subtitle: '云端 POI 数据',
+      desc: '',
+      address: address || '暂无地址',
+      phone: phone,
+      latitude: lat,
+      longitude: lng,
+      city: '',
+      badge: cfg.label || '运动场馆',
+      badgeColor: '#dc2626',
+      bg: 'linear-gradient(135deg, #f87171 0%, #b91c1c 100%)',
+      tags: [],
+      meta,
+      media: [],
+      images: [],
+      video: null,
+      voice: '',
+      voiceDuration: 0,
+      poiCategory: row.poiCategory || '',
+      source: 'tencent_poi',
+      userAdded: false
+    }
   },
 
   /** 登录 / 注册成功后：按欢迎页入口目标进入对应主程序页面 */
@@ -820,6 +960,12 @@ Page({
     this._fromRegister = false
     this._registerFromSplash = false
     this._sportLocked = false
+    // 非乒乓运动卡片：留在主程序的运动场馆 tab，隐藏免费球场 tab
+    if (registerSport && !isBuddySport(registerSport) && poiConfigOf(registerSport)) {
+      this._setSportMode(registerSport)
+    } else if (registerSport && isBuddySport(registerSport)) {
+      this._clearSportMode()
+    }
     if (targetTab && targetTab !== this.data.activeTab) {
       this.applyTab(targetTab, { fit: true })
       this.setData({ showList: true })
@@ -831,27 +977,31 @@ Page({
       this.setData({ showList: true })
       return
     }
-    if (poiConfigOf(registerSport)) {
-      this._openPoiMap(registerSport)
-    } else if (targetTab === 'buddy' && openBuddyStat) {
+    // 非乒乓运动卡片已由 _setSportMode 加载云端数据，不再打开独立 POI 地图页
+    if (targetTab === 'buddy' && openBuddyStat) {
       setTimeout(() => this.openBuddyStat(), 350)
     }
   },
 
-  /** 欢迎页卡片进入主程序：按卡片关键词打开对应 POI 地图 */
+  /** 欢迎页卡片进入主程序：乒乓进入搭子页，其他运动进入运动场馆 tab */
   _enterSportTarget(name) {
     this._sportLocked = false
     this._entrySport = name
     if (isBuddySport(name)) {
+      this._clearSportMode()
       this.applyTab('buddy', { fit: true })
       this.setData({ showList: true })
       this._hideSplash()
       return
     }
     if (poiConfigOf(name)) {
-      this._openPoiMap(name)
+      this._setSportMode(name)
+      this.applyTab('training', { fit: true })
+      this.setData({ showList: true })
+      this._hideSplash()
       return
     }
+    this._clearSportMode()
     this.applyTab('buddy', { fit: true })
     this.setData({ showList: true })
     this._hideSplash()
@@ -984,6 +1134,7 @@ Page({
         this.onEditProfile()
         return
       }
+      this._clearSportMode()
       this._hideSplash()
       return
     }
@@ -1089,6 +1240,7 @@ Page({
   /** 点「进入」按钮：已注册 → 进入地图；游客 / 未注册 → 先打开登录或注册页 */
   onEnterTap() {
     if (this.data.hasProfile) {
+      this._clearSportMode()
       this._hideSplash()
       return
     }
@@ -1278,18 +1430,33 @@ Page({
    * 仅在超过 30km / 3 个月（或首次）时才检索腾讯 POI 并回写云端，不打开 POI 地图页。
    */
   _backgroundSyncPoiForEntry(loc) {
+    this._poiBgStartedForEntry = true
+    console.log('[poi bg] 调用入口', {
+      isAdminData: !!this.data.isAdmin,
+      isAdminStorage: !!wx.getStorageSync(ADMIN_KEY),
+      entrySport: this._entrySport,
+      registerSport: this._registerSport,
+      loc
+    })
+    // 只有管理员维持云端 POI；普通用户只读取云端已有数据，不做检索与同步
+    const isAdmin = !!this.data.isAdmin || !!wx.getStorageSync(ADMIN_KEY)
+    if (!isAdmin) {
+      console.log('[poi bg] 非管理员，跳过 POI 同步，只读云端数据')
+      return
+    }
     const sport = this._entrySport || this._registerSport || ''
-    // 没有明确卡片关键词时，默认同步健身/fit，保证登录后台始终能拿到 POI
-    const cfg = poiConfigOf(sport) || SPORT_POI_CONFIG['撸铁']
+    // 没有明确卡片关键词时默认同步运动场馆：管理员从主界面登录也要修正/补齐 training_records
+    const cfg = poiConfigOf(sport) || SPORT_POI_CONFIG['乒乓球']
     const point = loc || this.userLocation || this._centerPoint() || {}
     const city = this.data.cityName || this._resolveCity() || CITY.name
-    console.info('[poi bg] start', { sport, keyword: cfg.keyword, collection: cfg.collection, city, point })
+    console.log('[poi bg] start', { sport, keyword: cfg.keyword, collection: cfg.collection, city, point })
 
     const fetchAndSync = () => poi.searchPois(cfg.keyword, city, {
+      collection: cfg.collection,
       latitude: Number(point.latitude) || 0,
       longitude: Number(point.longitude) || 0
     }).then((list) => {
-      console.info('[poi bg] 腾讯返回 POI 数量', (list || []).length)
+      console.log('[poi bg] 腾讯返回 POI 数量', (list || []).length)
       if (!list.length) return null
       return cloudSync.upsertPois(cfg.collection, list)
     })
@@ -1298,21 +1465,25 @@ Page({
       .then((res) => {
         if (!res || !res.ok) {
           // 云端校验失败不阻断：仍尝试检索，同时把错误打到控制台便于定位
-          console.warn('[poi bg] checkPoiSync 失败，改为直接同步', res)
+          console.log('[poi bg] checkPoiSync 失败，改为直接同步', res)
           return fetchAndSync()
         }
         if (!res.needSync) {
-          console.info('[poi bg] 无需同步', res.reason)
+          console.log('[poi bg] 无需同步', res.reason)
           return null
         }
-        console.info('[poi bg] 需要同步', res.reason)
+        console.log('[poi bg] 需要同步', res.reason)
         return fetchAndSync()
       })
       .then((res) => {
-        if (res) console.info('[poi bg] upsert 结果', res)
+        if (res) console.log('[poi bg] upsert 结果', res)
+        // 运动卡片模式：后台同步完成后重新读取该关键词云端数据并刷新列表 / 地图
+        if (res && this._sportPoiCfg && this._sportPoiCfg.collection === cfg.collection) {
+          this._loadSportPoiVenues()
+        }
       })
       .catch((err) => {
-        console.warn('[poi bg] 同步异常', err)
+        console.log('[poi bg] 同步异常', err)
       })
   },
 
@@ -1339,6 +1510,8 @@ Page({
       // 后台无头同步：先检查时间地点戳，需要时再取 POI
       this._backgroundSyncPoiForEntry(loc)
     }
+    // POI 后台同步兜底：定位接口若长期不回调，1.2 秒后用当前中心触发一次
+    this._poiBgStartedForEntry = false
     // 登录进入地图：取一次最新定位，以当前位置为地图显示中心
     wx.getLocation({
       type: 'gcj02',
@@ -1355,6 +1528,12 @@ Page({
         // 定位失败：沿用启动城市中心，不打断进入
       }
     })
+    setTimeout(() => {
+      if (!this._poiBgStartedForEntry) {
+        console.log('[poi bg] 定位超时兜底触发')
+        this._backgroundSyncPoiForEntry(this.userLocation || this._centerPoint())
+      }
+    }, 1200)
     // 进入主界面：当前登录用户有新留言 → 弹出收到的信息面板
     this._checkInbox()
   },
@@ -1568,10 +1747,16 @@ Page({
     const moves = this._venueMoves()
     const hidden = this._venueHidden()
     const center = this._centerPoint()
-    return VENUES.concat(table.allVenues())
+    // 非乒乓运动：搭子页地图只显示当前关键词的云端 POI 场馆；
+    // 乒乓 / 普通入口：仍显示免费球场 + 运动场馆
+    const source = this._sportPoiCfg
+      ? (this._sportPoiVenues || [])
+      : VENUES.concat(table.allVenues())
+    return source
       .filter((v) => {
         if (v.category !== 'free' && v.category !== 'training') return false
         if (hidden[v.id]) return false
+        if (this._sportPoiCfg && v.source === 'tencent_poi') return true
         const vCity = this._venueCity(v)
         return cityName ? vCity === cityName : vCity === ''
       })
@@ -1657,6 +1842,8 @@ Page({
     all.forEach((v) => {
       if (v.category !== 'buddy') return
       stats.buddy++
+      // 只展示当前入口运动项目的搭子（历史无分类记录按乒乓球处理）
+      if (!this._sameSport(v)) return
       // 关联场馆丢失 / 已被标记历史 → 搭子等同无效记录，不显示
       if (!locValid(v.locId)) {
         stats.lostVenue++
@@ -1706,7 +1893,7 @@ Page({
           name: venue ? venue.name : v.address || '自定位置',
           distance: d,
           distanceText: this._formatDistance(d),
-          // 表格填充色：免费球场 → 绿；训练场馆 → 粉红；自定位置 → 浅紫
+          // 表格填充色：免费球场 → 绿；运动场馆 → 粉红；自定位置 → 浅紫
           tone: venue ? (venue.category === 'training' ? 'training' : 'free') : 'custom',
           buddies: []
         }
@@ -2012,7 +2199,7 @@ Page({
 
   /**
    * 按分类构建列表：
-   * 免费球场 / 训练场馆 / 附近搭子 → 均只显示与地图选点同城的数据
+   * 免费球场 / 运动场馆 / 附近搭子 → 均只显示与地图选点同城的数据
    * 按距离由近到远排序
    */
   _buildList(key, cityName) {
@@ -2048,10 +2235,50 @@ Page({
         if (nick && m.fromNick === nick) e.mine = true
       })
     }
-    return VENUES.concat(table.allVenues())
+    // 非乒乓运动入口：运动场馆 tab 只展示当前关键词对应的云端 POI 数据
+    const allForList = (this._sportPoiCfg && key === 'training')
+      ? (this._sportPoiVenues || [])
+      : VENUES.concat(table.allVenues())
+    const freeTargetId = 'imp-free-39.714420%2C116.066823'
+    if (key === 'free' && !this._freeTargetDiagDone) {
+      this._freeTargetDiagDone = true
+      const hit = allForList.find((v) => v.id === freeTargetId)
+      const raw = table.rows('free').find((r) => r.id === freeTargetId)
+      console.log('[免费球场诊断] city=' + city +
+        ' 本地表命中=' + !!raw +
+        ' 列表数据源命中=' + !!hit +
+        ' 隐藏=' + (hit ? !!hidden[hit.id] : '-') +
+        ' 归属城市=' + (hit ? this._venueCity(hit) : '-') +
+        ' 搜索词=' + String(this.data.listSearchText || ''))
+      if (raw) {
+        console.log('[免费球场诊断] 原始记录=' + JSON.stringify({
+          id: raw.id, category: raw.category, city: raw.city,
+          isHistory: raw.isHistory, expireAt: raw.expireAt,
+          latitude: raw.latitude, longitude: raw.longitude
+        }))
+      }
+    }
+    if (key === 'training' && !this._trainingDiagDone) {
+      this._trainingDiagDone = true
+      const train = allForList.filter((v) => v.category === 'training')
+      const visibleCity = train.filter((v) =>
+        !hidden[v.id] && (city !== '' ? this._venueCity(v) === city : this._venueCity(v) === '')
+      ).length
+      console.log('[训练列表诊断] city=' + city +
+        ' 分类命中=' + train.length +
+        ' 隐藏=' + train.filter((v) => hidden[v.id]).length +
+        ' 同城后=' + visibleCity)
+      console.log('[训练列表诊断] 本地表 training=' + table.rows('training').length +
+        ' buddy=' + table.rows('buddy').length +
+        ' 样例=' + JSON.stringify(train.slice(0, 2).map((v) => ({ id: v.id, category: v.category, city: this._venueCity(v) }))))
+    }
+    return allForList
       .filter((v) => v.category === key)
+      .filter((v) => key !== 'buddy' || this._sameSport(v)) // 搭子按入口运动项目分类显示
       .filter((v) => !hidden[v.id]) // 已取消的搭子不再显示
       .filter((v) => {
+        // 运动卡片的云端 POI 按关键词全量展示，不受当前地图中心所在城市过滤
+        if (this._sportPoiCfg && key === 'training' && v.source === 'tencent_poi') return true
         const vCity = this._venueCity(v)
         // 已收录城市：只显示同城；未收录城市：只显示在该区域添加的记录
         return city !== '' ? vCity === city : vCity === ''
@@ -2604,6 +2831,7 @@ Page({
           nickname: profile.nickname || '游客',
           avatar: profile.avatar || '',
           intro: profile.intro || '这个人很懒，什么都没写~',
+          contact: profile.contact || '',
           gender: profile.gender || ''
         }
       })
@@ -2644,6 +2872,7 @@ Page({
           nickname: profile.nickname || '游客',
           avatar: profile.avatar || '',
           intro: profile.intro || '这个人很懒，什么都没写~',
+          contact: profile.contact || '',
           gender: profile.gender || ''
         }
       })
@@ -3025,6 +3254,114 @@ Page({
     this.setData({ showList: true, hint: this._hintFor(this.data.cityName) })
   },
 
+  /** 管理员页「更新场馆 POI」：选关键词 → 检索腾讯 POI → 写入对应云端集合 */
+  openPoiUpdate() {
+    if (!this.data.isAdmin && !wx.getStorageSync(ADMIN_KEY)) {
+      wx.showToast({ title: '仅管理员可更新 POI', icon: 'none' })
+      return
+    }
+    this.setData({
+      showPoiUpdate: true,
+      poiUpdateIndex: -1,
+      poiUpdateKeyword: '',
+      poiUpdateCollection: '',
+      poiUpdateResult: '',
+      poiUpdating: false
+    })
+  },
+
+  closePoiUpdate() {
+    if (this.data.poiUpdating) return
+    this.setData({ showPoiUpdate: false })
+  },
+
+  onPoiUpdatePick(e) {
+    const raw = e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.index
+    const idx = Number(raw != null ? raw : ((e && e.detail && e.detail.value) || 0))
+    const name = this.data.poiUpdateNames[idx] || ''
+    const isCustom = name === '自定义关键词'
+    const cfg = isCustom ? null : poiConfigOf(name)
+    this.setData({
+      poiUpdateIndex: idx,
+      poiUpdateKeyword: isCustom ? '' : (cfg && cfg.keyword) || '',
+      poiUpdateCollection: isCustom ? 'custom' : (cfg && cfg.collection) || '',
+      poiUpdateResult: ''
+    })
+  },
+
+  onPoiUpdateKeywordInput(e) {
+    this.setData({ poiUpdateKeyword: (e && e.detail && e.detail.value) || '' })
+  },
+
+  async confirmPoiUpdate() {
+    if (this.data.poiUpdating) return
+    if (!this.data.isAdmin && !wx.getStorageSync(ADMIN_KEY)) {
+      wx.showToast({ title: '仅管理员可更新 POI', icon: 'none' })
+      return
+    }
+    const idx = Number(this.data.poiUpdateIndex)
+    if (idx < 0) {
+      wx.showToast({ title: '请先选择关键词', icon: 'none' })
+      return
+    }
+    const name = this.data.poiUpdateNames[idx] || ''
+    const isCustom = name === '自定义关键词'
+    const cfg = isCustom
+      ? { keyword: String(this.data.poiUpdateKeyword || '').trim(), collection: 'custom', label: '自定义 POI' }
+      : poiConfigOf(name)
+    if (!cfg || !cfg.keyword) {
+      wx.showToast({ title: '请填写搜索关键词', icon: 'none' })
+      return
+    }
+    const city = this.data.cityName || this._resolveCity() || CITY.name
+    const point = this.userLocation || this._centerPoint() || {}
+    this.setData({ poiUpdating: true, poiUpdateResult: '' })
+    wx.showLoading({ title: '正在检索 POI', mask: true })
+    try {
+      const list = await poi.searchPois(cfg.keyword, city, {
+        collection: cfg.collection,
+        latitude: Number(point.latitude) || 0,
+        longitude: Number(point.longitude) || 0,
+        forceRefresh: true
+      })
+      if (!list || !list.length) throw new Error('没有检索到 POI 数据')
+      const cloud = await cloudSync.listPois(cfg.collection)
+      if (!cloud || !cloud.ok || !Array.isArray(cloud.list)) {
+        throw new Error((cloud && cloud.msg) || '读取云端 POI 失败')
+      }
+      const cloudMap = {}
+      cloud.list.forEach((row) => {
+        if (row && row.id) cloudMap[row.id] = row
+      })
+      const changedList = list.filter((row) => poiRecordChanged(row, cloudMap[row.id]))
+      let res = { ok: true, created: 0, updated: 0, failed: 0 }
+      if (changedList.length) {
+        res = await cloudSync.upsertPois(cfg.collection, changedList)
+        if (!res || !res.ok) throw new Error((res && res.msg) || 'POI 写入云端失败')
+        cloudSync.markDirty()
+      }
+      wx.hideLoading()
+      const text =
+        '关键词：' + cfg.keyword +
+        '\n城市：' + city +
+        '\n云端集合：' + cfg.collection +
+        '\n检索 ' + list.length + ' 条，云端 ' + cloud.list.length + ' 条，变化 ' + changedList.length + ' 条' +
+        '\n写入：新增 ' + (res.created || 0) + ' 条，更新 ' + (res.updated || 0) + ' 条' +
+        ((res.failed || 0) ? '，失败 ' + res.failed + ' 条' : '')
+      this.setData({ poiUpdating: false, poiUpdateResult: text })
+      wx.showModal({
+        title: changedList.length ? 'POI 更新完成' : '云端数据无变化',
+        content: text,
+        showCancel: false
+      })
+    } catch (e) {
+      wx.hideLoading()
+      const msg = (e && (e.message || e.errMsg)) || '更新失败，请稍后重试'
+      this.setData({ poiUpdating: false, poiUpdateResult: msg })
+      wx.showModal({ title: 'POI 更新失败', content: msg, showCancel: false })
+    }
+  },
+
   /** 管理员页「上传数据」：从聊天选择 JSON / CSV 文件，批量写入云端球场 / 场馆数据表 */
   /** 管理员一键备份：云端打包四类数据 + 音视频，下载到本地 / 转发保存 */
   async onAdminBackup() {
@@ -3374,8 +3711,10 @@ Page({
     const out = Object.assign({}, venue, { venueCode: fixed })
     this._venueCodeRepaired = this._venueCodeRepaired || {}
     if (this._venueCodeRepaired[venue.id] !== fixed) {
-      if (String(venue.id).indexOf('u-') === 0) {
+      if (String(venue.id).indexOf('u-') === 0 || String(venue.id).indexOf('imp-') === 0) {
+        // 运行时 / 导入场馆都有正式云端记录：直接更新正式表，由 syncAll 推送
         table.updateById(venue.category, venue.id, { venueCode: fixed })
+        if (String(venue.id).indexOf('imp-') === 0) venueInfo.removeDetail(venue.id)
       } else {
         venueInfo.saveDetail(venue.id, { venueCode: fixed, cloudSynced: false })
       }
@@ -3462,7 +3801,7 @@ Page({
     const rawCat = String(pick(['categorie', 'category', '分类', '类型'])).trim().toLowerCase()
     let category = ''
     if (rawCat === 'free' || rawCat === '免费' || rawCat === '免费球场') category = 'free'
-    else if (rawCat === 'training' || rawCat === 'paid' || rawCat === '收费' || rawCat === '收费场馆' || rawCat === '训练场馆') category = 'training'
+    else if (rawCat === 'training' || rawCat === 'paid' || rawCat === '收费' || rawCat === '收费场馆' || rawCat === '运动场馆') category = 'training'
     if (!name || !isFinite(lat) || !isFinite(lng) || !category) return null
     if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return null
     const flat = Number(lat.toFixed(6))
@@ -3649,7 +3988,7 @@ Page({
       )
       return
     }
-    // 免费球场 / 训练场馆：先选点（起点为当前位置 / 地图中心），选完打开表单
+    // 免费球场 / 运动场馆：先选点（起点为当前位置 / 地图中心），选完打开表单
     const category = this.data.activeTab
     this._pickThenOpenForm(category, priceOfCategory(category), {
       latitude: start.latitude,
@@ -3810,6 +4149,7 @@ Page({
         subtitle: profile ? profile.intro || '' : '',
         desc: '',
         address: '',
+        phone: '',
         gender: profile ? profile.gender || '' : '',
         avatar: profile ? profile.avatar || '' : '',
         voice: '',
@@ -3844,6 +4184,7 @@ Page({
         voiceDuration: (draft && draft.voiceDuration) || 0,
         video: draft && draft.video ? draft.video : '',
         videoThumb: draft && draft.videoThumb ? draft.videoThumb : '',
+        phone: (draft && draft.phone) || '',
         venueType: (draft && draft.venueType) || (category === 'training' ? 'indoor' : 'outdoor'),
         venueCode: (draft && draft.venueCode) || '',
         courtCount: this._normalizeCourtCount(draft && draft.courtCount, 4),
@@ -3870,7 +4211,7 @@ Page({
       const decoded = table.decodeVenueCode(draft.venueCode, form)
       if (decoded) Object.assign(form, decoded)
     }
-    // 搭子：位置单选（免费球场 / 训练场馆 / 自定位置）
+    // 搭子：位置单选（免费球场 / 运动场馆 / 自定位置）
     const d = new Date()
     const pad = (n) => (n < 10 ? '0' + n : '' + n)
     if (category === 'buddy') {
@@ -3958,7 +4299,7 @@ Page({
     return !!form && form.category === 'buddy'
   },
 
-  /** 选点完成 → 打开描述页面（可一键切换免费球场 / 训练场馆 / 搭子） */
+  /** 选点完成 → 打开描述页面（可一键切换免费球场 / 运动场馆 / 搭子） */
   _openAddForm(point, opts) {
     const nearby = !!(opts && opts.nearby)
     let draft = this._draft
@@ -3987,6 +4328,7 @@ Page({
       polyline: [],
       form: this._makeForm(category, draft && draft.price, point, draft)
     })
+    this._formSnapshot = this._formSignature(this.data.form)
     // 约定位置自动匹配到球场 / 场馆时，同步位置选项列表与选中态
     this._syncFormLocOptions()
     // 位置内容：约定位置留空待选时不自动回填；其余逆地理编码回填附近 POI
@@ -4104,6 +4446,7 @@ Page({
     const e2 = this._timeMinutes(form.openEnd2)
     if (!isFinite(s2) || !isFinite(e2)) return '第二段时间格式不正确'
     if (e2 <= s2) return '第二段结束时间必须大于开始时间'
+    if (s2 < e1) return '第二段开始时间不能早于第一段结束时间'
     return ''
   },
 
@@ -4256,6 +4599,7 @@ Page({
     const counts = {}
     VENUES.concat(table.allVenues()).forEach((v) => {
       if (v.category !== 'buddy' || !v.locId) return
+      if (!this._sameSport(v)) return
       if (v.expireAt && v.expireAt < now) return
       if (!this._sameCityBuddy(v)) return
       counts[v.locId] = (counts[v.locId] || 0) + 1
@@ -4352,7 +4696,7 @@ Page({
       form,
       locOptions: options,
       locIndex: idx,
-      locSheetTitle: mode === 'court' ? '免费球场' : '训练场馆',
+      locSheetTitle: mode === 'court' ? '免费球场' : '运动场馆',
       locSheetTone: mode,
       skipLocOptions: true,
       skipFillLocation: true,
@@ -4379,7 +4723,7 @@ Page({
     return best
   },
 
-  /** 位置单选项：免费球场 / 训练场馆 → 同城场地列表（名称 / 距离 / 地址 / 坐标） */
+  /** 位置单选项：免费球场 / 运动场馆 → 同城场地列表（名称 / 距离 / 地址 / 坐标） */
   _buildLocOptions(key) {
     return this._buildList(key, this._resolveCity()).map((v) => ({
       id: v.id,
@@ -4406,7 +4750,7 @@ Page({
     this.setData({ locOptions: options, locIndex: idx })
   },
 
-  /** 常去位置单选：点免费球场 / 训练场馆 → 弹出二级列表表单（同城选项，按距离由近到远），地图选点取 POI */
+  /** 常去位置单选：点免费球场 / 运动场馆 → 弹出二级列表表单（同城选项，按距离由近到远），地图选点取 POI */
   onLocMode(e) {
     const mode = e.currentTarget.dataset.mode
     const form = this.data.form
@@ -4432,7 +4776,7 @@ Page({
           'form.locMode': mode,
           locOptions: options,
           locIndex: idx,
-          locSheetTitle: mode === 'court' ? '免费球场' : '训练场馆',
+          locSheetTitle: mode === 'court' ? '免费球场' : '运动场馆',
           locSheetTone: mode,
           showLocSheet: true
         },
@@ -4592,7 +4936,52 @@ Page({
     this._landmarkText(pos, (text) => {
       if (!this.data.form || this._locToken !== token) return
       if ((this.data.form.locationText || '') !== initial) return
-      this.setData({ 'form.locationText': text || '点击地图选点' })
+      this.setData({ 'form.locationText': text || '点击地图选点' }, () => {
+        // 自动回填的地址不算用户修改，同步更新表单快照
+        this._formSnapshot = this._formSignature(this.data.form)
+      })
+    })
+  },
+
+  /**
+   * 长按地图「已选位置」→ 邀请搭子：直接打开表单，不再弹微信地图选点。
+   * 约定位置锁定为长按点的 POI，隐藏「免费球场 / 运动场馆 / 地图选点」按钮。
+   */
+  _openBuddyFormFromMapPoint(point) {
+    if (!point || point.latitude == null || point.longitude == null) return
+    const p = {
+      latitude: Number(point.latitude),
+      longitude: Number(point.longitude)
+    }
+    if (!isFinite(p.latitude) || !isFinite(p.longitude)) return
+    const form = this._makeForm('buddy', '', p, null)
+    form.locMode = 'custom'
+    form.locVenueId = ''
+    form.locationText = '正在获取位置…'
+    form.locDisplayName = ''
+    form.locLockedToVenue = true
+    form.locPicked = false
+    form.latitude = p.latitude
+    form.longitude = p.longitude
+    form.locEmpty = false
+    this._openDescribe('buddy', '', p, null, {
+      form,
+      skipLocOptions: true,
+      skipFillLocation: true
+    })
+    // 异步回填长按点的 POI 名称
+    this._landmarkText(p, (text) => {
+      const poi = String(text || '').trim() || '地图选点'
+      this.setData({
+        'form.locationText': poi,
+        'form.locDisplayName': poi,
+        'form.locPicked': true
+      }, () => {
+        // 回填不算用户修改：更新快照，保持「无变化不保存」判定一致
+        if (this.data.showForm && this.data.form && this.data.form.category === 'buddy') {
+          this._formSnapshot = this._formSignature(this.data.form)
+        }
+      })
     })
   },
 
@@ -4835,9 +5224,14 @@ Page({
       })
       return
     }
-    // 选点模式：长按地图直接打开当前菜单项的添加表单
+    // 选点模式：长按场馆图标打开对应详情；长按空白处才按当前菜单项新增
     if (this.data.pickMode) {
-      if (hasPoint || x == null || y == null) {
+      const hitVenue = hasPoint ? this._venueNearPoint(fallbackPoint) : null
+      if (hitVenue) {
+        this.openDetail(hitVenue)
+        return
+      }
+      if (x == null || y == null) {
         this._focusOnPoint(fallbackPoint)
         this._openAddForm(fallbackPoint)
         return
@@ -4845,6 +5239,11 @@ Page({
       this._hitTestMarker(x, y, (markerId) => {
         const marker = markerId ? this.data.markers.find((m) => m.id === markerId) : null
         if (marker) {
+          const venue = this.data.list[markerId - 1]
+          if (venue) {
+            this.openDetail(venue)
+            return
+          }
           const point = { latitude: marker.latitude, longitude: marker.longitude }
           this._focusOnPoint(point)
           this._openAddForm(point)
@@ -4858,6 +5257,12 @@ Page({
       return
     }
     if (x == null || y == null) {
+      // 原生长按事件只带经纬度：先按地理距离判断是否按在场馆图标上
+      const venue = hasPoint ? this._venueNearPoint(fallbackPoint) : null
+      if (venue) {
+        this.openDetail(venue)
+        return
+      }
       this._openMenu(fallbackPoint)
       return
     }
@@ -4870,13 +5275,39 @@ Page({
           return
         }
       }
-      // 有事件坐标：直接用，避免屏幕换算造成的偏移（会显示在手指下方）
+      // 有事件坐标：再按地理距离兜底判断是否命中场馆图标
       if (hasPoint) {
+        const venue = this._venueNearPoint(fallbackPoint)
+        if (venue) {
+          this.openDetail(venue)
+          return
+        }
         this._openMenu(fallbackPoint)
         return
       }
       this._latLngFromScreen(x, y, (point) => this._openMenu(point))
     })
+  },
+
+  /**
+   * 按经纬度查找长按位置附近的场馆标记：
+   * map 原生 bindlongpress 有时只带经纬度、不带屏幕坐标，
+   * 此时用地理距离判定是否按在场馆图标上。
+   */
+  _venueNearPoint(point, maxMeters) {
+    if (!point || point.latitude == null || point.longitude == null) return null
+    const limit = Number(maxMeters) > 0 ? Number(maxMeters) : 80
+    let best = null
+    let bestD = limit
+    ;(this.data.list || []).forEach((v) => {
+      if (!v || v.latitude == null || v.longitude == null) return
+      const d = metersBetween(point, v)
+      if (d <= bestD) {
+        bestD = d
+        best = v
+      }
+    })
+    return best
   },
 
   /** 命中检测：长按位置 40px 内最近的列表标记（marker id），无命中返回 null */
@@ -5159,9 +5590,10 @@ Page({
     }
     // 标注免费 → 绿色标记；标注收费 → 红色标记；添加搭子 → 粉色标记
     // 先打开微信地图选点（起点为已选位置），选择或取消后打开对应表单
+    if (action === 'free' && this.data.sportMode) return
     if (action === 'free') this._pickThenOpenForm('free', 'free', point)
     else if (action === 'paid') this._pickThenOpenForm('training', 'paid', point)
-    else if (action === 'buddy') this._pickThenOpenForm('buddy', '', point)
+    else if (action === 'buddy') this._openBuddyFormFromMapPoint(point)
   },
 
   /** 描述页面：标注免费 / 标注收费 / 添加搭子（poi：微信地图选点结果，可空）
@@ -5206,6 +5638,8 @@ Page({
       if (opts.locSheetTone) patch.locSheetTone = opts.locSheetTone
     }
     this.setData(patch)
+    // 位置自动回填是打开表单时的初始化，不算用户修改
+    this._formSnapshot = this._formSignature(form)
     // 约定位置自动匹配到球场 / 场馆时，同步位置选项列表与选中态
     if (!opts.skipLocOptions) this._syncFormLocOptions()
     // 未带微信选点结果时：位置内容由逆地理编码回填附近 POI（取 pois[0].title，取不到提示「手动输入」）
@@ -5215,7 +5649,7 @@ Page({
       this._startMeetTimer()
       if (!opts.skipRedraw) this._syncMarkers()
     } else {
-      // 免费球场 / 训练场馆：一级菜单加号 → 微信地图选点后打开表单，
+      // 免费球场 / 运动场馆：一级菜单加号 → 微信地图选点后打开表单，
       // 地图同样快速定位到选点并放到最大比例
       this._focusOnPoint(point)
     }
@@ -5469,6 +5903,16 @@ Page({
     this.setData(patch)
   },
 
+  /** 场馆详情：点击联系电话直接拨打 */
+  callVenuePhone(e) {
+    const phone = String((e && e.currentTarget && e.currentTarget.dataset.phone) || '').trim()
+    if (!phone) return
+    wx.makePhoneCall({
+      phoneNumber: phone.replace(/[\s-]/g, ''),
+      fail: () => {}
+    })
+  },
+
   /** 详情面板里播放搭子的语音留言（只播一遍，结束后点「播放」重播） */
   playDetailVoice() {
     const src = this.data.selected && this.data.selected.voice
@@ -5503,6 +5947,8 @@ Page({
       clearTimeout(this._voiceTipTimer)
       this._voiceTipTimer = null
     }
+    this._formSnapshot = null
+    this._adminFormSnapshot = null
     this.setData({ showForm: false, showLocSheet: false, showPoiSheet: false, formNearbyRadius: 0, hint: '', voiceTip: false, mediaReview: false })
     // 详情「补充资料」表单：取消后回到当前场馆详情
     if (isSupplement) {
@@ -5539,14 +5985,46 @@ Page({
     return { latitude: Number(c.latitude), longitude: Number(c.longitude) }
   },
 
-  /** 管理员详情页表单保存：复用正式表单校验与管理员直存分支 */
+  /** 表单字段签名：只比较用户会修改、且最终会提交的字段 */
+  _formSignature(form) {
+    const fields = [
+      'category', 'name', 'subtitle', 'gender', 'locationText', 'address', 'phone',
+      'desc', 'voice', 'voiceDuration', 'images', 'video', 'videoThumb',
+      'venueType', 'courtCount', 'hasFence', 'hasLight', 'hasCourt', 'hasNet',
+      'openMode', 'openStart', 'openEnd', 'openStart2', 'openEnd2', 'openTime',
+      'locMode', 'locPicked', 'locVenueId', 'locDisplayName', 'meetDate', 'meetTime',
+      'latitude', 'longitude', 'price'
+    ]
+    const value = {}
+    fields.forEach((key) => {
+      let v = form && form[key]
+      if (Array.isArray(v)) v = v.slice()
+      if (v == null) v = ''
+      value[key] = v
+    })
+    return JSON.stringify(value)
+  },
+
+  /** 管理员详情页表单签名：复用通用字段，补充正式记录相关字段 */
+  _adminFormSignature(form) {
+    return this._formSignature(form)
+  },
+
+  /** 管理员详情页表单保存：无变化不保存，有变化再复用正式表单校验与管理员直存分支 */
   async saveAdminDetailForm() {
     const form = this.data.form
     if (!form || !form.supplementVenueId) {
       wx.showToast({ title: '未找到对应场馆，无法保存', icon: 'none' })
       return
     }
+    const changed = !this._adminFormSnapshot ||
+      this._adminFormSignature(form) !== this._adminFormSnapshot
+    if (!changed) {
+      wx.showToast({ title: '没有检测到修改', icon: 'none' })
+      return
+    }
     await this.saveForm()
+    this._adminFormSnapshot = null
   },
 
   /** 管理员「补充资料」保存：直接更新正式场地记录 / 详情覆盖，并同步云端与其他客户端 */
@@ -5566,13 +6044,16 @@ Page({
     const codeForm = Object.assign({}, form, {
       openMode: form.openMode || (String(form.openTime || '').indexOf('全天') >= 0 ? 'allday' : form.openMode)
     })
+    console.log('[场馆保存] 表单 desc=' + String(form.desc || '') + ' images=' + ((form.images || []).length))
     const patch = {
       name: String(form.name || '').trim() || venue.name,
       address,
+      phone: String(form.phone || '').trim(),
       desc: String(form.desc || '').trim(),
       voice: form.voice || '',
       voiceDuration: Number(form.voiceDuration) || 0,
       images: (form.images || []).slice(),
+      media: [],
       video: form.video || '',
       videoThumb: form.videoThumb || '',
       // 详情标题区展示的场馆数据一并写回正式记录；venueCode 为云端唯一压缩字段
@@ -5590,23 +6071,20 @@ Page({
       openEnd2: codeForm.openEnd2 || '',
       openTime: this._openTimeText(codeForm)
     }
-    if (String(venueId).indexOf('u-') === 0) {
-      table.updateById(venue.category, venueId, Object.assign({}, patch, {
-        latitude: point.latitude,
-        longitude: point.longitude
-      }))
+    const cloudPatch = Object.assign({}, patch, {
+      latitude: point.latitude,
+      longitude: point.longitude
+    })
+    if (String(venueId).indexOf('u-') === 0 || String(venueId).indexOf('imp-') === 0) {
+      table.updateById(venue.category, venueId, cloudPatch)
+      if (String(venueId).indexOf('imp-') === 0) venueInfo.removeDetail(venueId)
     } else {
       venueInfo.saveDetail(venueId, Object.assign({}, patch, { cloudSynced: false }))
     }
     if (!this._isVenueAddressMissing(address)) {
       await this._persistVenueAddress(venue, address, deferCloud)
     }
-    // 直接写入正式云端记录，不依赖本地 cloudSynced 队列
-    const cloudPatch = Object.assign({}, patch, {
-      latitude: point.latitude,
-      longitude: point.longitude
-    })
-    // 管理员详情「保存修改」：本地已落盘，立即返回上级页面，云端写入与拉取改为异步
+    // 管理员详情「保存修改」：本地立即生效，关闭详情返回上一级，云端异步写入
     if (deferCloud) {
       this._syncAdminVenueRecordAsync(venueId, venue.category, cloudPatch)
       this._formFromList = false
@@ -5626,14 +6104,6 @@ Page({
     const cloudFailed = !cloudRes || !cloudRes.ok
     if (cloudFailed) {
       console.warn('管理员正式记录云端写入失败：', cloudRes && cloudRes.msg)
-    }
-    cloudSync.markDirty()
-    await cloudSync.syncAll()
-    this._formFromList = false
-    this.setData({ showForm: false, supplementMode: false, hint: '' })
-    this._refreshList()
-    await this.openDetail(table.allVenues().find((v) => v.id === venueId) || venue, true)
-    if (cloudFailed) {
       wx.showModal({
         title: '本地已保存，云端写入失败',
         content: (cloudRes && cloudRes.msg) || '请确认 cloudfunctions/admin 已部署且已用管理员登录',
@@ -5641,6 +6111,12 @@ Page({
       })
       return false
     }
+    cloudSync.markDirty()
+    await cloudSync.syncAll()
+    this._formFromList = false
+    this.setData({ showForm: false, supplementMode: false, hint: '' })
+    this._refreshList()
+    await this.openDetail(table.allVenues().find((v) => v.id === venueId) || venue, true)
     wx.showToast({ title: '已保存并同步云端', icon: 'success' })
     return true
   },
@@ -5652,7 +6128,13 @@ Page({
       .then((res) => {
         if (!res || !res.ok) {
           console.warn('管理员正式记录云端写入失败：', res && res.msg)
-          wx.showToast({ title: '云端同步稍后重试', icon: 'none' })
+          wx.showToast({ title: '云端写入失败，本次修改未生效', icon: 'none' })
+          // 云端未写入时绝不能再拉取：否则旧数据会覆盖本地修改
+          return null
+        }
+        // 正式记录已写云端：先标记本地行已同步，避免下一轮 syncAll 反向推送 / 覆盖
+        if (String(venueId).indexOf('u-') === 0 || String(venueId).indexOf('imp-') === 0) {
+          table.markSynced(category, venueId)
         }
         cloudSync.markDirty()
         // syncAll 会拉取云端变化；onSynced 回调负责刷新列表 / 详情 / 缓存
@@ -5671,8 +6153,9 @@ Page({
     const detail = String(form.address || '').trim()
     const address = [location, detail].filter(Boolean).join(' · ')
     const desc = String(form.desc || '').trim()
-    if (!address && !desc && !form.voice && !form.video && !(form.images || []).length) {
-      wx.showToast({ title: '请至少补充地址或一项资料', icon: 'none' })
+    const phone = String(form.phone || '').trim()
+    if (!address && !phone && !desc && !form.voice && !form.video && !(form.images || []).length) {
+      wx.showToast({ title: '请至少补充地址、联系方式或一项资料', icon: 'none' })
       return
     }
     const profile = this._readProfile() || {}
@@ -5699,6 +6182,7 @@ Page({
       openEnd2: form.openEnd2 || '',
       openTime: this._openTimeText(form),
       address,
+      phone,
       desc,
       voice: form.voice || '',
       voiceDuration: Number(form.voiceDuration) || 0,
@@ -5729,6 +6213,12 @@ Page({
     this._stopMeetTimer()
     this._landmarkPickMode = false
     const form = this.data.form
+    // 游客 / 注册用户新增或补充资料：没有任何字段变化时直接返回，避免误按产生空记录
+    if (this._formSnapshot && !form.adminDetailEdit &&
+      this._formSignature(form) === this._formSnapshot) {
+      wx.showToast({ title: '没有检测到修改', icon: 'none' })
+      return
+    }
     // 搭子：未输入昵称时采用缺省昵称「游客 + 8 位随机数」
     const name =
       form.category === 'buddy' && !(form.name || '').trim()
@@ -5778,6 +6268,12 @@ Page({
     const openTimeError = this._validateOpenTime(form)
     if (openTimeError) {
       wx.showToast({ title: openTimeError, icon: 'none' })
+      return
+    }
+    // 场馆联系电话：选填，填写后按常规号码规则校验
+    const venuePhone = String(form.phone || '').trim()
+    if (form.category !== 'buddy' && venuePhone && !VENUE_PHONE_RE.test(venuePhone)) {
+      wx.showToast({ title: '联系电话格式不正确', icon: 'none' })
       return
     }
     // 详情「补充资料」：管理员直接更新正式数据，普通用户才进入待审核表
@@ -5838,6 +6334,7 @@ Page({
       table.allVenues().forEach((v) => {
         if (conflict) return
         if (v.category !== 'buddy') return
+        if (!this._sameSport(v)) return // 两小时间隔仅在同一运动项目内校验
         const sameUser =
           (v.name || '').trim() === name ||
           (!!profileNick && !this._isGuest() && (v.loginNick || '').trim() === profileNick)
@@ -5876,6 +6373,8 @@ Page({
         expireAt: isBuddy ? this._meetTs(form) + BUDDY_TTL : 0,
         gender: isBuddy ? form.gender || '' : '',
         subtitle: (form.subtitle || '').trim(),
+        // 场馆联系电话（搭子不使用该字段）
+        phone: isBuddy ? '' : String(form.phone || '').trim(),
         // 搭子：对搭子的要求 / 常去位置信息（所选球场场馆，或自定位置文本）
         desc: (form.desc || '').trim(),
         // 搭子：约定时间（2026年10月1日15时30分）
@@ -5884,6 +6383,8 @@ Page({
         // 搭子：约定时间时间戳（速览排序用）与关联的球场 / 场馆 id（用于统计该场地搭子数量）
         meetTs: isBuddy ? this._meetTs(form) : 0,
         locId: isBuddy ? form.locVenueId || '' : '',
+        // 搭子：按入口运动项目分类别记录（乒乓 / 羽毛球 / 定制关键词等）
+        sport: isBuddy ? this._currentSport() : '',
         // 地址：搭子取约定位置文本；球场 / 场馆 = 地图选点位置 + 详细地址说明
         address: isBuddy
           ? locationText
@@ -5975,6 +6476,7 @@ Page({
         meetAt: (form.meetDate || '') + ' ' + (form.meetTime || ''),
         meetTs: this._meetTs(form),
         locId: form.locVenueId || '',
+        sport: this._currentSport(),
         address: (form.locationText || '').trim(),
         voice: form.voice || '',
         voiceDuration: Number(form.voiceDuration) || 0,
@@ -6127,8 +6629,22 @@ Page({
           cloudSync.adminMarkExpired().catch(() => {})
         }
       }).catch(() => {})
-      // 仍在欢迎封面时：登录即进入小程序
-      if (!this._splashHidden) this._hideSplash()
+      // 仍在欢迎封面时：登录即进入小程序（_hideSplash 内部会触发后台 POI 同步）
+      if (!this._splashHidden) {
+        this._hideSplash()
+      } else {
+        // 已在主界面登录管理员：_hideSplash 会因幂等直接返回，必须在这里显式触发 POI 同步
+        console.log('[poi bg] 管理员已在主界面登录，显式触发同步')
+        const syncAfterLogin = () => this._backgroundSyncPoiForEntry(this.userLocation || this._centerPoint())
+        wx.getLocation({
+          type: 'gcj02',
+          success: (res) => {
+            this.userLocation = { latitude: res.latitude, longitude: res.longitude }
+            syncAfterLogin()
+          },
+          fail: syncAfterLogin
+        })
+      }
       wx.showToast({ title: '管理员已登录', icon: 'success' })
     } else {
       wx.showToast({ title: '账号或密码错误', icon: 'none' })
@@ -6495,6 +7011,7 @@ Page({
       const splitAddress = this._splitVenueAddressForForm(venue)
       adminVenueForm.locationText = splitAddress.locationText
       adminVenueForm.address = splitAddress.address
+      adminVenueForm.phone = venue.phone || ''
       adminVenueForm.desc = venue.desc || ''
       adminVenueForm.voice = venue.voice || ''
       adminVenueForm.voiceDuration = Number(venue.voiceDuration) || 0
@@ -6506,6 +7023,7 @@ Page({
       adminVenueForm.supplementVenueId = venue.id
       adminVenueForm.supplementVenueName = venue.name
       adminVenueForm.adminDetailEdit = true
+      this._adminFormSnapshot = this._adminFormSignature(adminVenueForm)
     }
     // 球场 / 场馆：详情页里的搭子列表（按约定时间先后，过期不计，只显示同城搭子）
     const now = Date.now()
@@ -6698,6 +7216,7 @@ Page({
     const addressMissing = this._isVenueAddressMissing(rawAddress) && !cachedAddress
     form.name = venue.name
     form.venueCode = venue.venueCode || ''
+    form.phone = venue.phone || ''
     // 把详情页已有的场馆数据回填到表单，避免保存时被默认值覆盖
     ;[
       'venueType', 'courtCount', 'hasFence', 'hasLight', 'hasCourt', 'hasNet',
@@ -6753,17 +7272,33 @@ Page({
   openInfoEditor() {
     const selected = this.data.selected
     if (!selected || selected.category === 'buddy') return
+    const infoForm = venueInfo.formOf(selected)
     this.setData({
       showInfoEdit: true,
-      infoForm: venueInfo.formOf(selected),
+      infoForm,
       voiceTip: false,
       mediaReview: false
     })
+    this._infoFormSnapshot = this._infoFormSignature(infoForm)
   },
 
   closeInfoEditor() {
     this._stopRecording()
+    this._infoFormSnapshot = null
     this.setData({ showInfoEdit: false, infoForm: null, voiceTip: false, mediaReview: false })
+  },
+
+  /** 资料编辑表单签名 */
+  _infoFormSignature(form) {
+    const fields = ['desc', 'voice', 'voiceDuration', 'images', 'video', 'videoThumb']
+    const value = {}
+    fields.forEach((key) => {
+      let v = form && form[key]
+      if (Array.isArray(v)) v = v.slice()
+      if (v == null) v = ''
+      value[key] = v
+    })
+    return JSON.stringify(value)
   },
 
   onInfoInput(e) {
@@ -6902,6 +7437,10 @@ Page({
   async saveInfoEdit() {
     const form = this.data.infoForm
     if (!form) return
+    if (this._infoFormSnapshot && this._infoFormSignature(form) === this._infoFormSnapshot) {
+      wx.showToast({ title: '没有检测到修改', icon: 'none' })
+      return
+    }
     const desc = String(form.desc || '').trim()
     if (!desc && !form.voice && !form.video && !(form.images || []).length) {
       wx.showToast({ title: '请填写描述或上传图片 / 音视频', icon: 'none' })
@@ -6910,6 +7449,7 @@ Page({
     const isAdmin = !!this.data.isAdmin || !!wx.getStorageSync(ADMIN_KEY)
     if (isAdmin) await this._saveAdminVenueInfo(form)
     else await this._submitInfoSupplement(form)
+    this._infoFormSnapshot = null
   },
 
   /** 管理员保存：直接写入正式覆盖数据与运行时记录，不经过待审核表单 */
@@ -6924,9 +7464,11 @@ Page({
       video: form.video || '',
       videoThumb: form.videoThumb || ''
     }
-    venueInfo.saveDetail(venue.id, patch)
-    if (venue.userAdded && String(venue.id).indexOf('u-') === 0) {
+    if (String(venue.id).indexOf('u-') === 0 || String(venue.id).indexOf('imp-') === 0) {
       table.updateById(venue.category, venue.id, patch)
+      if (String(venue.id).indexOf('imp-') === 0) venueInfo.removeDetail(venue.id)
+    } else {
+      venueInfo.saveDetail(venue.id, patch)
     }
     cloudSync.markDirty()
     cloudSync.syncAll().catch(() => {})
@@ -6949,6 +7491,7 @@ Page({
       user: String(profile.nickname || '').trim() || '游客',
       desc: String(form.desc || '').trim(),
       address: String(venue.address || '').trim(),
+      phone: String(form.phone || '').trim(),
       voice: form.voice || '',
       voiceDuration: Number(form.voiceDuration) || 0,
       images: (form.images || []).slice(),
@@ -7026,17 +7569,20 @@ Page({
       video: item.video || '',
       videoThumb: item.videoThumb || ''
     }
-    // 地址补充才覆盖地址；只补描述 / 音视频时保留原地址
+    // 地址 / 联系方式补充才覆盖对应字段；未补充时保留原值
     if (item.address) patch.address = String(item.address).trim()
+    if (item.phone) patch.phone = String(item.phone).trim()
     // 审核通过时把补充表里的场地特征字符串写回正式覆盖
     const venueCode = item.venueCode || (item.venueType ? table.encodeVenueCode(item) : '')
     if (venueCode) {
       const decoded = table.decodeVenueCode(venueCode, Object.assign({}, venue || {}, item))
       if (decoded) Object.assign(patch, decoded, { venueCode })
     }
-    venueInfo.saveDetail(item.venueId, patch)
-    if (venue && venue.userAdded && String(venue.id).indexOf('u-') === 0) {
-      table.updateById(venue.category, venue.id, patch)
+    if (String(item.venueId).indexOf('u-') === 0 || String(item.venueId).indexOf('imp-') === 0) {
+      table.updateById((venue && venue.category) || item.category, item.venueId, patch)
+      if (String(item.venueId).indexOf('imp-') === 0) venueInfo.removeDetail(item.venueId)
+    } else {
+      venueInfo.saveDetail(item.venueId, patch)
     }
     venueInfo.updateSupplement(item.id, {
       status: 'approved',

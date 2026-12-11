@@ -16,6 +16,8 @@ const REGISTER_ENTER_MAP_KEY = 'register_enter_map'
 const NICK_MIN = 2
 /** 昵称最多字符数 */
 const NICK_MAX = 16
+/** 常规电话号码：手机号（含 +86）/ 座机（含区号、可选分机） */
+const PHONE_RE = /^(?:(?:\+?86[\s-]?)?1[3-9]\d{9}|0\d{2,3}[\s-]?\d{7,8}(?:[\s-]?\d{1,6})?)$/
 const cloudSync = require('../../utils/cloud')
 
 /** 欢迎页运动卡片带入注册页的项目色（与欢迎页图标底块一致） */
@@ -38,6 +40,9 @@ Page({
     gender: '',
     intro: '',
     contact: '',
+    phone: '',
+    wechat: '',
+    phoneTip: '',
     isNew: true,
     nickTip: '',
     // 从欢迎页卡片进入时携带的项目（展示在页首横幅）
@@ -80,12 +85,16 @@ Page({
     const profile = this._readProfile()
     // 游客身份进入注册：昵称留空（游客昵称不能作为注册昵称，避免提示「不能用游客开头」）
     if (profile && /^游客/.test((profile.nickname || '').trim())) {
+      const split = this._splitContact(profile.contact)
       this.setData({
         nickname: '',
         avatar: profile.avatar || '/assets/avatar-secret.png',
         gender: profile.gender || '',
         intro: profile.intro || '',
         contact: profile.contact || '',
+        phone: profile.phone || split.phone,
+        wechat: profile.wechat || split.wechat,
+        phoneTip: '',
         isNew: true,
         nickTip: ''
       })
@@ -144,8 +153,64 @@ Page({
     this.setData({ intro: e.detail.value })
   },
 
+  /** 旧 contact 文本拆分为电话 / 微信，兼容历史资料 */
+  _splitContact(contact) {
+    const raw = String(contact || '').trim()
+    if (!raw) return { phone: '', wechat: '' }
+    const m = raw.match(/(?:(?:\+?86[\s-]?)?1[3-9]\d{9}|0\d{2,3}[\s-]?\d{7,8}(?:[\s-]?\d{1,6})?)/)
+    if (m) {
+      const phone = m[0]
+      const wechat = raw
+        .replace(phone, '')
+        .replace(/(电话|微信)\s*[:：]?/g, '')
+        .replace(/^[\s,，;；]+|[\s,，;；]+$/g, '')
+        .trim()
+      return { phone, wechat }
+    }
+    return { phone: '', wechat: raw.replace(/^微信\s*[:：]?/, '').trim() }
+  },
+
+  /** 电话格式校验：空值视为选填，非空必须匹配常规号码规则 */
+  _checkPhone(phone) {
+    const value = String(phone || '').trim()
+    if (!value) return ''
+    return PHONE_RE.test(value) ? '' : '电话格式不正确，请输入手机号或座机号码'
+  },
+
+  /** 合并联系方式，供登录框 / 我的详情页统一显示 */
+  _joinContact(phone, wechat) {
+    const parts = []
+    if (String(phone || '').trim()) parts.push('电话：' + String(phone).trim())
+    if (String(wechat || '').trim()) parts.push('微信：' + String(wechat).trim())
+    return parts.join('  ')
+  },
+
+  onPhone(e) {
+    const phone = e.detail.value || ''
+    this.setData({
+      phone,
+      phoneTip: this._checkPhone(phone),
+      contact: this._joinContact(phone, this.data.wechat)
+    })
+  },
+
+  onWechat(e) {
+    const wechat = e.detail.value || ''
+    this.setData({
+      wechat,
+      contact: this._joinContact(this.data.phone, wechat)
+    })
+  },
+
   onContact(e) {
-    this.setData({ contact: e.detail.value || '' })
+    const contact = e.detail.value || ''
+    const split = this._splitContact(contact)
+    this.setData({
+      contact,
+      phone: split.phone,
+      wechat: split.wechat,
+      phoneTip: this._checkPhone(split.phone)
+    })
   },
 
   /** 选择内置头像（男 / 女 / 神秘），同时决定地图人物 logo 的性别 */
@@ -206,12 +271,22 @@ Page({
       wx.showToast({ title: tip, icon: 'none' })
       return
     }
+    const phone = (this.data.phone || '').trim()
+    const phoneTip = this._checkPhone(phone)
+    if (phoneTip) {
+      this.setData({ phoneTip })
+      wx.showToast({ title: phoneTip, icon: 'none' })
+      return
+    }
+    const wechat = (this.data.wechat || '').trim()
     const profile = {
       nickname,
       avatar: this.data.avatar || '/assets/avatar-secret.png',
       gender: this.data.gender || '',
       intro: (this.data.intro || '').trim(),
-      contact: (this.data.contact || '').trim(),
+      phone,
+      wechat,
+      contact: this._joinContact(phone, wechat),
       updatedAt: Date.now()
     }
     this._doSave(profile)
