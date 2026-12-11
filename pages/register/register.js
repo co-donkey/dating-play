@@ -26,7 +26,7 @@ const SPORT_COLORS = {
   羽毛球: '#5FB6FF',
   骑行: '#B7ED3F',
   郊游: '#FFC24D',
-  登山: '#B79CFF',
+  跳舞: '#F472B6',
   游泳: '#4FE0C0',
   撸铁: '#FF6FA5',
   定制: '#C9FF4F'

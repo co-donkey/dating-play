@@ -482,7 +482,7 @@ module.exports.firstLevel = firstLevel
   </view>
 
   <!-- 描述页面：添加免费场地 / 添加收费场馆 / 等搭子来 -->
-  <view class="panel add-panel {{form.title === '邀请搭子' ? 'add-panel-buddy' : ''}}" wx:if="{{showForm}}">
+  <view class="panel add-panel {{form.title === '邀请搭子' || form.title === '结伴运动' ? 'add-panel-buddy' : ''}}" wx:if="{{showForm}}">
     <view class="panel-handle"></view>
     <view class="add-head">
       <text class="add-title">{{form.title}}</text>
@@ -664,24 +664,26 @@ module.exports.firstLevel = firstLevel
       <!-- 约定位置（搭子）：单独一行 + 三个按钮；选择内容追加在「约定位置」后面 -->
       <view class="field loc-field" wx:if="{{form.category === 'buddy'}}">
         <view class="loc-head">
-          <text class="field-label loc-head-label">约定位置</text>
+          <text class="field-label loc-head-label">{{form.companion ? '出发地点' : '约定位置'}}</text>
           <!-- 从场馆详情进入：约定位置固定显示该场馆名称 -->
           <text wx:if="{{form.locLockedToVenue}}" class="loc-head-value">{{form.locDisplayName || form.locationText}}</text>
           <!-- 已选球场 / 场馆：显示所选场地名称（与二级表单列表一致） -->
           <text wx:elif="{{form.locMode !== 'custom' && locIndex >= 0}}" class="loc-head-value">{{locOptions[locIndex].displayName || locOptions[locIndex].name}}</text>
           <!-- 自定位置：显示地图当前位置信息 -->
           <text wx:elif="{{form.locMode === 'custom' && form.locationText}}" class="loc-head-value">{{form.locationText}}</text>
-          <!-- 尚未选择：100 米内无球场 / 场馆时留空提示 -->
-          <text wx:else class="loc-head-value loc-head-ph">请选择球场/场馆/地图选点</text>
+          <!-- 尚未选择：结伴运动只提示地图选点 -->
+          <text wx:else class="loc-head-value loc-head-ph">{{form.companion ? '请选择出发地点（地图选点）' : '请选择球场/场馆/地图选点'}}</text>
         </view>
 
         <view class="loc-btn-row" wx:if="{{!form.locLockedToVenue}}">
           <view
+            wx:if="{{!form.companion}}"
             class="loc-btn {{form.locMode === 'court' ? 'active' : ''}}"
             data-mode="court"
             bindtap="onLocMode"
           >免费球场</view>
           <view
+            wx:if="{{!form.companion}}"
             class="loc-btn {{form.locMode === 'venue' ? 'active' : ''}}"
             data-mode="venue"
             bindtap="onLocMode"
@@ -708,7 +710,7 @@ module.exports.firstLevel = firstLevel
 
         <!-- 约定时间：两个按钮，点第一个打开日历选日期、点第二个选时刻；可选日期最远为三个月后 -->
         <view class="meet-row">
-          <text class="loc-custom-label">约定时间</text>
+          <text class="loc-custom-label">{{form.companion ? '出发时间' : '约定时间'}}</text>
           <view class="meet-btns">
             <picker mode="date" value="{{form.meetDate}}" start="{{form.meetDateStart}}" end="{{form.meetDateEnd}}" bindchange="onMeetDateChange">
               <view class="meet-btn">{{form.meetDateText}}</view>
@@ -1500,39 +1502,6 @@ module.exports.firstLevel = firstLevel
       </view>
       <!-- 管理员：分组菜单（常规布局） -->
       <block wx:if="{{isAdmin}}">
-        <!-- 更新场馆 POI：关键词列表 + 自定义关键词 + 异步更新 -->
-        <block wx:if="{{showPoiUpdate}}">
-          <view class="admin-menu-group">
-            <view class="admin-user-head">
-              <text class="admin-user-count">更新场馆 POI</text>
-              <text class="admin-user-del-all" bindtap="closePoiUpdate">返回</text>
-            </view>
-            <view class="poi-update-body">
-              <text class="poi-update-label">选择关键词</text>
-              <view class="poi-keyword-list">
-                <view
-                  class="poi-keyword-item {{poiUpdateIndex === index ? 'active' : ''}}"
-                  wx:for="{{poiUpdateNames}}"
-                  wx:key="*this"
-                  data-index="{{index}}"
-                  bindtap="onPoiUpdatePick"
-                >{{item}}</view>
-              </view>
-              <view wx:if="{{poiUpdateNames[poiUpdateIndex] === '自定义关键词'}}" class="poi-update-custom">
-                <text class="poi-update-label">自定义关键词</text>
-                <input
-                  class="admin-input"
-                  placeholder="请输入关键词，如：瑜伽"
-                  value="{{poiUpdateKeyword}}"
-                  bindinput="onPoiUpdateKeywordInput"
-                />
-              </view>
-              <text class="poi-update-tip">更新时会调用腾讯位置服务检索同城 POI，并与云端已有数据逐条比对；只写入新增或发生变化的记录。</text>
-              <view class="btn primary poi-update-btn" bindtap="confirmPoiUpdate">{{poiUpdating ? '正在更新…' : '更新'}}</view>
-              <text wx:if="{{poiUpdateResult}}" class="poi-update-result">{{poiUpdateResult}}</text>
-            </view>
-          </view>
-        </block>
         <!-- 场馆信息审核：普通用户补充的描述 / 音视频 -->
         <block wx:if="{{showReview}}">
           <view class="admin-menu-group">
@@ -1914,6 +1883,45 @@ module.exports.firstLevel = firstLevel
         </view>
         <view wx:if="{{!poiOptions.length}}" class="loc-sheet-empty">附近暂无可选地点</view>
       </scroll-view>
+    </view>
+  </view>
+
+  <!-- 管理员：更新场地 POI 浮动窗口（覆盖在当前页面之上） -->
+  <view wx:if="{{showPoiUpdate}}" class="poi-update-mask" catchtap="closePoiUpdate">
+    <view class="poi-update-panel" catchtap="onPoiUpdateStop">
+      <view class="poi-update-head">
+        <text class="poi-update-title">更新场地 POI</text>
+        <text class="poi-update-close" catchtap="closePoiUpdate">×</text>
+      </view>
+      <scroll-view class="poi-update-scroll" scroll-y>
+        <view class="poi-update-body">
+          <text class="poi-update-label">选择关键词</text>
+          <view class="poi-keyword-list">
+            <view
+              class="poi-keyword-item {{poiUpdateIndex === index ? 'active' : ''}}"
+              wx:for="{{poiUpdateNames}}"
+              wx:key="*this"
+              data-index="{{index}}"
+              catchtap="onPoiUpdatePick"
+            >{{item}}</view>
+          </view>
+          <view wx:if="{{poiUpdateNames[poiUpdateIndex] === '自定义关键词'}}" class="poi-update-custom">
+            <text class="poi-update-label">自定义关键词</text>
+            <input
+              class="admin-input"
+              placeholder="请输入关键词，如：瑜伽"
+              value="{{poiUpdateKeyword}}"
+              bindinput="onPoiUpdateKeywordInput"
+            />
+          </view>
+          <text class="poi-update-tip">更新时会调用腾讯位置服务检索同城 POI，并与云端已有数据逐条比对；只写入新增或发生变化的记录。</text>
+          <text wx:if="{{poiUpdateResult}}" class="poi-update-result">{{poiUpdateResult}}</text>
+        </view>
+      </scroll-view>
+      <view class="poi-update-actions">
+        <view class="poi-update-cancel" catchtap="closePoiUpdate">取消</view>
+        <view class="btn primary poi-update-btn" catchtap="confirmPoiUpdate">{{poiUpdating ? '正在更新…' : '更新'}}</view>
+      </view>
     </view>
   </view>
 </view>

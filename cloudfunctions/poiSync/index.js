@@ -16,7 +16,8 @@ const COLLECTIONS = [
   'fit',
   'health',
   'KTV',
-  'dance',
+  'bar',
+  'park',
   'custom'
 ]
 const META_COLLECTION = 'poi_meta'
@@ -62,6 +63,8 @@ function normalizePoi(row, now, collection) {
     businessHours: String(row.businessHours || '').trim(),
     category: recordCategory,
     poiCategory: String(row.category || '').trim(),
+    keyword: String(row.keyword || '').trim(),
+    collection: String(collection || '').trim(),
     fetchLat: Number(row.fetchLat) || 0,
     fetchLng: Number(row.fetchLng) || 0,
     fetchedAt: Number(row.fetchedAt) || now,

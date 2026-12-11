@@ -55,11 +55,11 @@ page {
   opacity: 0.6;
 }
 
-/* 重新定位按钮浮放在地图右上角（半透明） */
+/* 重新定位按钮浮放在地图右上角（主程序三道杠占据最右上角，定位按钮左移避让） */
 .map-locate {
   position: absolute;
   top: 20rpx;
-  right: 24rpx;
+  right: 132rpx;
   z-index: 20;
   opacity: 0.6;
   box-shadow: 0 4rpx 14rpx rgba(15, 23, 42, 0.12);
@@ -330,6 +330,33 @@ page {
   font-size: 24rpx;
   color: #0f172a;
   box-sizing: border-box;
+}
+
+/* 邀请搭子 / 结伴运动：媒体按钮放进「搭子期望」编辑框底部，编辑框整体加高 */
+.desc-block {
+  position: relative;
+}
+
+.desc-block-buddy .field {
+  margin-bottom: 0;
+}
+
+.desc-block-buddy .field-textarea {
+  height: 250rpx;
+  padding-bottom: 108rpx;
+}
+
+.desc-block-buddy .media-field {
+  position: absolute;
+  left: 5em;
+  right: 0;
+  bottom: 14rpx;
+  z-index: 2;
+  margin-bottom: 0;
+}
+
+.desc-block-buddy .media-row {
+  margin: 0 14rpx;
 }
 
 .pos-row {
@@ -2177,6 +2204,133 @@ page {
   line-height: 1.5;
 }
 
+/* ---------------- 主程序右上角运动导航 ---------------- */
+.app-nav-mask {
+  position: fixed;
+  left: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 880;
+  background: rgba(15, 23, 42, 0.28);
+}
+
+.app-nav-wrap {
+  position: fixed;
+  right: 24rpx;
+  top: 18rpx;
+  z-index: 900;
+}
+
+.app-nav-btn {
+  width: 84rpx;
+  height: 84rpx;
+  margin-left: auto;
+  border-radius: 24rpx;
+  background: rgba(13, 20, 17, 0.55);
+  border: 1rpx solid rgba(255, 255, 255, 0.22);
+  box-shadow: 0 10rpx 24rpx rgba(15, 23, 42, 0.18);
+  backdrop-filter: blur(8rpx);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+.app-nav-btn:active {
+  background: rgba(13, 20, 17, 0.72);
+}
+
+.app-nav-btn .nav-line {
+  background: rgba(255, 255, 255, 0.9);
+}
+
+.app-nav-menu {
+  width: 420rpx;
+  margin-top: 16rpx;
+  padding: 18rpx;
+  box-sizing: border-box;
+  border-radius: 24rpx;
+  background: rgba(255, 255, 255, 0.88);
+  border: 1rpx solid rgba(255, 255, 255, 0.55);
+  box-shadow: 0 20rpx 60rpx rgba(15, 23, 42, 0.2);
+  backdrop-filter: blur(12rpx);
+}
+
+.app-nav-title {
+  padding: 4rpx 8rpx 14rpx;
+  font-size: 24rpx;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.app-nav-list {
+  max-height: 60vh;
+}
+
+.app-nav-item {
+  display: flex;
+  align-items: center;
+  padding: 12rpx 10rpx;
+  border-radius: 16rpx;
+}
+
+.app-nav-item.active {
+  background: #ecfdf5;
+  box-shadow: inset 0 0 0 2rpx #c9ff4f;
+}
+
+.app-nav-item.active .app-nav-name {
+  color: #0f172a;
+  font-weight: 700;
+}
+
+.app-nav-item.active .app-nav-tile {
+  box-shadow: 0 0 0 4rpx rgba(201, 255, 79, 0.65);
+}
+
+.app-nav-tile {
+  flex-shrink: 0;
+  width: 58rpx;
+  height: 58rpx;
+  border-radius: 16rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 28rpx;
+  font-weight: 700;
+}
+
+.app-nav-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  margin-left: 16rpx;
+}
+
+.app-nav-name {
+  font-size: 26rpx;
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.app-nav-meta {
+  margin-top: 2rpx;
+  font-size: 21rpx;
+  color: #94a3b8;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.app-nav-arrow {
+  flex-shrink: 0;
+  margin-left: 10rpx;
+  color: #cbd5e1;
+  font-size: 34rpx;
+}
+
 /* ---------------- 欢迎封面 ---------------- */
 /* 设计系统：晨光球场（奶油纸感 + 荧光绿高亮 + 白色浮卡）
    结构：城市选择条 / 品牌 + 主张 / 8 张运动搭子卡片 / 底部社交证明 */
@@ -2945,7 +3099,7 @@ page {
 .list-panel.theme-buddy .buddy-table {
   border: none;
   border-radius: 0;
-  background: #2490e9;
+  background: #96c4eb;
   box-shadow: none;
   overflow: visible;
 }
@@ -3165,8 +3319,90 @@ page {
   color: #dc2626;
 }
 
+/* 管理员：更新场地 POI 浮动窗口 */
+.poi-update-mask {
+  position: fixed;
+  left: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 1400;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 40rpx;
+  box-sizing: border-box;
+  background: rgba(15, 23, 42, 0.55);
+}
+
+.poi-update-panel {
+  width: 100%;
+  max-width: 680rpx;
+  max-height: 78vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 24rpx;
+  background: #ffffff;
+  box-shadow: 0 24rpx 80rpx rgba(15, 23, 42, 0.28);
+}
+
+.poi-update-head {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 28rpx 30rpx 20rpx;
+  border-bottom: 1rpx solid #eef2f6;
+}
+
+.poi-update-title {
+  font-size: 32rpx;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.poi-update-close {
+  width: 48rpx;
+  height: 48rpx;
+  line-height: 44rpx;
+  text-align: center;
+  border-radius: 50%;
+  background: #f1f5f9;
+  color: #64748b;
+  font-size: 34rpx;
+}
+
+.poi-update-scroll {
+  flex: 1;
+  min-height: 0;
+}
+
+.poi-update-actions {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 18rpx;
+  padding: 20rpx 30rpx calc(24rpx + env(safe-area-inset-bottom) / 4);
+  border-top: 1rpx solid #eef2f6;
+  background: #ffffff;
+}
+
+.poi-update-cancel {
+  flex-shrink: 0;
+  padding: 20rpx 34rpx;
+  border-radius: 14rpx;
+  background: #f1f5f9;
+  color: #475569;
+  font-size: 26rpx;
+}
+
+.poi-update-actions .poi-update-btn {
+  flex: 1;
+}
+
 .poi-update-body {
-  padding: 24rpx 30rpx 30rpx;
+  padding: 24rpx 30rpx 8rpx;
 }
 
 .poi-update-label {

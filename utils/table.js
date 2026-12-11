@@ -117,7 +117,8 @@ function toVenue(row) {
     price,
     gender: row.gender || '',
     name: row.name,
-    subtitle: row.subtitle || '我添加的' + labelOf(row.category),
+    // 运动场馆列表不显示「我添加的运动场馆」默认副标题
+    subtitle: row.subtitle || (row.category === 'training' ? '' : '我添加的' + labelOf(row.category)),
     desc: row.desc || '暂未填写描述',
     address: row.address || '未填写地址',
     latitude: lat,

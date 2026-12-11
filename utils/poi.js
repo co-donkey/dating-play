@@ -124,6 +124,7 @@ function searchPois(keyword, city, opts) {
             seen[dedupeKey] = true
             all.push({
               id: _poiId(name, address, location.lat, location.lng),
+              keyword: kw,
               name,
               address,
               latitude: Number(location.lat),
