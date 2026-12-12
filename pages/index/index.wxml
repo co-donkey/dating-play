@@ -203,6 +203,35 @@ module.exports.firstLevel = firstLevel
     </view>
   </view>
 
+  <!-- 主程序右上角运动导航：点击三道杠直接切换欢迎页运动卡片对应页面 -->
+  <view class="app-nav-mask" wx:if="{{!showSplash && showAppNavMenu}}" bindtap="closeAppNavMenu"></view>
+  <view wx:if="{{!showSplash}}" class="app-nav-wrap" catchtap="onAppNavStop">
+    <view class="app-nav-btn" catchtap="toggleAppNavMenu">
+      <view class="nav-line"></view>
+      <view class="nav-line"></view>
+      <view class="nav-line"></view>
+    </view>
+    <view class="app-nav-menu" wx:if="{{showAppNavMenu}}">
+      <view class="app-nav-title">切换运动</view>
+      <scroll-view class="app-nav-list" scroll-y>
+        <view
+          wx:for="{{sportCards}}"
+          wx:key="name"
+          class="app-nav-item {{activeSportName === item.name ? 'active' : ''}}"
+          data-name="{{item.name}}"
+          catchtap="onAppNavSportTap"
+        >
+          <view class="app-nav-tile" style="background: {{item.color}}; color: {{item.ink}}">{{item.logo}}</view>
+          <view class="app-nav-copy">
+            <text class="app-nav-name">{{item.name}}</text>
+            <text class="app-nav-meta">{{item.meta}}</text>
+          </view>
+          <text class="app-nav-arrow">›</text>
+        </view>
+      </scroll-view>
+    </view>
+  </view>
+
   <!-- 顶部工具栏 -->
   <view class="toolbar">
     <!-- 标题只在第一级列表页显示：详情 / 表单 / 速览 / 消息等子页面一律隐藏 -->

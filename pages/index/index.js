@@ -1340,7 +1340,8 @@ Page({
         mediaReview: false,
         selected: null,
         route: null,
-        showList: true
+        showList: true,
+        listSearchText: ''
       })
       this._enterSportTarget(sportName)
       this._sportLocked = false
