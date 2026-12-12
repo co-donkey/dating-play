@@ -519,12 +519,21 @@ Page({
    // this._startSplash()
   },
 
-  /** 底部菜单数据：非乒乓运动卡片入口隐藏「免费球场」，第四项标签随管理员态变化 */
+  /** 第三项 tab 的运动标题：乒乓等搭子入口也要改；郊游 / 骑行无场馆数据，保持「运动场馆」 */
+  _sportTabLabel() {
+    const name = String(this._entrySport || '').trim()
+    if (!name || isCompanionSport(name)) return ''
+    const cfg = poiConfigOf(name)
+    return cfg ? String(cfg.label || '').trim() : ''
+  },
+
+  /** 底部菜单数据：非乒乓运动卡片入口隐藏「免费球场」，第三项按运动关键词显示，第四项标签随管理员态变化 */
   _tabsData(isAdmin) {
     const admin = typeof isAdmin === 'boolean' ? isAdmin : !!(this.data && this.data.isAdmin)
-    const base = this._sportPoiCfg
-      ? TABS.filter((t) => t.key !== 'free')
-      : TABS
+    const sportLabel = this._sportTabLabel()
+    const base = (this._sportPoiCfg ? TABS.filter((t) => t.key !== 'free') : TABS).map((t) =>
+      t.key === 'training' && sportLabel ? Object.assign({}, t, { label: sportLabel }) : t
+    )
     return base.concat([
       { key: 'me', label: admin ? '管理员' : '我', color: '#0f172a' }
     ])
@@ -883,6 +892,7 @@ Page({
     this._sportPoiVenues = []
     table.setSportVenues([])
     const patch = { tabs: this._tabsData(this.data.isAdmin), sportMode: !!cfg }
+    if (cfg && this.data.activeTab === 'training') patch.activeLabel = cfg.label
     Object.assign(this.data, patch)
     this.setData(patch)
     if (cfg) this._loadSportPoiVenues()
@@ -1023,7 +1033,13 @@ Page({
     const openBuddyStat = !!this._registerOpenBuddyStat
     const registerSport = this._registerSport || ''
     const showMain = !!this._registerShowMain
-    if (registerSport) this._entrySport = registerSport
+    if (registerSport) {
+      this._entrySport = registerSport
+      this.setData({
+        tabs: this._tabsData(this.data.isAdmin),
+        activeSportName: this._navActiveSport()
+      })
+    }
     this._registerTargetTab = ''
     this._registerOpenBuddyStat = false
     this._registerSport = ''
@@ -1067,6 +1083,10 @@ Page({
   _enterSportTarget(name) {
     this._sportLocked = false
     this._entrySport = name
+    this.setData({
+      tabs: this._tabsData(this.data.isAdmin),
+      activeSportName: this._navActiveSport()
+    })
     if (isBuddySport(name)) {
       this._clearSportMode()
       this.applyTab('buddy', { fit: true })
@@ -1776,7 +1796,8 @@ Page({
   /* ---------------- 数据 & 标记 ---------------- */
 
   applyTab(key, opt) {
-    const tab = TABS.find((t) => t.key === key) || TABS[0]
+    const tabs = this._tabsData(this.data.isAdmin)
+    const tab = tabs.find((t) => t.key === key) || tabs[0]
 
     this.selectedVenue = null
     this.routeDest = null
@@ -4333,13 +4354,26 @@ Page({
     const realPrice = price || priceOfCategory(category)
     const companion = category === 'buddy' && isCompanionSport(this._entrySport)
     const labels = labelOfForm(category, realPrice, companion)
+    let formTitle = labels.title
+    let categoryLabel = tab.label
+    if (category !== 'buddy') {
+      const parentLabel = category === 'training'
+        ? (this._sportTabLabel() || String(this.data.activeLabel || '').trim())
+        : (this.data.activeTab === category ? String(this.data.activeLabel || '').trim() : '')
+      if (parentLabel) {
+        formTitle = '添加' + parentLabel
+        categoryLabel = parentLabel
+      }
+    }
+    const venueLabel = this._sportTabLabel() || '运动场馆'
     const profile = this._readProfile()
     const form = Object.assign(
       {
         category: tab.key,
-        categoryLabel: tab.label,
+        categoryLabel,
+        venueLabel,
         price: realPrice,
-        title: labels.title,
+        title: formTitle,
         labels,
         companion,
         name: profile ? profile.nickname : '',
@@ -4371,9 +4405,10 @@ Page({
       draft || {},
       {
         category: tab.key,
-        categoryLabel: tab.label,
+        categoryLabel,
+        venueLabel,
         price: realPrice,
-        title: labels.title,
+        title: formTitle,
         labels,
         companion,
         gender: draft && draft.gender ? draft.gender : profile ? profile.gender || '' : '',
@@ -5191,26 +5226,42 @@ Page({
     const form = this.data.form
     if (!form || form.locLockedToVenue) return
     const detail = e && e.detail ? e.detail : e || {}
-    // 点击地图传入坐标；点按钮则取当前地图显示中心
-    const point =
-      detail.latitude != null
-        ? { latitude: Number(detail.latitude), longitude: Number(detail.longitude) }
-        : this._centerPoint()
-    if (!point || !isFinite(Number(point.latitude)) || !isFinite(Number(point.longitude))) return
 
-    const apply = (focusScale) => this._applyBuddyLongPressPoi(point, focusScale)
-    // 先取当前缩放：小于 16 放大到 16；否则保持视野不变，直接取该点 POI
-    if (!this.mapCtx || typeof this.mapCtx.getScale !== 'function') {
-      apply(DETAIL_SCALE)
+    // 地图长按事件：沿用原逻辑，直接取长按点 POI
+    if (detail.latitude != null && detail.longitude != null) {
+      const point = { latitude: Number(detail.latitude), longitude: Number(detail.longitude) }
+      if (!isFinite(point.latitude) || !isFinite(point.longitude)) return
+      const apply = (focusScale) => this._applyBuddyLongPressPoi(point, focusScale)
+      if (!this.mapCtx || typeof this.mapCtx.getScale !== 'function') {
+        apply(DETAIL_SCALE)
+        return
+      }
+      this.mapCtx.getScale({
+        success: (res) => {
+          const current = Number(res && res.scale) || 0
+          apply(current < 16 ? 16 : 0)
+        },
+        fail: () => apply(DETAIL_SCALE)
+      })
       return
     }
-    this.mapCtx.getScale({
-      success: (res) => {
-        const current = Number(res && res.scale) || 0
-        apply(current < 16 ? 16 : 0)
+
+    // 「地图选点」按钮：打开微信原生地图选点窗口；取消则停留在表单
+    const start = form.latitude && form.longitude
+      ? { latitude: Number(form.latitude), longitude: Number(form.longitude) }
+      : this._centerPoint()
+    if (!start || !isFinite(Number(start.latitude)) || !isFinite(Number(start.longitude))) return
+    this._openNativeLocationChoice(
+      start,
+      (point, poi) => {
+        this._applyBuddyLongPressPoi(point, DETAIL_SCALE)
+        const text = String((poi && (poi.name || poi.address)) || '').trim()
+        if (text) this.setData({ 'form.locationText': text, 'form.locPicked': true })
+        this._syncMarkers()
       },
-      fail: () => apply(DETAIL_SCALE)
-    })
+      () => {},
+      'chooseLandmark wx.chooseLocation'
+    )
   },
 
   /**
@@ -6406,6 +6457,21 @@ Page({
     wx.showToast({ title: '已提交，等待管理员审核', icon: 'success' })
   },
 
+  /** 新增场地前：在半径范围内查找同类场馆（排除历史 / 已隐藏 / 当前编辑记录） */
+  _findVenueNear(point, category, radius, excludeId) {
+    let found = null
+    const hidden = this._venueHidden()
+    table.allVenues().forEach((v) => {
+      if (found || !v) return
+      if (v.category !== category) return
+      if (v.isHistory || hidden[v.id]) return
+      if (excludeId && v.id === excludeId) return
+      if (!v.latitude || !v.longitude) return
+      if (metersBetween(point, v) <= radius) found = v
+    })
+    return found
+  },
+
   /** 保存到对应的数据表格（data/table-*.js 的 storageKey）；搭子校验基于本地数据，云端同步在保存后异步进行 */
   async saveForm() {
     this._stopRecording()
@@ -6490,6 +6556,33 @@ Page({
     const city = matchCity(point)
     const price = form.price || priceOfCategory(form.category)
     const isBuddy = form.category === 'buddy'
+
+    // 新增球场 / 场馆：20 米内已有同类场馆时先确认；取消则直接退出添加页
+    if (!isBuddy) {
+      const near = this._findVenueNear(point, form.category, 20, form.id || form.supplementVenueId || '')
+      if (near) {
+        const confirmed = await new Promise((resolve) => {
+          wx.showModal({
+            title: '附近已有场馆',
+            content: '该地址 20 米内已有「' + (near.name || '场馆') + '」，仍要保存吗？',
+            confirmText: '确定保存',
+            cancelText: '退出添加',
+            success: (r) => resolve(!!(r && r.confirm)),
+            fail: () => resolve(false)
+          })
+        })
+        if (!confirmed) {
+          this.setData({
+            showForm: false,
+            showLocSheet: false,
+            showPoiSheet: false,
+            formNearbyRadius: 0,
+            hint: ''
+          })
+          return
+        }
+      }
+    }
 
     // 搭子：约定时间不能早于当前时间，也不能超过三个月后
     if (isBuddy) {

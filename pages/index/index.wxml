@@ -5,6 +5,16 @@ function firstLevel(showList, selected, route, showForm, showMenu, buddyPeek, sh
   return !!(showList && !selected && !route && !showForm && !showMenu && !buddyPeek && !showProfile && !showMsgPanel && !showInbox && !showGuestTip && !showAdminLogin)
 }
 module.exports.firstLevel = firstLevel
+function locText(form, locOptions, locIndex) {
+  if (!form) return ''
+  if (form.locLockedToVenue) return form.locDisplayName || form.locationText || ''
+  if (form.locMode !== 'custom' && locIndex >= 0 && locOptions && locOptions[locIndex]) {
+    return locOptions[locIndex].displayName || locOptions[locIndex].name || ''
+  }
+  if (form.locMode === 'custom' && form.locationText) return form.locationText
+  return ''
+}
+module.exports.locText = locText
 </wxs>
 <view class="page">
 
@@ -205,7 +215,7 @@ module.exports.firstLevel = firstLevel
 
   <!-- 主程序右上角运动导航：点击三道杠直接切换欢迎页运动卡片对应页面 -->
   <view class="app-nav-mask" wx:if="{{!showSplash && showAppNavMenu}}" bindtap="closeAppNavMenu"></view>
-  <view wx:if="{{!showSplash}}" class="app-nav-wrap" catchtap="onAppNavStop">
+  <view wx:if="{{!showSplash}}" class="app-nav-wrap"  catchtap="onAppNavStop">
     <view class="app-nav-btn" catchtap="toggleAppNavMenu">
       <view class="nav-line"></view>
       <view class="nav-line"></view>
@@ -475,13 +485,15 @@ module.exports.firstLevel = firstLevel
           </view>
         </view>
       </view>
-      <view class="list-empty" wx:if="{{!list.length}}">{{listSearchText ? '未找到匹配的场馆' : '附近暂无数据，点下方 ＋ 选点添加'}}</view>
+      <view class="list-empty" wx:if="{{!list.length}}">{{activeTab === 'buddy' ? '没找到，点+发布' : '表中没有，添加新场地'}}</view>
       <view class="list-loading" wx:if="{{loadingMore}}">正在加载更多 · {{loadedCount}}/{{loadTarget}}</view>
       <view class="list-bottom-space"></view>
     </scroll-view>
 
+    <!-- 加号提示：搭子页发布，其他页添加场地 -->
+    <view class="list-fab-tip">{{activeTab === 'buddy' ? '没找到，点+发布' : '表中没有，添加新场地'}}</view>
     <!-- 列表底部中间：半透明灰色圆形 + 按钮，点击关闭列表进行地图选点 -->
-    <view class="list-fab" bindtap="onListAddTap">
+    <view class="list-fab"  bindtap="onListAddTap">
       <text class="list-fab-plus">＋</text>
     </view>
   </view>
@@ -511,14 +523,14 @@ module.exports.firstLevel = firstLevel
   </view>
 
   <!-- 描述页面：添加免费场地 / 添加收费场馆 / 等搭子来 -->
-  <view class="panel add-panel {{form.title === '邀请搭子' || form.title === '结伴运动' ? 'add-panel-buddy' : ''}}" wx:if="{{showForm}}">
+  <view class="panel add-panel {{form.title === '邀请搭子' || form.title === '结伴运动' ? 'add-panel-buddy' : ''}} {{form.title === '邀请搭子' ? 'add-panel-invite' : ''}}" wx:if="{{showForm}}">
     <view class="panel-handle"></view>
     <view class="add-head">
       <text class="add-title">{{form.title}}</text>
       <text class="add-close" bindtap="cancelForm">取消</text>
     </view>
 
-    <scroll-view class="add-body" scroll-y>
+    <scroll-view class="add-body" scroll-y="{{form.title !== '邀请搭子'}}" show-scrollbar="{{form.title !== '邀请搭子'}}">
       <!-- 邀请搭子：第一行（游客专属）= 头像 + 昵称 + 性别，均可输入；注册用户不显示 -->
       <view class="profile-row" wx:if="{{form.category === 'buddy' && !form.locked}}">
         <!-- 点头像：有图预览，无图选择，右上角 × 可删除 -->
@@ -664,13 +676,13 @@ module.exports.firstLevel = firstLevel
               </view>
             </view>
           </view>
-          <view class="field">
-            <text class="field-label">球台数量</text>
+          <view class="field" wx:if="{{form.categoryLabel === '乒乓球馆' || form.categoryLabel === '羽毛球馆'}}">
+            <text class="field-label">{{form.categoryLabel === '羽毛球馆' ? '场地数量' : '球台数量'}}</text>
             <view class="count-stepper">
               <view class="count-btn" data-delta="-1" bindtap="onCourtCountChange">−</view>
               <text class="count-value">{{form.courtCount}}</text>
               <view class="count-btn" data-delta="1" bindtap="onCourtCountChange">＋</view>
-              <text class="count-unit">张</text>
+              <text class="count-unit">{{form.categoryLabel === '羽毛球馆' ? '片' : '张'}}</text>
             </view>
           </view>
         </view>
@@ -690,74 +702,78 @@ module.exports.firstLevel = firstLevel
 
       <!-- 球场 / 场馆：备注行隐藏（登录昵称 + 当前时间仍写入 form.subtitle 并随记录保存） -->
 
-      <!-- 约定位置（搭子）：单独一行 + 三个按钮；选择内容追加在「约定位置」后面 -->
+      <!-- 约定位置（搭子）：卡片式布局，内容与按钮仅做外观调整 -->
       <view class="field loc-field" wx:if="{{form.category === 'buddy'}}">
-        <view class="loc-head">
-          <text class="field-label loc-head-label">{{form.companion ? '出发地点' : '约定位置'}}</text>
-          <!-- 从场馆详情进入：约定位置固定显示该场馆名称 -->
-          <text wx:if="{{form.locLockedToVenue}}" class="loc-head-value">{{form.locDisplayName || form.locationText}}</text>
-          <!-- 已选球场 / 场馆：显示所选场地名称（与二级表单列表一致） -->
-          <text wx:elif="{{form.locMode !== 'custom' && locIndex >= 0}}" class="loc-head-value">{{locOptions[locIndex].displayName || locOptions[locIndex].name}}</text>
-          <!-- 自定位置：显示地图当前位置信息 -->
-          <text wx:elif="{{form.locMode === 'custom' && form.locationText}}" class="loc-head-value">{{form.locationText}}</text>
-          <!-- 尚未选择：结伴运动只提示地图选点 -->
-          <text wx:else class="loc-head-value loc-head-ph">{{form.companion ? '请选择出发地点（地图选点）' : '请选择球场/场馆/地图选点'}}</text>
+        <view class="invite-card">
+          <view class="loc-head">
+            <text class="field-label loc-head-label">{{form.companion ? '出发地点' : '约定位置'}}<text class="required"> *</text></text>
+            <text wx:if="{{form.locLockedToVenue}}" class="loc-head-value">{{form.locDisplayName || form.locationText}}</text>
+            <text wx:elif="{{form.locMode !== 'custom' && locIndex >= 0}}" class="loc-head-value">{{locOptions[locIndex].displayName || locOptions[locIndex].name}}</text>
+            <text wx:elif="{{form.locMode === 'custom' && form.locationText}}" class="loc-head-value">{{form.locationText}}</text>
+            <text wx:else class="loc-head-value loc-head-ph">{{form.companion ? '请选择出发地点（地图选点）' : '请选择球场 / 场馆 / 地图选点'}}</text>
+          </view>
+          <text class="loc-help">选择碰面的地点类型，后续可在地图上精确定位。</text>
+          <view class="loc-btn-row" wx:if="{{!form.locLockedToVenue}}">
+            <view
+              wx:if="{{!form.companion && activeSportName === '乒乓球'}}"
+              class="loc-btn {{form.locMode === 'court' ? 'active' : ''}}"
+              data-mode="court"
+              bindtap="onLocMode"
+            ><text class="loc-dot"></text>免费球场</view>
+            <view
+              wx:if="{{!form.companion}}"
+              class="loc-btn {{form.locMode === 'venue' ? 'active' : ''}}"
+              data-mode="venue"
+              bindtap="onLocMode"
+            ><text class="loc-dot"></text>{{form.venueLabel || '运动场馆'}}</view>
+            <view
+              class="loc-btn {{form.locMode === 'custom' ? 'active' : ''}}"
+              bindtap="chooseLandmark"
+            ><text class="loc-dot"></text>地图选点</view>
+          </view>
         </view>
 
-        <view class="loc-btn-row" wx:if="{{!form.locLockedToVenue}}">
-          <view
-            wx:if="{{!form.companion}}"
-            class="loc-btn {{form.locMode === 'court' ? 'active' : ''}}"
-            data-mode="court"
-            bindtap="onLocMode"
-          >免费球场</view>
-          <view
-            wx:if="{{!form.companion}}"
-            class="loc-btn {{form.locMode === 'venue' ? 'active' : ''}}"
-            data-mode="venue"
-            bindtap="onLocMode"
-          >运动场馆</view>
-          <view
-            class="loc-btn {{form.locMode === 'custom' ? 'active' : ''}}"
-            bindtap="chooseLandmark"
-          >地图选点</view>
+        <view class="invite-card" wx:if="{{form.locMode === 'custom' && !form.locLockedToVenue}}">
+          <view class="loc-custom-row">
+            <text class="loc-custom-label">详细地址<text class="optional">（选填）</text></text>
+            <input
+              class="field-input loc-custom-input"
+              value=""
+              data-field="locationText"
+              bindinput="onFormInput"
+              placeholder="门牌号或者具体位置，例如：体育馆东门 3 号室"
+            />
+          </view>
         </view>
 
-        <!-- 免费球场 / 运动场馆：点上方按钮弹出二级列表表单（页面底部统一实现） -->
-
-        <!-- 地点名称：仅地图选点时显示可编辑输入框；选中球场 / 场馆不在此显示 -->
-        <view class="loc-custom-row" wx:if="{{form.locMode === 'custom' && !form.locLockedToVenue}}">
-          <text class="loc-custom-label">详细地址</text>
-          <input
-            class="field-input loc-custom-input"
-            value=""
-            data-field="locationText"
-            bindinput="onFormInput"
-            placeholder="门牌号或者具体位置（选填）"
-          />
-        </view>
-
-        <!-- 约定时间：两个按钮，点第一个打开日历选日期、点第二个选时刻；可选日期最远为三个月后 -->
-        <view class="meet-row">
-          <text class="loc-custom-label">{{form.companion ? '出发时间' : '约定时间'}}</text>
-          <view class="meet-btns">
-            <picker mode="date" value="{{form.meetDate}}" start="{{form.meetDateStart}}" end="{{form.meetDateEnd}}" bindchange="onMeetDateChange">
-              <view class="meet-btn">{{form.meetDateText}}</view>
-            </picker>
-            <picker mode="time" value="{{form.meetTime}}" start="{{form.meetTimeStart}}" bindchange="onMeetTimeChange">
-              <view class="meet-btn">{{form.meetTimeText}}</view>
-            </picker>
+        <view class="invite-card">
+          <view class="meet-row">
+            <text class="loc-custom-label meet-label">{{form.companion ? '出发时间' : '约定时间'}}<text class="required"> *</text></text>
+            <view class="meet-btns">
+              <picker mode="date" value="{{form.meetDate}}" start="{{form.meetDateStart}}" end="{{form.meetDateEnd}}" bindchange="onMeetDateChange">
+                <view class="meet-btn">
+                  <text class="meet-cap">日期</text>
+                  <text class="meet-val">{{form.meetDateText}}</text>
+                </view>
+              </picker>
+              <picker mode="time" value="{{form.meetTime}}" start="{{form.meetTimeStart}}" bindchange="onMeetTimeChange">
+                <view class="meet-btn">
+                  <text class="meet-cap">时间</text>
+                  <text class="meet-val">{{form.meetTimeText}}</text>
+                </view>
+              </picker>
+            </view>
           </view>
         </view>
       </view>
 
       <!-- 补充说明（球场场馆）/ 对搭子的要求（搭子） -->
-      <view class="{{form.category !== 'buddy' ? 'form-card' : ''}}">
+      <view class="{{form.category !== 'buddy' ? 'form-card' : 'invite-card desc-card'}}">
         <view class="section-head" wx:if="{{form.category !== 'buddy'}}">
           <text class="section-title">补充说明</text>
         </view>
         <view class="field">
-          <text class="field-label" wx:if="{{form.category === 'buddy'}}">{{form.labels.desc}}</text>
+          <text class="field-label" wx:if="{{form.category === 'buddy'}}">{{form.labels.desc}}<text class="optional">（选填）</text></text>
         <textarea
           class="field-textarea"
           value="{{form.desc}}"
@@ -786,11 +802,13 @@ module.exports.firstLevel = firstLevel
               catchtouchend="stopVoice"
               catchtouchcancel="stopVoice"
             >
+              <text class="media-icon">◉</text>
               <text class="media-btn-text">{{recording ? '松开结束' : (form.voice || form.video ? '重录语音' : '语音留言')}}</text>
             </view>
           </view>
           <!-- 照片/视频：已有内容先打开缩略图预览页（可删除），无内容直接选择 -->
           <view class="media-btn" bindtap="onPhotoVideoTap">
+            <text class="media-icon">▧</text>
             <text class="media-btn-text">图片/视频</text>
           </view>
         </view>
@@ -1052,13 +1070,13 @@ module.exports.firstLevel = firstLevel
                 </view>
               </view>
             </view>
-            <view class="field">
-              <text class="field-label">球台数量</text>
+            <view class="field" wx:if="{{form.categoryLabel === '乒乓球馆' || form.categoryLabel === '羽毛球馆'}}">
+              <text class="field-label">{{form.categoryLabel === '羽毛球馆' ? '场地数量' : '球台数量'}}</text>
               <view class="count-stepper">
                 <view class="count-btn" data-delta="-1" bindtap="onCourtCountChange">−</view>
                 <text class="count-value">{{form.courtCount}}</text>
                 <view class="count-btn" data-delta="1" bindtap="onCourtCountChange">＋</view>
-                <text class="count-unit">张</text>
+                <text class="count-unit">{{form.categoryLabel === '羽毛球馆' ? '片' : '张'}}</text>
               </view>
             </view>
           </view>
