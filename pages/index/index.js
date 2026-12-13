@@ -32,8 +32,9 @@ const FORM_MARKER_ID = 9995
 const LOCATED_SCALE = 16
 /** 列表为空时地图自动缩放参考的距离（仅用于比例尺，不再限制显示范围） */
 const FREE_RADIUS = 10000
+//me adjust
 /** 从附近搭子页「+」进入邀请表单时，地图只显示当前位置周边 5 公里 */
-const NEARBY_FORM_RADIUS = 5000
+//const NEARBY_FORM_RADIUS = 5000
 /** 三个菜单首次进入时统一的地图缩放级别：先给一个较远视野，之后再按实际数据计算 */
 const FIRST_TAB_SCALE = 11
 /** 选中场地 / 搭子后地图放大的目标比例 */
@@ -412,25 +413,9 @@ Page({
     route: null
   },
 
-  /** 真机调试：统一输出所有地图显示比例，可在控制台用 [MAP_SCALE] 过滤 */
-  _logMapScale(tag, scale, extra) {
-    console.log('[MAP_SCALE]', tag, scale, extra || '')
-  },
 
   onLoad() {
     this.mapCtx = wx.createMapContext('mainMap', this)
-    this._logMapScale('constants', {
-      DETAIL_SCALE,
-      CITY_SCALE,
-      LOCATED_SCALE,
-      FIRST_TAB_SCALE
-    })
-    this._logMapScale('initial data.mapScale', this.data.mapScale)
-    setTimeout(() => {
-      this.mapCtx.getScale({
-        success: (res) => this._logMapScale('map ready actual scale', res && res.scale)
-      })
-    }, 300)
     this.userLocation = null
     this.meOverride = null // 长按/单击选点后「当前位置」图标的覆盖位置（选点即更新）
     this.viewCenter = null // 地图当前中心（拖动后更新，用于筛选）
@@ -937,25 +922,6 @@ Page({
         const venues = matched
           .map((row) => this._poiRowToVenue(row, cfg))
           .filter(Boolean)
-        console.log('[POI] 云端读取', {
-          sport: this._entrySport,
-          collection: cfg.collection,
-          keyword: cfg.keyword,
-          ok,
-          msg: res && res.msg,
-          raw: rows.length,
-          matched: matched.length,
-          sample: rows.slice(0, 3).map((r) => ({
-            id: r && (r.id || r._id),
-            name: r && (r.name || r.title),
-            lat: r && (r.latitude != null ? r.latitude : r.lat),
-            lng: r && (r.longitude != null ? r.longitude : (r.lng != null ? r.lng : r.long)),
-            location: r && r.location,
-            keyword: r && r.keyword,
-            collection: r && r.collection,
-            poiCategory: r && r.poiCategory
-          }))
-        })
         this._sportPoiVenues = venues
         table.setSportVenues(venues)
         this._refreshList()
@@ -1228,10 +1194,9 @@ Page({
     if (!card) return
     this._sportLocked = true
     this.setData({ pickedSport: name })
-
+console.log('onSportTap', name, card)
     const proceed = (sportName) => {
       const hasRecord = this._hasUserLoginRecord()
-      console.log('hasRecord', hasRecord, sportName)
       setTimeout(() => {
         if (hasRecord) {
           this._enterSportTarget(sportName)
@@ -1589,52 +1554,35 @@ Page({
    */
   _backgroundSyncPoiForEntry(loc) {
     this._poiBgStartedForEntry = true
-    console.log('[poi bg] 调用入口', {
-      isAdminData: !!this.data.isAdmin,
-      isAdminStorage: !!wx.getStorageSync(ADMIN_KEY),
-      entrySport: this._entrySport,
-      registerSport: this._registerSport,
-      loc
-    })
     // 只有管理员维持云端 POI；普通用户只读取云端已有数据，不做检索与同步
     const isAdmin = !!this.data.isAdmin || !!wx.getStorageSync(ADMIN_KEY)
-    if (!isAdmin) {
-      console.log('[poi bg] 非管理员，跳过 POI 同步，只读云端数据')
-      return
-    }
+    if (!isAdmin)   return
+    
     const sport = this._entrySport || this._registerSport || ''
     // 没有明确卡片关键词时默认同步运动场馆：管理员从主界面登录也要修正/补齐 training_records
     const cfg = poiConfigOf(sport) || SPORT_POI_CONFIG['乒乓球']
     const point = loc || this.userLocation || this._centerPoint() || {}
     const city = this.data.cityName || this._resolveCity() || CITY.name
-    console.log('[poi bg] start', { sport, keyword: cfg.keyword, collection: cfg.collection, city, point })
 
     const fetchAndSync = () => poi.searchPois(cfg.keyword, city, {
       collection: cfg.collection,
       latitude: Number(point.latitude) || 0,
       longitude: Number(point.longitude) || 0
     }).then((list) => {
-      console.log('[poi bg] 腾讯返回 POI 数量', (list || []).length)
       if (!list.length) return null
       return cloudSync.upsertPois(cfg.collection, list)
     })
 
     cloudSync.checkPoiSync(cfg.collection, point)
       .then((res) => {
-        if (!res || !res.ok) {
-          // 云端校验失败不阻断：仍尝试检索，同时把错误打到控制台便于定位
-          console.log('[poi bg] checkPoiSync 失败，改为直接同步', res)
+        if (!res || !res.ok)           // 云端校验失败不阻断：仍尝试检索，同时把错误打到控制台便于定位
           return fetchAndSync()
-        }
-        if (!res.needSync) {
-          console.log('[poi bg] 无需同步', res.reason)
+        
+        if (!res.needSync) 
           return null
-        }
-        console.log('[poi bg] 需要同步', res.reason)
         return fetchAndSync()
       })
       .then((res) => {
-        if (res) console.log('[poi bg] upsert 结果', res)
         // 运动卡片模式：后台同步完成后重新读取该关键词云端数据并刷新列表 / 地图
         if (res && this._sportPoiCfg && this._sportPoiCfg.collection === cfg.collection) {
           this._loadSportPoiVenues()
@@ -1685,10 +1633,8 @@ Page({
       }
     })
     setTimeout(() => {
-      if (!this._poiBgStartedForEntry) {
-        console.log('[poi bg] 定位超时兜底触发')
+      if (!this._poiBgStartedForEntry) 
         this._backgroundSyncPoiForEntry(this.userLocation || this._centerPoint())
-      }
     }, 1200)
     // 进入主界面：当前登录用户有新留言 → 弹出收到的信息面板
     this._checkInbox()
@@ -1709,7 +1655,6 @@ Page({
           // 欢迎页城市显示框：更新为当前位置所在城市（已定位标记）
           this.setData({ splashCity: city.name, splashCityLocated: true })
         }
-        this._logMapScale('locate success -> mapScale', CITY_SCALE)
         const patch = {
           locating: false,
           locationState: 'ok',
@@ -1858,7 +1803,6 @@ Page({
       patch.mapScale = fixedScale || (firstVisit
         ? FIRST_TAB_SCALE
         : (first.length ? this._scaleFor(max) : this._scaleFor(FREE_RADIUS)))
-      this._logMapScale('applyList fit -> mapScale', patch.mapScale, { key, firstVisit, fixedScale: !!fixedScale })
       if (firstVisit) this._tabVisited[key] = true
       this._ignoreRegion()
     }
@@ -2148,7 +2092,6 @@ Page({
     if (!id) return
     this._adminDblTap('btbuddy-' + id, () => {
       const v = table.allVenues().find((x) => x.id === id)
-      console.log('onBtBuddyNameTap', v.subtitle)
       if (v) this.openDetail(v)
     })
   },
@@ -2406,19 +2349,6 @@ Page({
       this._freeTargetDiagDone = true
       const hit = allForList.find((v) => v.id === freeTargetId)
       const raw = table.rows('free').find((r) => r.id === freeTargetId)
-      console.log('[免费球场诊断] city=' + city +
-        ' 本地表命中=' + !!raw +
-        ' 列表数据源命中=' + !!hit +
-        ' 隐藏=' + (hit ? !!hidden[hit.id] : '-') +
-        ' 归属城市=' + (hit ? this._venueCity(hit) : '-') +
-        ' 搜索词=' + String(this.data.listSearchText || ''))
-      if (raw) {
-        console.log('[免费球场诊断] 原始记录=' + JSON.stringify({
-          id: raw.id, category: raw.category, city: raw.city,
-          isHistory: raw.isHistory, expireAt: raw.expireAt,
-          latitude: raw.latitude, longitude: raw.longitude
-        }))
-      }
     }
     if (key === 'training' && !this._trainingDiagDone) {
       this._trainingDiagDone = true
@@ -2426,13 +2356,6 @@ Page({
       const visibleCity = train.filter((v) =>
         !hidden[v.id] && (city !== '' ? this._venueCity(v) === city : this._venueCity(v) === '')
       ).length
-      console.log('[训练列表诊断] city=' + city +
-        ' 分类命中=' + train.length +
-        ' 隐藏=' + train.filter((v) => hidden[v.id]).length +
-        ' 同城后=' + visibleCity)
-      console.log('[训练列表诊断] 本地表 training=' + table.rows('training').length +
-        ' buddy=' + table.rows('buddy').length +
-        ' 样例=' + JSON.stringify(train.slice(0, 2).map((v) => ({ id: v.id, category: v.category, city: this._venueCity(v) }))))
     }
     return allForList
       .filter((v) => v.category === key)
@@ -2544,7 +2467,6 @@ Page({
     const token = (this._focusToken || 0) + 1
     this._focusToken = token
     const alive = () => token === this._focusToken
-    this._logMapScale('_focusOnPoint target', targetScale, target)
     this._ignoreRegion()
     // 连续聚焦时只保留最后一次的异步回读，避免旧回调把比例写成 11
     const reportScale = () => {
@@ -2559,7 +2481,6 @@ Page({
           success: (res) => {
             if (!alive()) return
             const actual = res && res.scale != null ? res.scale : targetScale
-            this._logMapScale('_focusOnPoint getScale after apply', actual)
             onScale(actual)
           },
           fail: () => {
@@ -2570,7 +2491,6 @@ Page({
     }
     const apply = () => {
       if (!alive()) return
-      this._logMapScale('_focusOnPoint apply -> mapScale', targetScale)
       this.setData({
         mapCenter: target,
         mapScale: targetScale
@@ -2588,9 +2508,7 @@ Page({
       success: (res) => {
         if (!alive()) return
         const current = res && res.scale
-        this._logMapScale('_focusOnPoint getScale before apply', current)
         if (current != null && Math.abs(current - targetScale) > 0.01) {
-          this._logMapScale('_focusOnPoint sync data -> current', current)
           this.setData({ mapScale: current }, apply)
           return
         }
@@ -2764,6 +2682,7 @@ Page({
         })
       })
     } 
+    //me adjust
     // else if (!nearbyRadius) {
     //   this._appendBuddyOverview(markers, list)
     // }
@@ -2832,7 +2751,6 @@ Page({
     const list = this.data.list
     const max = list.reduce((m, v) => Math.max(m, metersBetween(center, v)), 0)
     const scale = list.length ? this._scaleFor(max) : this._scaleFor(FREE_RADIUS)
-    this._logMapScale('_fitToList -> mapScale', scale)
     this._ignoreRegion()
     this.setData({
       mapCenter: { latitude: center.latitude, longitude: center.longitude },
@@ -2898,7 +2816,6 @@ Page({
     const loc = this.userLocation
     if (!loc) return
     const targetScale = scale || LOCATED_SCALE
-    this._logMapScale('_centerOnUser -> mapScale', targetScale)
     this.viewCenter = { latitude: loc.latitude, longitude: loc.longitude }
     this._ignoreRegion()
     this.setData({
@@ -4052,11 +3969,6 @@ Page({
   onRegionChange(e) {
     const type = (e.detail && e.detail.type) || e.type
     if (type !== 'end') return
-    if (this.mapCtx && typeof this.mapCtx.getScale === 'function') {
-      this.mapCtx.getScale({
-        success: (res) => this._logMapScale('regionchange actual scale', res && res.scale)
-      })
-    }
     // 程序内触发的居中/缩放不参与筛选
     if (Date.now() < (this._ignoreRegionUntil || 0)) return
     if (this._centerRefreshPending) return
@@ -4116,8 +4028,9 @@ Page({
       }
       // 注册用户：取消地图选点，直接打开表单；地图限定当前位置周边 10 公里
       this._openAddForm(
-        { latitude: start.latitude, longitude: start.longitude },
-        { nearby: true }
+        { latitude: start.latitude, longitude: start.longitude }
+        //me adjust
+        // ,        { nearby: true }
       )
       return
     }
@@ -4157,7 +4070,6 @@ Page({
 
   /** 统一的微信地图选点窗口：成功回传坐标与 POI，取消走回调 */
   _openNativeLocationChoice(point, onSuccess, onCancel, tag) {
-    this._logMapScale(tag || 'wx.chooseLocation (默认)', 16)
     wx.chooseLocation({
       latitude: point.latitude,
       longitude: point.longitude,
@@ -4215,7 +4127,6 @@ Page({
     }
     const lat = Number(form.latitude) || this.data.mapCenter.latitude
     const lng = Number(form.longitude) || this.data.mapCenter.longitude
-    this._logMapScale('onVenuePoiPick wx.chooseLocation (默认)', 16)
     wx.chooseLocation({
       latitude: lat,
       longitude: lng,
@@ -4451,7 +4362,8 @@ Page({
 
   /** 选点完成 → 打开描述页面（可一键切换免费球场 / 运动场馆 / 搭子） */
   _openAddForm(point, opts) {
-    const nearby = !!(opts && opts.nearby)
+    //me adjust
+    //const nearby = !!(opts && opts.nearby)
     let draft = this._draft
     // 校验用户：当前登录昵称与草稿所属用户不一致（退出后换号 / 改名重新登录）
     // → 丢弃上一用户的草稿，表单内容按新用户名生成
@@ -4485,24 +4397,25 @@ Page({
     // 搭子表单：时间选择框下限每分钟刷新
     if (category === 'buddy') this._startMeetTimer()
     this._syncMarkers()
-    if (nearby) this._focusNearbyOnMap(point)
+    //me adjust
+    //if (nearby) this._focusNearbyOnMap(point)
   },
-
+//me adjust
   /** 邀请搭子表单：把地图居中到当前位置，并显示约 5 公里视野 */
-  _focusNearbyOnMap(point) {
-    const at = this.userLocation || point
-    if (!at) return
-    const center = {
-      latitude: Number(at.latitude),
-      longitude: Number(at.longitude)
-    }
-    if (!isFinite(center.latitude) || !isFinite(center.longitude)) return
-    this.setData({ mapCenter: center, mapScale: this._scaleFor(NEARBY_FORM_RADIUS) })
-    if (this.mapCtx && this.mapCtx.moveToLocation) {
-      if (typeof this._ignoreRegion === 'function') this._ignoreRegion()
-      this.mapCtx.moveToLocation({ latitude: center.latitude, longitude: center.longitude })
-    }
-  },
+  // _focusNearbyOnMap(point) {
+  //   const at = this.userLocation || point
+  //   if (!at) return
+  //   const center = {
+  //     latitude: Number(at.latitude),
+  //     longitude: Number(at.longitude)
+  //   }
+  //   if (!isFinite(center.latitude) || !isFinite(center.longitude)) return
+  //   this.setData({ mapCenter: center, mapScale: this._scaleFor(NEARBY_FORM_RADIUS) })
+  //   if (this.mapCtx && this.mapCtx.moveToLocation) {
+  //     if (typeof this._ignoreRegion === 'function') this._ignoreRegion()
+  //     this.mapCtx.moveToLocation({ latitude: center.latitude, longitude: center.longitude })
+  //   }
+  // },
 
   onFormInput(e) {
     const field = e.currentTarget.dataset.field
@@ -4801,7 +4714,6 @@ Page({
     const idx = Number(e.currentTarget.dataset.index)
     const venue = (this._peekBuddies || [])[idx]
     if (!venue) return
-    console.log('onPeekItemTap', venue.subtitle)
     this._peekRestore = this.data.buddyPeek
     this.setData({ buddyPeek: null })
     this.openDetail(venue)
@@ -6209,7 +6121,6 @@ Page({
     const codeForm = Object.assign({}, form, {
       openMode: form.openMode || (String(form.openTime || '').indexOf('全天') >= 0 ? 'allday' : form.openMode)
     })
-    console.log('[场馆保存] 表单 desc=' + String(form.desc || '') + ' images=' + ((form.images || []).length))
     const patch = {
       name: String(form.name || '').trim() || venue.name,
       address,
@@ -6292,7 +6203,6 @@ Page({
       .then(() => cloudSync.updateVenueRecord(venueId, category, cloudPatch))
       .then((res) => {
         if (!res || !res.ok) {
-          console.warn('管理员正式记录云端写入失败：', res && res.msg)
           wx.showToast({ title: '云端写入失败，本次修改未生效', icon: 'none' })
           // 云端未写入时绝不能再拉取：否则旧数据会覆盖本地修改
           return null
@@ -6629,7 +6539,6 @@ Page({
     this.setData({ showForm: false, showLocSheet: false, showPoiSheet: false, hint: '' })
     // 切到对应菜单，并把地图移到新位置，立即看到新标记
     this.applyTab(form.category, { fit: false })
-    this._logMapScale('save form -> mapScale', LOCATED_SCALE)
     this.setData({
       mapCenter: { latitude: point.latitude, longitude: point.longitude },
       mapScale: LOCATED_SCALE
@@ -6838,7 +6747,6 @@ Page({
         this._hideSplash()
       } else {
         // 已在主界面登录管理员：_hideSplash 会因幂等直接返回，必须在这里显式触发 POI 同步
-        console.log('[poi bg] 管理员已在主界面登录，显式触发同步')
         const syncAfterLogin = () => this._backgroundSyncPoiForEntry(this.userLocation || this._centerPoint())
         wx.getLocation({
           type: 'gcj02',
@@ -7270,8 +7178,6 @@ Page({
       const curProfile = this._readProfile()
       const curNick = curProfile && curProfile.nickname ? String(curProfile.nickname).trim() : ''
       const mineBuddy = !!curNick && String(venue.name || '').trim() === curNick
-      console.log('curprofile', curProfile)
-      console.log('venu.subtitle', venue.subtitle)
       buddyInfo = {
         // 本人发布的搭子：底部「发送信息」按钮变为「不找了」（删除该条记录）
         mine: mineBuddy,
@@ -7296,7 +7202,6 @@ Page({
         voice: venue.voice || '',
         voiceDuration: venue.voiceDuration || 0
       }
-      console.log('buddyInfo', buddyInfo)
     }
     // 球场 / 场馆详情第二行：显示添加时的地图选点位置文本（venue.address），
     // 不再显示「昵称添加于时间」；搭子详情第二行 = 原始记录的简介（未填写 → 「这个人很懒…」，
@@ -7306,7 +7211,6 @@ Page({
           ? buddySubtitle
           : '这个人很懒，什么都没有留下')
       : (venue.address && venue.address !== '未填写地址' ? venue.address : venue.subtitle || '')
-      console.log('detailSubtitle', detailSubtitle)
     // 非管理员详情标题第二行：场馆无图片 / 视频资料时引导球友补充资料
     const rawAddress = String(venue.address || '').trim()
     const addressText =
@@ -7396,7 +7300,6 @@ Page({
     this._focusOnPoint({ latitude: venue.latitude, longitude: venue.longitude }, undefined, (scale) => {
       if (scale != null) {
         this._venueDetailScale = Math.round(scale)
-        this._logMapScale('openDetail captured venueDetailScale', this._venueDetailScale, venue.name)
       }
     })
   },
@@ -8286,7 +8189,6 @@ Page({
   /** 更换起点（默认为当前位置） */
   chooseStart() {
     const center = this._activeStart()
-    this._logMapScale('chooseStart wx.chooseLocation (默认)', 16)
     wx.chooseLocation({
       latitude: center.latitude,
       longitude: center.longitude,
@@ -8320,7 +8222,6 @@ Page({
   startNavigation() {
     const dest = this.routeDest
     if (!dest) return
-    this._logMapScale('wx.openLocation scale', 17)
     wx.openLocation({
       latitude: dest.latitude,
       longitude: dest.longitude,

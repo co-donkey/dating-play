@@ -123,43 +123,24 @@ function ready() {
   return _inited && wx.cloud && typeof wx.cloud.database === 'function'
 }
 
-/** 同步诊断日志（开发者工具控制台可见，便于排查数据未入云端的原因） */
-function cloudLog(msg, detail) {
-  try {
-    console.log('[云同步] ' + msg, detail === undefined ? '' : detail)
-  } catch (e) {
-    /* 忽略 */
-  }
-}
-
 /** 初始化云开发（app.js onLaunch 调用一次；ready() 也会补初始化），失败原因只提示一次 */
 let _initFailLogged = false
 function init() {
   if (!wx.cloud) {
-    if (!_initFailLogged) {
-      _initFailLogged = true
-      cloudLog('初始化失败：基础库不支持 wx.cloud（请检查基础库版本 ≥ 2.2.3）')
-    }
+    if (!_initFailLogged) _initFailLogged = true
     return false
   }
   if (!CLOUD_ENV || CLOUD_ENV === 'YOUR_ENV_ID') {
-    if (!_initFailLogged) {
-      _initFailLogged = true
-      cloudLog('初始化失败：CLOUD_ENV 未配置环境 ID（utils/cloud.js 顶部）')
-    }
+    if (!_initFailLogged)  _initFailLogged = true
     return false
   }
   try {
     wx.cloud.init({ env: CLOUD_ENV, traceUser: true })
     _inited = true
-    cloudLog('初始化成功，环境：' + CLOUD_ENV)
     startWatcher()
     return true
   } catch (e) {
-    if (!_initFailLogged) {
-      _initFailLogged = true
-      cloudLog('初始化异常：' + (e && e.message))
-    }
+    if (!_initFailLogged) _initFailLogged = true
     return false
   }
 }
@@ -217,10 +198,7 @@ function bumpRemoteRev() {
         .then(finish)
         .catch((e) => {
           // 集合 sync_flags 不存在 / 权限不足：只提示一次，不影响数据同步本身
-          if (!_bumpWarned) {
-            _bumpWarned = true
-            cloudLog('远端版本号更新失败（不影响数据同步）：' + (e && e.errMsg ? e.errMsg : e && e.message) + ' —— 请在云开发控制台创建集合 sync_flags（权限：所有用户可读写）')
-          }
+          if (!_bumpWarned) _bumpWarned = true
           finish()
         })
     })
@@ -263,13 +241,8 @@ function startWatcher() {
     if (Date.now() < _retryNotBefore) return
     getRemoteRev().then((rev) => {
       const last = readStorage(LAST_REV_KEY, 0)
-      if (rev > last) {
-        cloudLog('远端版本号更新：' + rev + ' > ' + last)
-        syncAll()
-      } else if (isDirty()) {
-        cloudLog('本地标志位待同步 → syncAll')
-        syncAll()
-      }
+      if (rev > last) syncAll()
+       else if (isDirty()) syncAll()
     })
   }, 30000)
 }
@@ -339,10 +312,8 @@ async function pushSupplement(s) {
   try {
     const data = await uploadVenueInfoMedia(s)
     await db().collection(COL_VENUE_SUPPLEMENTS).doc(s.id).set({ data })
-    cloudLog('场馆补充表单已写入云端：' + s.id)
     return true
   } catch (e) {
-    cloudLog('场馆补充表单推送失败（' + s.id + '）：' + (e && (e.errMsg || e.message)))
     return false
   }
 }
@@ -356,12 +327,11 @@ async function pushVenueDetail(id) {
     const data = await uploadVenueInfoMedia(d)
     data.venueId = id
     await db().collection(COL_VENUE_DETAILS).doc(id).set({ data })
-    cloudLog('场馆正式信息已写入云端：' + id)
     return true
   } catch (e) {
-    cloudLog('场馆正式信息推送失败（' + id + '）：' + (e && (e.errMsg || e.message)))
     return false
   }
+  
 }
 
 /** 拉取云端场馆补充表单 / 正式覆盖，失败返回 null（不能当作云端为空） */
@@ -386,10 +356,7 @@ function resetDetailSynced(id) {
 
 /** 推送 / 更新一条记录到云端（doc(id).set：存在则覆盖，不存在则创建）；失败打日志便于排查 */
 async function pushRecord(row) {
-  if (!ready() || !row || !row.id) {
-    cloudLog('推送记录跳过（云端不可用或记录缺少 id）', row && row.id)
-    return false
-  }
+  if (!ready() || !row || !row.id) return false
   try {
     const data = await uploadRowMedia(row)
     if (row.category !== 'buddy') {
@@ -412,10 +379,8 @@ async function pushRecord(row) {
     await db().collection(col).doc(row.id).set({ data })
     // 同步过程内部不再 markDirty / 抬远端 rev（避免同步自身触发下一轮同步形成循环）；
     // 其他端的通知由 syncAll 成功后统一 bump 一次
-    cloudLog('记录已写入云端 ' + col + '：' + row.id, row.category)
     return true
   } catch (e) {
-    cloudLog('记录推送失败（' + row.id + '）：' + (e && e.errMsg ? e.errMsg : e && e.message), e)
     return false
   }
 }
@@ -462,7 +427,6 @@ async function pullAll(collectionName) {
     }
     return all.map((d) => Object.assign({}, d, { id: d._id }))
   } catch (e) {
-    cloudLog('拉取 ' + collectionName + ' 失败：' + (e && e.errMsg ? e.errMsg : e && e.message), e)
     return null
   }
 }
@@ -487,25 +451,12 @@ async function pullRecords() {
       // 集合即分类：写入端已去重，载入时不再校验记录自身 category / source，
       // training_records 一律按 training 载入，只要没被标记 isHistory 就显示。
       const doc = Object.assign({}, d, { category: categoryByCol[col] })
-      if (doc.id === 'imp-free-39.714420%2C116.066823') {
-        cloudLog('[免费球场诊断] 云端拉取命中：' + JSON.stringify({
-          id: doc.id, category: doc.category, isHistory: doc.isHistory,
-          expireAt: doc.expireAt, city: doc.city,
-          latitude: doc.latitude, longitude: doc.longitude
-        }))
-      }
       if (!seen[doc.id]) {
         seen[doc.id] = true
         all.push(doc)
       }
     })
   }
-  cloudLog(
-    '拉取记录完成：free ' + (counts[COL_FREE] || 0) +
-      ' / training ' + (counts[COL_TRAINING] || 0) +
-      ' / buddy ' + (counts[COL_BUDDY] || 0) +
-      ' 条，去重后 ' + all.length + ' 条'
-  )
   return all
 }
 
@@ -518,9 +469,6 @@ async function invalidateRecord(id, category) {
     // 同步过程内部不再 markDirty / 抬远端 rev（理由同 pushRecord）
     return true
   } catch (e) {
-    if (!isDocNotFound(e)) {
-      cloudLog('记录标记无效失败（' + col + '/' + id + '）：' + (e && e.errMsg ? e.errMsg : e && e.message))
-    }
     return false
   }
 }
@@ -533,23 +481,13 @@ async function checkRecordValid(id, category) {
   try {
     const res = await db().collection(col).doc(id).get()
     const d = res && res.data
-    if (!d) {
-      cloudLog('云端记录不存在（' + col + '/' + id + '）→ 视为无效')
-      return false
-    }
+    if (!d) return false
     if (d.isHistory === true) return false
     if (d.expireAt && Number(d.expireAt) <= Date.now()) return false
     return true
   } catch (e) {
     // 文档不存在（已被删除）→ 无效；其他错误（网络 / 权限）→ 不阻断，按有效处理
-    if (isDocNotFound(e)) {
-      cloudLog('云端记录不存在（' + col + '/' + id + '）→ 视为无效')
-      return false
-    }
-    cloudLog(
-      '云端记录有效性查询失败（' + col + '/' + id + '）：' + ((e && (e.errMsg || e.message)) || '') + '（按有效处理）',
-      e
-    )
+    if (isDocNotFound(e)) return false
     return true
   }
 }
@@ -561,19 +499,13 @@ async function checkRecordValid(id, category) {
  * 返回 true = 已按云端刷新本地；false = 云端不可用 / 拉取失败（本地数据保留，调用方中止发布）
  */
 async function refreshBuddies() {
-  if (!ready()) {
-    cloudLog('保存前刷新跳过：云开发不可用')
-    return false
-  }
+  if (!ready()) return false
   try {
     const remote = await pullRecords()
     if (!remote) return false
     const buddyDocs = remote.filter((d) => d.category === 'buddy')
     const local = readStorage('table_buddy', [])
     let rows = Array.isArray(local) ? local.slice() : []
-    if (!remote.length) {
-      cloudLog('云端三张记录表均为空（拉取成功）→ 以云端为准，移除本地已同步搭子缓存')
-    }
     // 场馆有效性映射：搭子关联的场馆记录丢失（云端不存在）或已标记历史 → 该搭子等同无效记录
     // （内置场地 id 非 u- 前缀、自定义选点无 locId，始终视为有效）
     const venueMap = {}
@@ -638,15 +570,8 @@ async function refreshBuddies() {
       }
     })
     if (changed) writeStorage('table_buddy', rows)
-    cloudLog(
-      '保存前刷新：云端搭子 ' + buddyDocs.length + ' 条（新增/更新合并 ' + merged +
-        '，历史/过期跳过 ' + skippedInvalid +
-        '，场馆无效跳过 ' + skippedVenue + '）' +
-        (changed ? '，本地已更新' : '，本地无需更新')
-    )
     return true
   } catch (e) {
-    cloudLog('保存前刷新失败：' + (e && e.errMsg ? e.errMsg : e && e.message), e)
     return false
   }
 }
@@ -695,10 +620,6 @@ function fetchLoginIp() {
       .catch((e) => {
         if (!_ipFailLogged) {
           _ipFailLogged = true
-          cloudLog(
-            '获取登录 IP 失败（云函数 userip 未部署或调用失败）→ 本次登录记录不带 IP：' +
-              ((e && (e.errMsg || e.message)) || '')
-          )
         }
         resolve('')
       })
@@ -710,10 +631,7 @@ function fetchLoginIp() {
  * 流程：先判断 docId 文档是否存在（get 不存在报 -502004 / not exist）→ 不存在先生成空文档 →
  * 再 get / update 追加本次登录时间；集合不存在 / 云端不可用 / 权限不足时仅打日志，不阻断进入 */
 async function userLogin(profile, location) {
-  if (!ready() || !profile || !profile.nickname) {
-    cloudLog('user 表登录记录跳过（云端不可用或无登录资料）')
-    return
-  }
+  if (!ready() || !profile || !profile.nickname) return
   const nick = String(profile.nickname || '').trim()
   const docId = userSessionDocId(nick)
   const loginAt = Date.now()
@@ -738,7 +656,6 @@ async function userLogin(profile, location) {
     } else {
       // 网络 / 权限等其他错误：不写入登录记录，仅打日志
       _userDocId = null
-      cloudLog('user 表登录文档查询失败：' + ((e && (e.errMsg || e.message)) || '') + '（本次登录不记录）', e)
       return
     }
   }
@@ -766,7 +683,6 @@ async function userLogin(profile, location) {
           }
         })
       _userSessionIdx = 0
-      cloudLog('登录文档不存在 → 已生成空文档（doc: ' + docId + '）')
     } else {
       // 原文档已存在：本次会话追加后的下标（退出时按它回写 exitAt）
       _userSessionIdx = sessions.length
@@ -793,14 +709,9 @@ async function userLogin(profile, location) {
         }
       })
     // 登录文档只是本机会话信息，不抬远端 rev / 不触发数据同步（避免无谓的全量读写）
-    cloudLog(
-      '登录时间已追加到原登录文档：' + nick +
-        '（doc: ' + docId + '，第 ' + (_userSessionIdx + 1) + ' 次' + (ip ? '，IP: ' + ip : '，IP 未获取') + '）'
-    )
   } catch (e) {
     _userDocId = null
     _userSessionIdx = -1
-    cloudLog('user 表登录记录失败：' + (e && (e.errMsg || e.message) || ''), e)
   }
 }
 
@@ -832,28 +743,21 @@ async function userLogout() {
       .doc(docId)
       .update({ data: { sessions: sessions, updatedAt: Date.now() } })
     // 退出时间只写本机登录文档，不抬远端 rev / 不触发数据同步
-    cloudLog('本次退出时间已补记到原登录文档（doc: ' + docId + '）')
   } catch (e) {
-    cloudLog('user 表退出时间记录失败（' + docId + '）：' + (e && e.errMsg ? e.errMsg : e && e.message), e)
   }
 }
 
 /* ---------------- 留言 ---------------- */
 
 async function pushMsg(msg) {
-  if (!ready() || !msg || !msg.id) {
-    cloudLog('推送留言跳过（云端不可用或留言缺少 id）', msg && msg.id)
-    return false
-  }
+  if (!ready() || !msg || !msg.id) return false
   try {
     const data = await uploadRowMedia(msg)
     data.cloudSynced = true
     await db().collection('messages').doc(msg.id).set({ data })
     // 同步过程内部不再 markDirty / 抬远端 rev（理由同 pushRecord）
-    cloudLog('留言已写入云端 messages：' + msg.id)
     return true
   } catch (e) {
-    cloudLog('留言推送失败（' + msg.id + '）：' + (e && e.errMsg ? e.errMsg : e && e.message), e)
     return false
   }
 }
@@ -875,7 +779,6 @@ async function invalidateMsg(id) {
     // 同步过程内部不再 markDirty / 抬远端 rev（理由同 pushRecord）
     return true
   } catch (e) {
-    cloudLog('留言标记无效失败（' + id + '）：' + (e && e.errMsg ? e.errMsg : e && e.message))
     return false
   }
 }
@@ -984,7 +887,6 @@ async function backfillRemoteAddresses(remote) {
           })
           updated = true
         } catch (e) {
-          cloudLog('场馆地址回填云端失败，尝试云函数接口（' + doc.id + '）')
         }
         if (!updated) {
           const res = await callAdmin('updateVenueAddress', {
@@ -994,9 +896,7 @@ async function backfillRemoteAddresses(remote) {
           }).catch(() => null)
           if (res && res.ok) {
             updated = true
-          } else {
-            cloudLog('场馆地址回填云端失败（' + doc.id + '）：' + ((res && res.msg) || '云函数未部署'))
-          }
+          } 
         }
         // 只有云端写入成功才标记完成，失败时下次同步继续重试
         if (updated) {
@@ -1067,13 +967,6 @@ async function syncAll() {
   }
   if (!ready()) {
     // 逐项打印失败原因，定位是哪一环不通（模拟器常见：基础库过低 / 测试号 / 账号无云环境权限）
-    cloudLog(
-      '同步跳过：云开发不可用 —— ' +
-        'wx.cloud:' + (typeof wx.cloud) +
-        '，已初始化:' + _inited +
-        '，环境ID:' + (CLOUD_ENV || '未配置') +
-        '（模拟器请检查：调试基础库 ≥ 2.2.3 / 工具登录账号是否有该云环境权限 / 是否以测试号打开项目）'
-    )
     return out
   }
   // 已有同步在跑时等待其结束，避免管理员保存后的这次 syncAll 被直接跳过
@@ -1090,10 +983,6 @@ async function syncAll() {
     if (out.pushFailed > 0) {
       _failStreak++
       _retryNotBefore = Date.now() + Math.min(_failStreak * 60000, 300000)
-      cloudLog(
-        '同步完成但有 ' + out.pushFailed + ' 条推送失败，标志位保留；' +
-          _failStreak + ' 次连续失败 → ' + Math.round((_retryNotBefore - Date.now()) / 1000) + ' 秒后再重试'
-      )
     } else {
       // 本次同步向云端写入了新数据（推送 / 打历史标记）→ 统一抬一次远端 rev 通知其他端；
       // 先 bump 再读 rev，本机已同步版本号包含自身 bump，不会自我触发下一轮同步
@@ -1104,7 +993,6 @@ async function syncAll() {
       _failStreak = 0
       _retryNotBefore = 0
     }
-    cloudLog('同步完成：推送 ' + out.pushed + '（失败 ' + out.pushFailed + '）、标记历史 ' + out.invalidated + '、拉取记录 ' + out.pulled + '、拉取留言 ' + out.msgsPulled + '、同步删除 ' + out.removed)
     if (_onSynced && (out.pulled || out.msgsPulled || out.venueInfoPulled || out.removed)) {
       try {
         _onSynced(out)
@@ -1115,11 +1003,6 @@ async function syncAll() {
   } catch (e) {
     _failStreak++
     _retryNotBefore = Date.now() + Math.min(_failStreak * 60000, 300000)
-    cloudLog(
-      '同步异常：' + (e && e.message) + '；' +
-        _failStreak + ' 次连续失败 → ' + Math.round((_retryNotBefore - Date.now()) / 1000) + ' 秒后再重试',
-      e
-    )
     // 异常时不清标志位，退避后由 30 秒监测自动重试
   } finally {
     _syncing = false
@@ -1255,14 +1138,10 @@ async function doSyncAll(out) {
   const remoteVenueInfoPromise = pullVenueInfo()
   const remote = await pullRecords()
   if (!remote) {
-    cloudLog('跳过记录合并（拉取失败，本地数据保留）')
     return
   }
   // 场馆地址为空 / null / 未填写地址：用该坐标最近 POI 回填，并写回云端
   out.addressFilled = await backfillRemoteAddresses(remote)
-  if (!remote.length) {
-    cloudLog('云端三张记录表均为空（拉取成功）→ 以云端为准，移除本地已同步缓存记录')
-  }
   const remoteMap = {}
   remote.forEach((d) => {
     remoteMap[d.id] = d
@@ -1295,17 +1174,6 @@ async function doSyncAll(out) {
   const keyByCat = { free: 'table_free', training: 'table_training', buddy: 'table_buddy' }
   remote.forEach((doc) => {
     if (!isValidDoc(doc)) return // 历史 / 过期：不进本机（上面已同步移除本地已有行）
-    if (doc.id === 'imp-free-39.714420%2C116.066823') {
-      cloudLog('[场馆拉取] 目标记录：' + JSON.stringify({
-        id: doc.id,
-        desc: doc.desc,
-        images: (doc.images || []).length,
-        media: (doc.media || []).length,
-        video: doc.video,
-        venueCode: doc.venueCode,
-        updatedAt: doc.updatedAt
-      }))
-    }
     let found = null
     let idx = -1
     for (const key of TABLE_KEYS) {
@@ -1361,7 +1229,6 @@ async function doSyncAll(out) {
   //    拉取失败 → 跳过留言合并（本地数据保留）
   const remoteMsgs = await remoteMsgsPromise
   if (!remoteMsgs) {
-    cloudLog('跳过留言合并（拉取失败，本地数据保留）')
     return
   }
   const local = readStorage(MSG_KEY, [])
@@ -1479,7 +1346,6 @@ function adminLogin(password) {
       success: (res) => resolve(res.result || { ok: false }),
       fail: (e) => {
         const err = (e && (e.errMsg || e.message)) || '未知错误'
-        cloudLog('云函数 admin 未部署或调用失败：' + err)
         resolve({ ok: false, msg: '云函数调用失败：' + err })
       }
     })
@@ -1552,12 +1418,10 @@ function callAdmin(action, data) {
         const result = res.result || { ok: false }
         // 管理端操作成功 = 数据库有更改 → 标志位置 true（30 秒内各端重新加载）
         if (result.ok) markDirty()
-        else cloudLog('管理操作失败（' + action + '）：' + (result.msg || '未知'))
         resolve(result)
       },
       fail: (e) => {
         const err = (e && (e.errMsg || e.message)) || '未知错误'
-        cloudLog('云函数调用失败（' + action + '）：' + err + ' —— 请确认已在开发者工具部署 cloudfunctions/admin')
         resolve({ ok: false, msg: '云函数调用失败：' + err })
       }
     })
@@ -1614,10 +1478,8 @@ async function pushUserAccount(profile) {
         }
       })
     markDirty()
-    cloudLog('用户账号已写入云端 user 表：' + nick)
     return true
   } catch (e) {
-    cloudLog('用户账号写入云端失败（' + nick + '）：' + (e && e.errMsg ? e.errMsg : e && e.message))
     return false
   }
 }
@@ -1630,7 +1492,6 @@ async function pushUserAccount(profile) {
  */
 async function refreshUsers(localUsers) {
   if (!ready()) {
-    cloudLog('用户列表同步跳过：云开发不可用')
     return false
   }
   const base = Array.isArray(localUsers) ? localUsers.filter((u) => u && u.nickname) : []
@@ -1664,10 +1525,8 @@ async function refreshUsers(localUsers) {
         createdAt: d.createdAt || local.createdAt || 0
       })
     })
-    cloudLog('用户列表已按云端同步：云端账号 ' + merged.length + ' 个')
     return merged
   } catch (e) {
-    cloudLog('用户列表同步失败（user 集合）：' + (e && e.errMsg ? e.errMsg : e && e.message))
     return false
   }
 }
@@ -1689,7 +1548,6 @@ async function markDeregister() {
   if (!ready()) return false
   const docId = _userDocId
   if (!docId) {
-    cloudLog('注销标记跳过：本次登录文档不存在（登录未写入云端）')
     return false
   }
   try {
@@ -1698,12 +1556,8 @@ async function markDeregister() {
       .doc(docId)
       .update({ data: { isHistory: true, deregisterAt: Date.now() } })
     markDirty()
-    cloudLog('注销时间已记入本次登录文档（doc: ' + docId + '）')
     return true
   } catch (e) {
-    cloudLog(
-      '注销标记失败（doc: ' + docId + '）：' + (e && e.errMsg ? e.errMsg : e && e.message)
-    )
     return false
   }
 }
@@ -1722,7 +1576,6 @@ function callPoiSync(action, data) {
       success: (res) => resolve(res.result || { ok: false }),
       fail: (e) => {
         const err = (e && (e.errMsg || e.message)) || '未知错误'
-        cloudLog('云函数 poiSync 调用失败（' + action + '）：' + err)
         resolve({ ok: false, msg: '云函数 poiSync 调用失败：' + err })
       }
     })
