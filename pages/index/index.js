@@ -264,8 +264,6 @@ Page({
     myProfile: { nickname: '', avatar: '', intro: '', contact: '' },
     // 游客点「附近搭子 +」时的注册提示页
     showGuestTip: false,
-    // 附近搭子「+」邀请表单：地图限定当前位置周边半径（米），0 = 不限
-    formNearbyRadius: 0,
     // 搭子详情「发送信息」面板：收件人 / 内容 / 语音 / 媒体附件
     showMsgPanel: false,
     // 二级内联页面（发送信息 / 规划路线）打开时：上一级详情面板置灰、按钮禁用
@@ -491,7 +489,8 @@ Page({
     })
     // 导入场馆统一以正式记录为准：清掉早期写入的详情覆盖，避免旧说明/媒体挡住云端数据
     if (venueInfo.purgeImportedDetails) venueInfo.purgeImportedDetails()
-    this.applyTab('free', { fit: false })
+    // 欢迎页阶段只在后台定位城市，不构建列表 / marker，避免进入主界面前多余渲染
+    this._locateStartCity()
     this._refreshSplashUser()
     // 清除超过 2 小时的搭子，之后每分钟检查一次
     this._purgeBuddies()
@@ -503,8 +502,8 @@ Page({
           // 同步后重新打印一次训练列表诊断，避免第一轮诊断发生在云端合并之前
           this._trainingDiagDone = false
           this._freeTargetDiagDone = false
-          // _refreshList 内部已重建列表与标记，不再重复 setData 全量 marker
-          this._refreshList()
+          // 欢迎页阶段只同步数据，不重建列表 / marker；进入主程序后再统一渲染
+          if (this._splashHidden) this._refreshList()
           if (this.data.isAdmin) this._refreshReviewList()
           if (this.data.selected && this.selectedVenue) this.openDetail(this.selectedVenue, true)
         }
@@ -513,7 +512,7 @@ Page({
     // 启动即同步一次：推送本地新增 → 拉取远端搭子 / 留言合并到本地
     // 同步完成后主动刷新一次，避免 onSynced 回调尚未注册时拉取结果不渲染
     cloudSync.syncAll().then(() => {
-      this._refreshList()
+      if (this._splashHidden) this._refreshList()
     }).catch(() => {})
     // 欢迎封面停留 2 秒，期间后台定位所在城市
    // this._startSplash()
@@ -1032,14 +1031,6 @@ Page({
     const targetTab = this._registerTargetTab || ''
     const openBuddyStat = !!this._registerOpenBuddyStat
     const registerSport = this._registerSport || ''
-    const showMain = !!this._registerShowMain
-    if (registerSport) {
-      this._entrySport = registerSport
-      this.setData({
-        tabs: this._tabsData(this.data.isAdmin),
-        activeSportName: this._navActiveSport()
-      })
-    }
     this._registerTargetTab = ''
     this._registerOpenBuddyStat = false
     this._registerSport = ''
@@ -1047,77 +1038,45 @@ Page({
     this._fromRegister = false
     this._registerFromSplash = false
     this._sportLocked = false
-    // 非乒乓运动卡片：留在主程序的运动场馆 tab，隐藏免费球场 tab
-    if (registerSport && !isBuddySport(registerSport) && poiConfigOf(registerSport)) {
-      this._setSportMode(registerSport)
-    } else if (registerSport && isBuddySport(registerSport)) {
-      this._clearSportMode()
+    // 欢迎卡片带来运动项目：统一走入口渲染（附近搭子首屏 + 固定 11 比例尺）
+    if (registerSport) {
+      this._enterSportTarget(registerSport)
+      return
     }
-    if (targetTab && targetTab !== this.data.activeTab) {
-      this.applyTab(targetTab, { fit: true })
-      this.setData({ showList: true })
-    }
-    this._applyList(this.data.activeTab)
+    this.applyTab(targetTab || 'buddy', { fit: true, scale: FIRST_TAB_SCALE })
+    this.setData({ showList: true })
     this._hideSplash()
-    // 郊游 / 骑行：直接进入「结伴运动」表单
-    if (isCompanionSport(registerSport)) {
-      const start = this.userLocation || this._centerPoint()
-      this._openAddForm({
-        latitude: start.latitude,
-        longitude: start.longitude
-      })
-      return
-    }
-    if (showMain) {
-      // 乒乓等卡片：只显示主地图 + tab 菜单，不打开 POI 地图页
-      this.setData({ showList: true })
-      return
-    }
-    // 非乒乓运动卡片已由 _setSportMode 加载云端数据，不再打开独立 POI 地图页
-    if (targetTab === 'buddy' && openBuddyStat) {
-      setTimeout(() => this.openBuddyStat(), 350)
-    }
+    if (openBuddyStat) setTimeout(() => this.openBuddyStat(), 350)
   },
 
   /** 欢迎页卡片进入主程序：乒乓进入搭子页，郊游 / 骑行进入结伴运动，其他运动进入运动场馆 tab */
-  _enterSportTarget(name) {
+  /** 运动卡片进入主程序：所有项目第一活动页都是附近搭子；入口计算中心并固定 11 比例尺 */
+  _enterSportTarget(name, opts) {
+    opts = opts || {}
+    const fit = opts.fit !== false
     this._sportLocked = false
     this._entrySport = name
     this.setData({
       tabs: this._tabsData(this.data.isAdmin),
       activeSportName: this._navActiveSport()
     })
-    if (isBuddySport(name)) {
-      this._clearSportMode()
-      this.applyTab('buddy', { fit: true })
-      this.setData({ showList: true })
-      this._hideSplash()
-      return
-    }
-    if (isCompanionSport(name)) {
-      this._clearSportMode()
-      this.applyTab('buddy', { fit: true })
-      this.setData({ showList: true })
-      this._hideSplash()
+    const buddy = isBuddySport(name)
+    const companion = isCompanionSport(name)
+    // POI 运动只预加载云端场地数据；首屏仍统一渲染当前运动的搭子
+    if (!buddy && !companion && poiConfigOf(name)) this._setSportMode(name)
+    else this._clearSportMode()
+
+    this.applyTab('buddy', { fit: fit, scale: FIRST_TAB_SCALE })
+    this.setData({ showList: true })
+    this._hideSplash()
+
+    if (companion) {
       const start = this.userLocation || this._centerPoint()
       this._openAddForm({
         latitude: start.latitude,
         longitude: start.longitude
       })
-      return
     }
-    if (poiConfigOf(name)) {
-      this._setSportMode(name)
-      this.applyTab('training', { fit: true })
-      this.setData({ showList: true })
-      this._hideSplash()
-      return
-    }
-    this._clearSportMode()
-    this.applyTab('buddy', { fit: true })
-    this.setData({ showList: true })
-    this._hideSplash()
-    setTimeout(() => this.openBuddyStat(), 350)
   },
 
   /** 打开附近搭子统计表单 */
@@ -1205,7 +1164,7 @@ Page({
     // 换人登录：上一用户的表单草稿作废；列表 / 搭子表格按新用户名重建「我」标记
     this._draft = null
     this._lastFormUser = ''
-    this._applyList(this.data.activeTab)
+    if (this._splashHidden) this._applyList(this.data.activeTab)
     // 切换到普通用户：退出管理员（删除按钮 / 复选框随之隐藏）
     this._adminLogout()
     // 新登录用户有未读留言 → 弹出收到的信息面板
@@ -1272,6 +1231,7 @@ Page({
 
     const proceed = (sportName) => {
       const hasRecord = this._hasUserLoginRecord()
+      console.log('hasRecord', hasRecord, sportName)
       setTimeout(() => {
         if (hasRecord) {
           this._enterSportTarget(sportName)
@@ -1363,7 +1323,7 @@ Page({
         showList: true,
         listSearchText: ''
       })
-      this._enterSportTarget(sportName)
+      this._enterSportTarget(sportName, { fit: false })
       this._sportLocked = false
     }
 
@@ -1692,9 +1652,8 @@ Page({
     this.setData({ splashHide: true })
     // 用户进入主界面第一时间：本地缓存与云端比对（云端为准），过期缓存立即清理
     cloudSync.syncAll().catch(() => {})
-    // 进入主界面：按当前登录用户重建列表与搭子表格（「我」标记随用户变化）
+    // 入口渲染已由 applyTab 完成：这里只清理草稿，不再重复重建列表 / marker
     this._draft = null
-    this._applyList(this.data.activeTab)
     this._fadeTimer = setTimeout(
       () => this.setData({ showSplash: false, pickedSport: '' }),
       SPLASH_FADE
@@ -1718,8 +1677,7 @@ Page({
         this.userLocation = loc
         this.meOverride = null
         recordLogin(loc)
-        // 手动选过城市：保留所选城市视野，不被实时定位覆盖
-        if (!this._cityPicked) this._centerOnUser(LOCATED_SCALE)
+        // 入口地图中心已在选择运动卡片时计算；定位回调只记录位置，不再改变视野
       },
       fail: () => {
         recordLogin(null)
@@ -1808,12 +1766,11 @@ Page({
       showVideo: false,
       mediaIndex: 0,
       route: null,
-      polyline: [],
-      formNearbyRadius: 0
+      polyline: []
     }
     // 逻辑状态先行（供 _syncMarkers 判定），视觉状态随列表 / 标记一起提交
     Object.assign(this.data, extra)
-    this._applyList(tab.key, !opt || opt.fit !== false, extra)
+    this._applyList(tab.key, !opt || opt.fit !== false, extra, opt && opt.scale)
   },
 
   /** 距离计算基准点：地图当前中心 → 我的位置 → 默认城市 */
@@ -1864,7 +1821,7 @@ Page({
    * 渐进加载：首屏只放中心附近 INITIAL_LOAD 条（与地图同时出现），
    * 剩余数据在后台按 LOAD_STEP 分批补齐，避免一次性 setData 大量 marker 卡顿。
    */
-  _applyList(key, fit, extraPatch) {
+  _applyList(key, fit, extraPatch, fixedScale) {
     const cityName = this._resolveCity()
     const full = this._buildList(key, cityName)
     // 搭子页地图概览还要叠加同城场馆，一起纳入渐进计数
@@ -1897,17 +1854,17 @@ Page({
       const firstVisit = !this._tabVisited[key]
       const max = first.reduce((m, v) => Math.max(m, metersBetween(center, v)), 0)
       patch.mapCenter = { latitude: center.latitude, longitude: center.longitude }
-      // 三个菜单首次进入统一用较远视野（默认 scale 16 看不到数据），之后按实际距离计算
-      patch.mapScale = firstVisit
+      // 入口统一固定 11；其他 fit 场景仍按首次 / 数据距离计算
+      patch.mapScale = fixedScale || (firstVisit
         ? FIRST_TAB_SCALE
-        : (first.length ? this._scaleFor(max) : this._scaleFor(FREE_RADIUS))
-      this._logMapScale('applyTab fit -> mapScale', patch.mapScale, { key, firstVisit })
+        : (first.length ? this._scaleFor(max) : this._scaleFor(FREE_RADIUS)))
+      this._logMapScale('applyList fit -> mapScale', patch.mapScale, { key, firstVisit, fixedScale: !!fixedScale })
       if (firstVisit) this._tabVisited[key] = true
       this._ignoreRegion()
     }
     // 列表、视野、标记合并为同一次 setData：点击菜单当帧即可看到地标
     this._syncMarkers(patch, first)
-    if (fit && center && this.mapCtx) {
+    if (fit && center && this.mapCtx && !fixedScale) {
       setTimeout(() => {
         this.mapCtx.moveToLocation(center)
         // 原生地图改变视野会重建标记图层：移动后必须整数组重设一次，
@@ -2777,43 +2734,6 @@ Page({
         zIndex: 95
       })
     }
-    // 邀请搭子表单（从附近搭子「+」进入）：只显示当前位置周边 5 公里的场馆和搭子
-    // 仅在邀请表单真正打开时生效：防止关闭表单后残留半径把普通球场/场馆标记过滤掉
-    const nearbyRadius = this.data.showForm ? (this.data.formNearbyRadius || 0) : 0
-    const nearbyCenter = this._centerPoint()
-    if (nearbyRadius && nearbyCenter) {
-      const inRange = (v) =>
-        v && isFinite(Number(v.latitude)) && isFinite(Number(v.longitude)) &&
-        metersBetween(nearbyCenter, v) <= nearbyRadius
-      const venues = companion
-        ? []
-        : (this._buddyOverviewVenues || VENUES.concat(table.allVenues()))
-          .filter((v) => v && v.category !== 'buddy' && inRange(v))
-      venues.forEach((v, i) => {
-        markers.push({
-          id: 20000 + i,
-          latitude: Number(v.latitude),
-          longitude: Number(v.longitude),
-          iconPath: this._markerIcon(v),
-          width: 30,
-          height: 30,
-          anchor: { x: 0.5, y: 1 },
-          zIndex: 10
-        })
-      })
-      ;(list || []).filter((v) => v && v.category === 'buddy' && inRange(v)).forEach((v, i) => {
-        markers.push({
-          id: 40000 + i,
-          latitude: Number(v.latitude),
-          longitude: Number(v.longitude),
-          iconPath: this._markerIcon(v),
-          width: 30,
-          height: 30,
-          anchor: { x: 0.5, y: 1 },
-          zIndex: 12
-        })
-      })
-    }
     // 菜单「附近搭子」获取焦点：地图标注所有球场 / 场馆地标；
     // 有搭子的场地「地标 ↔ 搭子数量 logo」交替闪烁，不在场地上的搭子在实际位置闪烁
     const buddyOverview =
@@ -2826,7 +2746,7 @@ Page({
       !this.data.selected &&
       !this.data.route
     this._ensureBlinkTimer(buddyOverview)
-    if (!nearbyRadius && !buddyOverview) {
+    if (!buddyOverview) {
       const renderList = companion ? list.filter((v) => v && v.category === 'buddy') : list
       renderList.forEach((v, i) => {
         const sel = !!selId && v.id === selId
@@ -2843,9 +2763,10 @@ Page({
           zIndex: dragging ? 120 : sel ? 100 : 10
         })
       })
-    } else if (!nearbyRadius) {
-      this._appendBuddyOverview(markers, list)
-    }
+    } 
+    // else if (!nearbyRadius) {
+    //   this._appendBuddyOverview(markers, list)
+    // }
     // 添加表单打开期间：在选点位置显示对应分类的 logo（搭子为男/女/神秘人物图标）
     if (this.data.showForm && this.data.form && this.data.form.latitude) {
       markers.push({
@@ -3048,24 +2969,20 @@ Page({
           gender: profile.gender || ''
         }
       })
-      if (hadDetail) this._syncMarkers()
       return
     }
-    // 再点当前菜单：收起 / 展开该分类的数据列表
+    // 再点当前菜单：收起 / 展开该分类的数据列表；地图中心和 11 比例尺保持不变
     if (key === this.data.activeTab) {
       const showList = !this.data.showList
-      // 默认 activeTab 就是 free：首次点「免费球场」走的就是这条分支。
-      // 必须和切换菜单一样重建列表并调整视野，否则地图停留在进入时的定位缩放
-      // （scale 16），球场标记虽已写入但全在视野之外，表现为「地图不显示」。
-      this._applyList(key, true)
+      this._applyList(key, false)
       this.setData({
         showList,
-        // 展开才显示该菜单的内容说明，收起则隐藏
         hint: showList ? this._hintFor(this.data.cityName) : ''
       })
       return
     }
-    this.applyTab(key, { fit: true })
+    // 底部 tab 只切换活动焦点，不改变地图中心 / 缩放
+    this.applyTab(key, { fit: false })
     // 点击菜单项 → 以无序列表展示该分类的数据（按距离由近到远）
     this.setData({ showList: true, hint: this._hintFor(this.data.cityName) })
   },
@@ -4554,7 +4471,6 @@ Page({
       showForm: true,
       showLocSheet: false,
       showList: false,
-      formNearbyRadius: nearby ? NEARBY_FORM_RADIUS : 0,
       hint: this._hintFor(this.data.cityName),
       selected: null,
       route: null,
@@ -6198,7 +6114,7 @@ Page({
     }
     this._formSnapshot = null
     this._adminFormSnapshot = null
-    this.setData({ showForm: false, showLocSheet: false, showPoiSheet: false, formNearbyRadius: 0, hint: '', voiceTip: false, mediaReview: false })
+    this.setData({ showForm: false, showLocSheet: false, showPoiSheet: false, hint: '', voiceTip: false, mediaReview: false })
     // 详情「补充资料」表单：取消后回到当前场馆详情
     if (isSupplement) {
       const venue = VENUES.concat(table.allVenues()).find((v) => v.id === form.supplementVenueId)
@@ -6576,7 +6492,6 @@ Page({
             showForm: false,
             showLocSheet: false,
             showPoiSheet: false,
-            formNearbyRadius: 0,
             hint: ''
           })
           return
@@ -6711,7 +6626,7 @@ Page({
     // 保存后进入新记录展示，不再返回父详情
     this._parentDetail = null
     // 表单关闭：菜单项 / 二级列表表单与地图上方说明一并取消
-    this.setData({ showForm: false, showLocSheet: false, showPoiSheet: false, formNearbyRadius: 0, hint: '' })
+    this.setData({ showForm: false, showLocSheet: false, showPoiSheet: false, hint: '' })
     // 切到对应菜单，并把地图移到新位置，立即看到新标记
     this.applyTab(form.category, { fit: false })
     this._logMapScale('save form -> mapScale', LOCATED_SCALE)
@@ -6906,7 +6821,7 @@ Page({
       // 换人：上一用户表单草稿作废，列表 / 搭子表格按 admin 重建「我」标记
       this._draft = null
       this._lastFormUser = ''
-      this._applyList(this.data.activeTab)
+      if (this._splashHidden) this._applyList(this.data.activeTab)
       // 管理员登录云端后端：密码校验通过后本机 openid 记入管理员名单（之后才能管理远端数据）
       cloudSync.adminLogin(adminPwdInput).then((r) => {
         if (r && r.ok) {
