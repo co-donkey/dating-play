@@ -152,7 +152,7 @@ const SPORT_CARDS = [
 
 /**
  * 运动卡片 → 腾讯位置服务关键词 / 云数据库集合 / 地图标题
- * 复用原来「撸铁 → 健身馆地图」的逻辑，统一走 keyword + collection。
+ * 每种运动使用独立集合；training_records 现为乒乓球专用，其余运动不再共用。
  */
 const SPORT_POI_CONFIG = {
   乒乓球: { keyword: '乒乓球', collection: 'training_records', label: '乒乓球馆' },
@@ -165,6 +165,26 @@ const SPORT_POI_CONFIG = {
   骑行: { keyword: '骑行', collection: 'custom', label: '骑行' },
   郊游: { keyword: '郊游', collection: 'custom', label: '郊游' },
   跳舞: { keyword: '公园', collection: 'park', label: '公园' }
+}
+
+/** 附近搭子页顶部统计的固定附加数：展示数 = 实际搭子数 + 当前运动附加数 */
+const BUDDY_COUNT_OFFSET = {
+  乒乓球: 4222,
+  羽毛球: 2729,
+  游泳: 1623,
+  撸铁: 2148,
+  养生: 1937,
+  K歌: 3259,
+  酒吧: 4376,
+  骑行: 1623,
+  郊游: 1788,
+  跳舞: 3266
+}
+
+function buddyCountOffset(name) {
+  const key = String(name || '').trim()
+  if (key.toLowerCase() === 'k歌') return BUDDY_COUNT_OFFSET['K歌']
+  return BUDDY_COUNT_OFFSET[key] || 0
 }
 
 /** 兼容大小写：k歌 / K歌 都命中同一份配置 */
@@ -398,6 +418,8 @@ Page({
     loadedCount: 0,
     loadTarget: 0,
     totalCount: 0,
+    // 顶部展示数：搭子页 = 实际搭子数 + 固定附加数，其他列表保持真实数量
+    displayCount: 0,
     loadingMore: false,
     markers: [],
     polyline: [],
@@ -931,19 +953,22 @@ Page({
       .catch((err) => { console.log('[POI] 云端读取异常', err) })
   },
 
-  /** 云端 POI 是否属于当前卡片：集合归属优先，custom 共享集合才强制按关键词区分 */
+  /** 云端 POI 是否属于当前卡片：每类运动独立集合；仅兼容旧混入数据和 custom 自定义关键词 */
   _poiRowMatchesSport(row, cfg) {
     if (!row || !cfg) return false
     const collection = String(cfg.collection || '').trim()
     const keyword = String(cfg.keyword || '').trim().toLowerCase()
     if (!keyword) return true
+    const rowKeyword = String(row.keyword || row.sportKeyword || '').trim().toLowerCase()
+    // 同步写入的 POI 带明确关键词：严格相等，避免「羽毛球」场馆混进「乒乓球」集合
+    if (rowKeyword) return rowKeyword === keyword
     const hitKeyword = [row.name, row.address, row.poiCategory, row.category, row.recordCategory, cfg.label]
       .some((field) => String(field || '').trim().toLowerCase().indexOf(keyword) >= 0)
-    const rowKeyword = String(row.keyword || row.sportKeyword || '').trim().toLowerCase()
-    if (rowKeyword) return rowKeyword === keyword || hitKeyword
-    // custom 集合被多个自定义关键词共用，必须靠关键词文本区分；
-    // bar / park 等独立集合直接信任集合归属，名称不含「酒吧」的清吧 / Livehouse 也应显示
+    // custom 仍是多个自定义关键词共用，必须靠关键词区分
     if (collection === 'custom') return hitKeyword
+    // training_records 已改为乒乓球专用；这里仅兼容旧版本混入的其他关键词数据
+    if (collection === 'training_records') return hitKeyword
+    // badminton / swim / bar / park 等独立集合直接信任集合归属
     return true
   },
 
@@ -1781,12 +1806,18 @@ console.log('onSportTap', name, card)
     this._ensureListVenueAddresses(full)
     this._loadCursor = first.length
     this._shownCount = shown
+    // 附近搭子页展示数 = 实际搭子条数 + 当前运动固定附加数；场馆列表仍用真实总数
+    const buddyActual = key === 'buddy' ? full.filter((v) => v && v.category === 'buddy').length : 0
+    const displayCount = key === 'buddy'
+      ? buddyActual + buddyCountOffset(this._currentSport())
+      : target
     const patch = Object.assign({}, extraPatch || {}, {
       list: first,
       loadedCount: shown,
       loadTarget: target,
       // 顶部标题总数固定为本次匹配总量，不随渐进加载的 list.length 变化
       totalCount: target,
+      displayCount,
       loadingMore: shown < target,
       cityName: cityName || '',
       addLabel: ADD_LABEL[key] || '添加',
@@ -2864,7 +2895,6 @@ console.log('onSportTap', name, card)
       this.setData({
         showProfile: true,
         showList: false,
-        hint: '',
         // 二级详情页 / 路线 / 视频一并关闭
         selected: null,
         route: null,
@@ -4383,7 +4413,6 @@ console.log('onSportTap', name, card)
       showForm: true,
       showLocSheet: false,
       showList: false,
-      hint: this._hintFor(this.data.cityName),
       selected: null,
       route: null,
       polyline: [],
@@ -5004,6 +5033,41 @@ console.log('onSportTap', name, card)
     })
   },
 
+  /** 长按地图「已选位置」→ 添加球场 / 场馆：直接以该点 POI 打开表单，不再弹微信地图选点 */
+  _openVenueFormFromMapPoint(category, price, point) {
+    if (!point || point.latitude == null || point.longitude == null) return
+    const p = {
+      latitude: Number(point.latitude),
+      longitude: Number(point.longitude)
+    }
+    if (!isFinite(p.latitude) || !isFinite(p.longitude)) return
+    // 定位图标与表单分类图标一起落在长按点
+    this.meOverride = { latitude: p.latitude, longitude: p.longitude }
+    const form = this._makeForm(category, price, p, null)
+    form.fromMapPoint = true
+    form.latitude = p.latitude
+    form.longitude = p.longitude
+    form.locationText = '正在获取位置…'
+    this._openDescribe(category, price, p, null, {
+      form,
+      skipFillLocation: true,
+      skipFocus: true
+    })
+    this._syncMarkers()
+    // 异步回填长按点的 POI 名称；失败时保留「地图选点」占位，用户可自行修改
+    const token = (this._locToken = (this._locToken || 0) + 1)
+    this._landmarkText(p, (text) => {
+      if (this._locToken !== token) return
+      if (!this.data.showForm || !this.data.form || this.data.form.category !== category) return
+      if ((this.data.form.locationText || '') !== '正在获取位置…') return
+      const poi = String(text || '').trim() || '地图选点'
+      this.setData({ 'form.locationText': poi }, () => {
+        // 自动回填不算用户修改，同步更新表单快照
+        this._formSnapshot = this._formSignature(this.data.form)
+      })
+    })
+  },
+
   /**
    * 长按地图「已选位置」→ 邀请搭子：直接打开表单，不再弹微信地图选点。
    * 约定位置锁定为长按点的 POI，隐藏「免费球场 / 运动场馆 / 地图选点」按钮。
@@ -5015,7 +5079,10 @@ console.log('onSportTap', name, card)
       longitude: Number(point.longitude)
     }
     if (!isFinite(p.latitude) || !isFinite(p.longitude)) return
+    // 定位图标与搭子图标一起落在长按点
+    this.meOverride = { latitude: p.latitude, longitude: p.longitude }
     const form = this._makeForm('buddy', '', p, null)
+    form.fromMapPoint = true
     form.locMode = 'custom'
     form.locVenueId = ''
     form.locationText = '正在获取位置…'
@@ -5030,8 +5097,10 @@ console.log('onSportTap', name, card)
       skipLocOptions: true,
       skipFillLocation: true
     })
-    // 异步回填长按点的 POI 名称
+    // 异步回填长按点的 POI 名称；快速重复打开时以最后一次为准
+    const token = (this._locToken = (this._locToken || 0) + 1)
     this._landmarkText(p, (text) => {
+      if (this._locToken !== token) return
       const poi = String(text || '').trim() || '地图选点'
       this.setData({
         'form.locationText': poi,
@@ -5084,12 +5153,52 @@ console.log('onSportTap', name, card)
       (point, poi) => {
         this._applyBuddyLongPressPoi(point, DETAIL_SCALE)
         const text = String((poi && (poi.name || poi.address)) || '').trim()
-        if (text) this.setData({ 'form.locationText': text, 'form.locPicked': true })
+        if (text) {
+          this.setData({
+            'form.locationText': text,
+            'form.locDisplayName': text,
+            'form.locPicked': true
+          })
+        }
         this._syncMarkers()
       },
       () => {},
       'chooseLandmark wx.chooseLocation'
     )
+  },
+
+  /** 添加球场 / 场馆表单内长按地图：直接把长按点 POI 写入位置栏，不弹添加菜单 */
+  _applyVenueLongPressPoi(point) {
+    if (!point || point.latitude == null || point.longitude == null) return
+    const picked = {
+      latitude: Number(point.latitude),
+      longitude: Number(point.longitude)
+    }
+    if (!isFinite(picked.latitude) || !isFinite(picked.longitude)) return
+    const form = this.data.form
+    if (!form || form.category === 'buddy') return
+    // 当前位置定位图标跟随表单分类图标一起移动
+    this.meOverride = { latitude: picked.latitude, longitude: picked.longitude }
+    this.setData({
+      showMenu: false,
+      menuPoint: null,
+      showLocSheet: false,
+      showPoiSheet: false,
+      hint: '',
+      'form.latitude': picked.latitude,
+      'form.longitude': picked.longitude,
+      'form.locationText': '正在获取位置…'
+    })
+    this._syncMarkers()
+    const token = (this._locToken = (this._locToken || 0) + 1)
+    this._landmarkText(picked, (text) => {
+      if (this._locToken !== token) return
+      if (!this.data.showForm || !this.data.form || this.data.form.category === 'buddy') return
+      if ((this.data.form.locationText || '') !== '正在获取位置…') return
+      const poi = String(text || '').trim() || '地图选点'
+      this.setData({ 'form.locationText': poi })
+      this._syncMarkers()
+    })
   },
 
   /**
@@ -5103,6 +5212,8 @@ console.log('onSportTap', name, card)
       longitude: Number(point.longitude)
     }
     if (!isFinite(picked.latitude) || !isFinite(picked.longitude)) return
+    // 当前位置定位图标与搭子图标同步移动到长按点
+    this.meOverride = { latitude: picked.latitude, longitude: picked.longitude }
     // 先同步写入坐标并刷新标记：长按当帧就显示位置 logo，不等逆地理编码返回
     this.setData({
       showMenu: false,
@@ -5115,6 +5226,7 @@ console.log('onSportTap', name, card)
       'form.latitude': picked.latitude,
       'form.longitude': picked.longitude,
       'form.locationText': '正在获取位置…',
+      'form.locDisplayName': '正在获取位置…',
       'form.locPicked': false,
       'form.locEmpty': false
     })
@@ -5122,11 +5234,15 @@ console.log('onSportTap', name, card)
     if (focusScale !== 0) this._focusOnPoint(picked, focusScale || DETAIL_SCALE)
     this._syncMarkers()
     // POI 名称异步回填；失败时保留坐标，提示用户可编辑详细地址
+    const token = (this._locToken = (this._locToken || 0) + 1)
     this._landmarkText(picked, (text) => {
-      const poiText = String(text || '').trim()
+      if (this._locToken !== token) return
+      if (!this.data.showForm || !this.data.form || this.data.form.category !== 'buddy') return
+      const poiText = String(text || '').trim() || '地图选点'
       this.setData({
-        'form.locationText': poiText || '地图选点',
-        'form.locPicked': !!poiText
+        'form.locationText': poiText,
+        'form.locDisplayName': poiText,
+        'form.locPicked': !!String(text || '').trim()
       })
       this._syncMarkers()
     })
@@ -5281,15 +5397,21 @@ console.log('onSportTap', name, card)
     if (this._multiTouch) return
     if (Date.now() - (this._lastLongPressAt || 0) < 1200) return
     this._lastLongPressAt = Date.now()
-    // 邀请搭子表单内长按地图：直接以该点 POI 作为约定位置，不弹添加菜单
+    // 表单内长按地图直接更新位置 POI（长按地图点打开的表单，或未锁定场馆的邀请表单），不弹添加菜单
     if (
       this.data.showForm &&
       this.data.form &&
-      this.data.form.category === 'buddy' &&
-      !this.data.form.locLockedToVenue
+      (this.data.form.fromMapPoint ||
+        (this.data.form.category === 'buddy' && !this.data.form.locLockedToVenue))
     ) {
       // focusScale = 0：只在手指按下的位置加标记，不移动地图视图
-      const apply = (point) => this._applyBuddyLongPressPoi(point, 0)
+      const apply = (point) => {
+        if (this.data.form && this.data.form.category === 'buddy') {
+          this._applyBuddyLongPressPoi(point, 0)
+        } else {
+          this._applyVenueLongPressPoi(point)
+        }
+      }
       if (hasPoint || x == null || y == null) {
         apply(fallbackPoint)
         return
@@ -5666,10 +5788,10 @@ console.log('onSportTap', name, card)
       return
     }
     // 标注免费 → 绿色标记；标注收费 → 红色标记；添加搭子 → 粉色标记
-    // 先打开微信地图选点（起点为已选位置），选择或取消后打开对应表单
+    // 长按菜单直接以长按点的 POI 打开表单，不再弹微信地图选点窗口
     if (action === 'free' && this.data.sportMode) return
-    if (action === 'free') this._pickThenOpenForm('free', 'free', point)
-    else if (action === 'paid') this._pickThenOpenForm('training', 'paid', point)
+    if (action === 'free') this._openVenueFormFromMapPoint('free', 'free', point)
+    else if (action === 'paid') this._openVenueFormFromMapPoint('training', 'paid', point)
     else if (action === 'buddy') this._openBuddyFormFromMapPoint(point)
   },
 
@@ -5700,7 +5822,6 @@ console.log('onSportTap', name, card)
       pickMode: false,
       showLocSheet: false,
       showPoiSheet: false,
-      hint: this._hintFor(this.data.cityName),
       selected: null,
       route: null,
       polyline: [],
@@ -5725,9 +5846,9 @@ console.log('onSportTap', name, card)
     if (category === 'buddy') {
       this._startMeetTimer()
       if (!opts.skipRedraw) this._syncMarkers()
-    } else {
-      // 免费球场 / 运动场馆：一级菜单加号 → 微信地图选点后打开表单，
-      // 地图同样快速定位到选点并放到最大比例
+    } else if (!opts.skipFocus) {
+      // 免费球场 / 运动场馆：常规入口打开表单后聚焦到选点；
+      // 长按地图点入口保持当前视野，避免地图重绘
       this._focusOnPoint(point)
     }
   },
@@ -6019,14 +6140,14 @@ console.log('onSportTap', name, card)
     this._stopRecording()
     this._stopMeetTimer()
     this._draft = null
-    // 关闭表单：地图上方说明与录音提示一并隐藏
+    // 关闭表单：只复位表单自身状态，地图上方标题 / 提示保持不变
     if (this._voiceTipTimer) {
       clearTimeout(this._voiceTipTimer)
       this._voiceTipTimer = null
     }
     this._formSnapshot = null
     this._adminFormSnapshot = null
-    this.setData({ showForm: false, showLocSheet: false, showPoiSheet: false, hint: '', voiceTip: false, mediaReview: false })
+    this.setData({ showForm: false, showLocSheet: false, showPoiSheet: false, voiceTip: false, mediaReview: false })
     // 详情「补充资料」表单：取消后回到当前场馆详情
     if (isSupplement) {
       const venue = VENUES.concat(table.allVenues()).find((v) => v.id === form.supplementVenueId)
@@ -6039,7 +6160,7 @@ console.log('onSportTap', name, card)
     if (this._restoreParentDetail(true)) return
     // 从场馆列表页「+」进来的表单：取消后回到场馆列表页
     if (fromList) {
-      this.setData({ showList: true, hint: this._hintFor(this.data.cityName) })
+      this.setData({ showList: true })
       this._syncMarkers()
       return
     }
@@ -6169,8 +6290,7 @@ console.log('onSportTap', name, card)
         supplementMode: false,
         adminDetailForm: false,
         showInfoEdit: false,
-        infoForm: null,
-        hint: ''
+        infoForm: null
       })
       this.closeAll()
       this._refreshList()
@@ -6190,7 +6310,7 @@ console.log('onSportTap', name, card)
     cloudSync.markDirty()
     await cloudSync.syncAll()
     this._formFromList = false
-    this.setData({ showForm: false, supplementMode: false, hint: '' })
+    this.setData({ showForm: false, supplementMode: false })
     this._refreshList()
     await this.openDetail(table.allVenues().find((v) => v.id === venueId) || venue, true)
     wx.showToast({ title: '已保存并同步云端', icon: 'success' })
@@ -6275,7 +6395,7 @@ console.log('onSportTap', name, card)
     cloudSync.syncAll().catch(() => {})
     const venue = VENUES.concat(table.allVenues()).find((v) => v.id === venueId)
     this._formFromList = false
-    this.setData({ showForm: false, supplementMode: false, hint: '' })
+    this.setData({ showForm: false, supplementMode: false })
     if (venue) {
       // 详情面板异步打开：不阻塞提交与云端上传；审核时机只取决于管理员登录
       this.openDetail(venue, true).catch(() => {})
@@ -6304,12 +6424,7 @@ console.log('onSportTap', name, card)
     this._stopMeetTimer()
     this._landmarkPickMode = false
     const form = this.data.form
-    // 游客 / 注册用户新增或补充资料：没有任何字段变化时直接返回，避免误按产生空记录
-    if (this._formSnapshot && !form.adminDetailEdit &&
-      this._formSignature(form) === this._formSnapshot) {
-      wx.showToast({ title: '没有检测到修改', icon: 'none' })
-      return
-    }
+    // 不再按「是否有修改」拦截：每次保存都按约定位置 / 约定时间等必填项校验后提交
     // 搭子：未输入昵称时采用缺省昵称「游客 + 8 位随机数」
     const name =
       form.category === 'buddy' && !(form.name || '').trim()
@@ -6401,17 +6516,20 @@ console.log('onSportTap', name, card)
           this.setData({
             showForm: false,
             showLocSheet: false,
-            showPoiSheet: false,
-            hint: ''
+            showPoiSheet: false
           })
           return
         }
       }
     }
 
-    // 搭子：约定时间不能早于当前时间，也不能超过三个月后
+    // 搭子：约定时间必须已在表单中选好（日期和时间都要有），再做合法性校验
     if (isBuddy) {
-      const meet = new Date(String(form.meetDate || '').replace(/-/g, '/') + ' ' + (form.meetTime || '00:00'))
+      if (!String(form.meetDate || '').trim() || !String(form.meetTime || '').trim()) {
+        wx.showToast({ title: '请选择约定时间', icon: 'none' })
+        return
+      }
+      const meet = new Date(String(form.meetDate).replace(/-/g, '/') + ' ' + form.meetTime)
       if (isNaN(meet.getTime())) {
         wx.showToast({ title: '请选择约定时间', icon: 'none' })
         return
@@ -6495,10 +6613,8 @@ console.log('onSportTap', name, card)
         locId: isBuddy ? form.locVenueId || '' : '',
         // 搭子：按入口运动项目分类别记录（乒乓 / 羽毛球 / 定制关键词等）
         sport: isBuddy ? this._currentSport() : '',
-        // 地址：搭子取约定位置文本；球场 / 场馆 = 地图选点位置 + 详细地址说明
-        address: isBuddy
-          ? locationText
-          : [locationText, addressDetail].filter(Boolean).join(' · '),
+        // 地址：地图选点 POI + 表单填写的详细地址（搭子 / 球场 / 场馆一致）
+        address: [locationText, addressDetail].filter(Boolean).join(' · '),
         latitude: point.latitude,
         longitude: point.longitude,
         city: city ? city.name : '',
@@ -6535,8 +6651,8 @@ console.log('onSportTap', name, card)
     this._ignoreRegion()
     // 保存后进入新记录展示，不再返回父详情
     this._parentDetail = null
-    // 表单关闭：菜单项 / 二级列表表单与地图上方说明一并取消
-    this.setData({ showForm: false, showLocSheet: false, showPoiSheet: false, hint: '' })
+    // 表单关闭：只复位表单状态，标题与提示仍按当前底部菜单显示
+    this.setData({ showForm: false, showLocSheet: false, showPoiSheet: false })
     // 切到对应菜单，并把地图移到新位置，立即看到新标记
     this.applyTab(form.category, { fit: false })
     this.setData({
@@ -6629,6 +6745,7 @@ console.log('onSportTap', name, card)
   _draftFromBuddy(name) {
     const row = table.findByName('buddy', name)
     if (!row) return null
+    const split = this._splitVenueAddressForForm(row)
     return {
       category: 'buddy',
       // 草稿所属用户（打开表单时校验：换人后草稿作废）
@@ -6638,9 +6755,10 @@ console.log('onSportTap', name, card)
       avatar: row.avatar || '',
       subtitle: row.subtitle || '',
       desc: row.desc || '',
-      // 约定位置：沿用保存内容，不再按地标重新生成
+      // 约定位置：沿用保存内容，拆出 POI 与详细地址两个编辑框
       locMode: 'custom',
-      locationText: row.address || '',
+      locationText: split.locationText,
+      address: split.address,
       keepLocationText: true,
       locPicked: true,
       latitude: Number(row.latitude) || 0,

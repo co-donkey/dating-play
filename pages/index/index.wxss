@@ -162,10 +162,10 @@ page {
   box-sizing: border-box;
 }
 
-/* 邀请搭子表单：面板高度与「附近搭子」列表一致，保持从底部弹出 */
+/* 邀请搭子 / 结伴运动表单：统一 54vh，与列表页 / 详情页 / 我的详情页保持一致 */
 .panel.add-panel.add-panel-buddy {
   top: auto !important;
-  height: 56vh !important;
+  height: 54vh !important;
   border-radius: 28rpx 28rpx 0 0 !important;
 }
 
@@ -1953,8 +1953,17 @@ page {
 
 
 /* ---------------- 面板通用 ---------------- */
+/* 主流程面板统一 54vh：列表 / 我的 / 详情 / 邀请搭子，避免地图容器高度变化 */
+.panel.profile-page,
+.panel.list-panel,
+.panel.add-panel.add-panel-buddy,
+.panel.add-panel.add-panel-buddy.add-panel-invite {
+  height: 54vh !important;
+}
+
 .panel {
   position: relative;
+  z-index: 100;
   flex-shrink: 0;
   height: 54vh;
   background: #ffffff;
@@ -2452,6 +2461,38 @@ page {
   margin-left: 10rpx;
   color: #cbd5e1;
   font-size: 34rpx;
+}
+
+.app-nav-sidebar {
+  position: fixed;
+  width: 420rpx;
+  height: 100%;
+  background: #fff;
+}
+.app-nav-sidebar-header {
+  color: white;
+  font-size: 28rpx;
+  line-height: 70rpx;
+  text-align: center;
+  background: #1b1b1b;
+  user-select: none;
+  padding: 18rpx;
+}
+.app-nav-myitem{
+  padding-left: 30rpx;
+  display: block;
+  color: white;
+  width: 100%;
+  height: 65px;
+  line-height: 65px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1)!important;
+  border-top: 1px solid black!important;
+  border-left: 5px solid transparent;
+  box-sizing: border-box;
+}
+.app-nav-myitem.active,.app-nav-myitem:hover{
+  border-left: 5px solid #b93632;
+  color: #b93632
 }
 
 /* ---------------- 欢迎封面 ---------------- */
@@ -3080,7 +3121,8 @@ page {
 
 /* ---------------- 菜单项数据列表 ---------------- */
 .list-panel {
-  height: 56vh;
+  /* 与场馆详情 / 我的详情 / 邀请搭子表单统一高度，保持地图容器高度不变 */
+  height: 54vh;
   background: rgba(255, 255, 255, 0.82);
 }
 
@@ -3640,7 +3682,7 @@ page {
 }
 
 .tab.active .tab-label {
-  color: #0f172a;
+  color: #16a34a;
   font-weight: 700;
 }
 
@@ -5415,9 +5457,17 @@ page {
 }
 
 /* ---------------- 邀请搭子：卡片式页面外观（仅样式，不改逻辑） ---------------- */
+/* 与场馆详情使用相同的 54vh 底部面板高度，且参与页面 flex 布局；
+   这样地图可视区域在详情 / 表单两态保持一致，场馆标记不会因地图容器变高而下移 */
 .panel.add-panel.add-panel-buddy.add-panel-invite {
+  position: relative !important;
+  left: auto !important;
+  right: auto !important;
+  bottom: auto !important;
   top: auto !important;
-  height: 56vh !important;
+  width: 100% !important;
+  height: 54vh !important;
+  z-index: 100;
   border-radius: 28rpx 28rpx 0 0 !important;
   background: #f1f5f9;
 }
@@ -5523,6 +5573,16 @@ page {
 
 .add-panel-invite .loc-custom-row {
   margin-top: 0;
+}
+
+.add-panel-invite .loc-custom-row-disabled {
+  opacity: 0.6;
+}
+
+.add-panel-invite .loc-custom-row-disabled .loc-custom-label,
+.add-panel-invite .loc-custom-row-disabled .loc-custom-input,
+.add-panel-invite .loc-custom-row-disabled .optional {
+  color: #cbd5e1;
 }
 
 .add-panel-invite .loc-custom-input {

@@ -45,6 +45,72 @@ const COL_CONFIG = 'admin_config'
 const COL_USERS = 'user'
 const COL_SUPPLEMENTS = 'venue_supplements'
 const COL_DETAILS = 'venue_details'
+const COL_SYNC_FLAGS = 'sync_flags'
+const SYNC_CHANGE_LIMIT = 120
+const SYNC_CHANGE_KEYS = [
+  'records', 'messages', 'supplements', 'details',
+  'removedRecords', 'removedMessages', 'removedSupplements', 'removedDetails'
+]
+
+/** 只把有业务意义的 id 写进 sync_flags；变化过多时回退 full，让客户端重新拉全量 */
+function normalizeSyncChanges(changes) {
+  const out = {}
+  if (!changes || typeof changes !== 'object') return null
+  SYNC_CHANGE_KEYS.forEach((key) => {
+    if (!Array.isArray(changes[key])) return
+    const seen = {}
+    const list = []
+    changes[key].forEach((item) => {
+      let v = null
+      if (key === 'records' || key === 'removedRecords') {
+        if (typeof item === 'string' || typeof item === 'number') {
+          v = { id: String(item), category: '' }
+        } else if (item && item.id) {
+          v = { id: String(item.id), category: String(item.category || '') }
+        }
+      } else if (item !== undefined && item !== null) {
+        v = String(item)
+      }
+      if (!v) return
+      const mark = typeof v === 'string' ? v : v.id + '|' + v.category
+      if (seen[mark]) return
+      seen[mark] = true
+      list.push(v)
+    })
+    if (list.length) out[key] = list
+  })
+  return Object.keys(out).length ? out : null
+}
+
+/** 云函数直接写业务表后更新远端同步标志；其他客户端 30 秒内据此增量拉取 */
+async function touchSyncFlags(changes) {
+  const norm = normalizeSyncChanges(changes)
+  const count = norm
+    ? SYNC_CHANGE_KEYS.reduce((n, key) => n + ((norm[key] && norm[key].length) || 0), 0)
+    : 0
+  const incremental = !!norm && count <= SYNC_CHANGE_LIMIT
+  const data = {
+    at: Date.now(),
+    scope: incremental ? 'incremental' : 'full',
+    changes: incremental ? norm : null
+  }
+  try {
+    await db.collection(COL_SYNC_FLAGS).doc('db').update({
+      data: Object.assign({ rev: _.inc(1) }, data)
+    })
+  } catch (e) {
+    const code = String((e && (e.code || e.errCode)) || '')
+    const msg = String((e && (e.message || e.errMsg)) || '')
+    if (code !== '-502004' && !/not exist|not found|不存在/i.test(msg)) return
+    try {
+      await db.collection(COL_SYNC_FLAGS).doc('db').set({
+        data: Object.assign({ rev: 1 }, data)
+      })
+    } catch (e2) {
+      /* 标志写入失败不影响本次业务操作 */
+    }
+  }
+}
 
 /** 分页读取整个集合 */
 async function fetchAll(collectionName) {
@@ -302,6 +368,7 @@ async function handle(event) {
       await db.collection(recordCol(category)).doc(id).update({
         data: { address, updatedAt: Date.now() }
       })
+      await touchSyncFlags({ records: [{ id, category }] })
       return { ok: true, updated: true }
     } catch (e) {
       return { ok: false, msg: (e && (e.message || e.errMsg)) || '地址回填失败' }
@@ -476,6 +543,7 @@ async function handle(event) {
             )
           })
         }
+        await touchSyncFlags({ records: [{ id, category }] })
         return { ok: true, updated: true, venueCode }
       } catch (e) {
         return { ok: false, msg: (e && (e.message || e.errMsg)) || '正式记录写入失败' }
@@ -495,6 +563,7 @@ async function handle(event) {
         .collection(recordCol(cat))
         .doc(event.id)
         .update({ data: { isHistory: true, invalidAt: Date.now() } })
+      await touchSyncFlags({ records: [{ id: event.id, category: cat }] })
       return { ok: true, msg: '云端记录已标记为历史数据' }
     }
     case 'markMsgInvalid': {
@@ -503,6 +572,7 @@ async function handle(event) {
         .collection(COL_MSGS)
         .doc(event.id)
         .update({ data: { isHistory: true, invalidAt: Date.now() } })
+      await touchSyncFlags({ messages: [event.id] })
       return { ok: true, msg: '云端留言已标记为历史数据' }
     }
     case 'markMsgsInvalidByBuddy': {
@@ -512,6 +582,7 @@ async function handle(event) {
         .collection(COL_MSGS)
         .where({ buddyId: event.buddyId })
         .update({ data: { isHistory: true, invalidAt: Date.now() } })
+      await touchSyncFlags()
       return { ok: true, msg: '云端关联留言已标记为历史数据' }
     }
     case 'markUserInvalidByNick': {
@@ -557,6 +628,7 @@ async function handle(event) {
         records += await markAll(col, { loginNick: nick })
       }
       const msgs = await markAll(COL_MSGS, { fromNick: nick })
+      if (users || records || msgs) await touchSyncFlags()
       return {
         ok: true,
         msg: '已标记历史数据：用户 1、其记录 ' + records + ' 条、其留言 ' + msgs + ' 条'
@@ -578,6 +650,7 @@ async function handle(event) {
         .collection(COL_MSGS)
         .where({ expireAt: expiredCond, isHistory: _.neq(true) })
         .update({ data: { isHistory: true, historyAt: now } })
+      if (recordUpdated || (r2 && r2.stats && r2.stats.updated)) await touchSyncFlags()
       return {
         ok: true,
         msg:
@@ -631,6 +704,7 @@ async function handle(event) {
       } else if (cat !== 'message') {
         removed += await rm(recordCol(cat), { isHistory: true })
       }
+      if (removed) await touchSyncFlags()
       return { ok: true, msg: '已删除历史数据 ' + removed + ' 条' }
     }
     case 'importVenueRecords': {
@@ -649,6 +723,7 @@ async function handle(event) {
       let imported = 0
       let existing = 0
       let addressFilled = 0
+      const importedChanges = []
       const failed = []
       const seen = {}
       // 经纬度相同视为同一场地：不重复写入；但云端已有记录地址缺失时，用最近 POI 地址补全。
@@ -672,14 +747,19 @@ async function handle(event) {
               }
               const data = Object.assign({}, row, { updatedAt: Date.now() })
               await db.collection(recordCol(row.category)).doc(row.id).set({ data })
-              return true
+              return { id: row.id, category: row.category }
             } catch (e) {
               failed.push(row.name)
               return false
             }
           })
         )
-        imported += results.filter(Boolean).length
+        const succeeded = results.filter(Boolean)
+        importedChanges.push(...succeeded)
+        imported += succeeded.length
+      }
+      if (importedChanges.length || addressFilled) {
+        await touchSyncFlags(addressFilled ? null : { records: importedChanges })
       }
       return {
         ok: true,

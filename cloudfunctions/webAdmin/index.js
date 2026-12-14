@@ -22,6 +22,58 @@ const COLLECTIONS = {
   reviews: 'venue_supplements',
   details: 'venue_details'
 }
+const SYNC_CHANGE_LIMIT = 120
+const SYNC_CHANGE_KEYS = [
+  'records', 'messages', 'supplements', 'details',
+  'removedRecords', 'removedMessages', 'removedSupplements', 'removedDetails'
+]
+
+/** 把管理面板的分类 / 文档 id 转成小程序可识别的增量变化 */
+function syncChangesFor(category, id) {
+  if (category === 'buddy' || category === 'free' || category === 'training') {
+    return { records: [{ id, category }] }
+  }
+  if (category === 'messages') return { messages: [id] }
+  if (category === 'reviews') return { supplements: [id] }
+  if (category === 'details') return { details: [id] }
+  return null
+}
+
+/** 云函数直接写业务表后更新远端同步标志；变化过多时回退 full */
+async function touchSyncFlags(changes) {
+  const norm = {}
+  if (changes && typeof changes === 'object') {
+    SYNC_CHANGE_KEYS.forEach((key) => {
+      if (Array.isArray(changes[key]) && changes[key].length) norm[key] = changes[key]
+    })
+  }
+  const hasNorm = Object.keys(norm).length > 0
+  const count = hasNorm
+    ? SYNC_CHANGE_KEYS.reduce((n, key) => n + ((norm[key] && norm[key].length) || 0), 0)
+    : 0
+  const incremental = hasNorm && count <= SYNC_CHANGE_LIMIT
+  const data = {
+    at: Date.now(),
+    scope: incremental ? 'incremental' : 'full',
+    changes: incremental ? norm : null
+  }
+  try {
+    await db.collection('sync_flags').doc('db').update({
+      data: Object.assign({ rev: db.command.inc(1) }, data)
+    })
+  } catch (e) {
+    const code = String((e && (e.code || e.errCode)) || '')
+    const msg = String((e && (e.message || e.errMsg)) || '')
+    if (code !== '-502004' && !/not exist|not found|不存在/i.test(msg)) return
+    try {
+      await db.collection('sync_flags').doc('db').set({
+        data: Object.assign({ rev: 1 }, data)
+      })
+    } catch (e2) {
+      /* 标志写入失败不影响本次业务操作 */
+    }
+  }
+}
 
 function fail(msg) {
   return { ok: false, msg: msg || '操作失败' }
@@ -183,8 +235,10 @@ exports.main = async (event) => {
     const id = String(event.id || '').trim()
     if (!col || !id) return fail('缺少分类或记录 id')
     try {
+      const changes = syncChangesFor(category, id)
       if (action === 'remove') {
         await db.collection(col).doc(id).remove()
+        if (changes) await touchSyncFlags(changes)
         return { ok: true, msg: '已删除' }
       }
       const patch = event.patch && typeof event.patch === 'object' ? Object.assign({}, event.patch) : {}
@@ -192,6 +246,7 @@ exports.main = async (event) => {
       delete patch._openid
       patch.updatedAt = Date.now()
       await db.collection(col).doc(id).update({ data: patch })
+      if (changes) await touchSyncFlags(changes)
       return { ok: true, msg: '已保存' }
     } catch (e) {
       return fail((e && (e.message || e.errMsg)) || '操作失败')
@@ -209,11 +264,13 @@ exports.main = async (event) => {
         await db.collection(COLLECTIONS.reviews).doc(id).update({
           data: { status: 'rejected', reviewedAt: Date.now() }
         })
+        await touchSyncFlags({ supplements: [id] })
         return { ok: true, msg: '已驳回' }
       }
       await db.collection(COLLECTIONS.reviews).doc(id).update({
         data: { status: 'approved', reviewedAt: Date.now() }
       })
+      const changes = { supplements: [id] }
       const idText = String(item.venueId || '')
       const cat = item.category ||
         (idText.indexOf('u-training') === 0 || idText.indexOf('imp-training') === 0 ? 'training' : 'free')
@@ -227,7 +284,11 @@ exports.main = async (event) => {
         await db.collection(COLLECTIONS[cat]).doc(item.venueId).update({
           data: Object.assign(patch, { updatedAt: Date.now() })
         })
+        if (cat === 'free' || cat === 'training' || cat === 'buddy') {
+          changes.records = [{ id: item.venueId, category: cat }]
+        }
       }
+      await touchSyncFlags(changes)
       return { ok: true, msg: '已通过并更新正式记录' }
     } catch (e) {
       return fail((e && (e.message || e.errMsg)) || '审核失败')

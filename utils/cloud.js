@@ -29,7 +29,9 @@
  * 由管理员登录时用密码换取）可以执行删除他人记录 / 清理过期数据 / 修改管理员密码等操作。
  *
  * 客户端策略：本地 wx.storage 仍是同步渲染的数据源（离线可用）；
- *   syncAll() 在启动与每次写操作后调用 —— 推送本地新记录到云端、拉取远端记录合并到本地。
+ *   首次进入执行 syncAll() 全量同步并缓存到 wx.storage，随后把 cloud_first_sync 置 0；
+ *   运行期间 syncAll() 只推送本地未同步数据，30 秒轮询只读 sync_flags 的变化标志，
+ *   看到场馆 / 搭子等增改删时按变化 id 增量拉取并更新本地缓存，避免频繁全表扫描。
  */
 
 /** 云开发环境 ID：在「云开发控制台 - 设置 - 环境设置」查看，替换成自己的环境 ID */
@@ -68,12 +70,12 @@ const RECORD_COLLECTIONS = { free: COL_FREE, training: COL_TRAINING, buddy: COL_
 const COL_VENUE_SUPPLEMENTS = 'venue_supplements'
 const COL_VENUE_DETAILS = 'venue_details'
 
-/** 从记录内容或 id（u-<category>-...）推断分类 */
+/** 从记录内容或 id（u-/imp- + category）推断分类 */
 function recordCategory(row) {
   if (row && (row.category === 'free' || row.category === 'training' || row.category === 'buddy')) {
     return row.category
   }
-  const m = row && String(row.id || '').match(/^u-(free|training|buddy)-/)
+  const m = row && String(row.id || '').match(/^(?:u|imp)-(free|training|buddy)-/)
   return m ? m[1] : 'buddy'
 }
 
@@ -99,19 +101,32 @@ const LBS_KEY = 'TJXBZ-ST6L4-KYMUE-FFHEL-KDIXS-KWFSD'
 /**
  * 数据库更改标志位（dirty flag）：
  * 任何对程序内部数据的更改（用户名 / 搭子 / 场地 / 留言 / 删除等）→ markDirty() 置 true；
- * 超过 30 秒自动置为 false；客户端 watcher 每 30 秒监测，为 true 时重新加载数据库各表数据。
+ * 1.2 秒后合并推送，成功后才清除；失败保留标志，由 30 秒轮询按退避重试。
  */
 const DIRTY_KEY = 'cloud_db_dirty'
 /** 本机已同步到的远端版本号（30 秒监测比对基准） */
 const LAST_REV_KEY = 'cloud_last_rev'
+/** 首次同步标志：默认 1 = 需要全量同步云端并缓存；成功后写 0 */
+const FIRST_SYNC_KEY = 'cloud_first_sync'
+/** 单次增量变化 id 上限：超过则回退全量同步，避免 sync_flags 文档过大 / 拉取并发过高 */
+const SYNC_CHANGE_LIMIT = 120
+/** 本地标脏后延迟合并推送的等待时间（同一波保存只产生一次云端写入） */
+const PUSH_DEBOUNCE_MS = 1200
+/** 增量拉取并发数：与 pullAll 保持一致，避免瞬时大量 POST */
+const FETCH_CONCURRENCY = 8
 /** 媒体上传缓存：本地路径 → 云存储 fileID（避免重复上传同一文件） */
 const UPLOAD_CACHE_KEY = 'cloud_upload_cache'
 
 let _inited = false
 let _dirtyTimer = null
+let _pushTimer = null
 let _watcher = null
 /** 同步进行中标记：避免 30 秒监测与写操作触发的同步重复执行 */
 let _syncing = false
+/** 本地标脏时携带的变更提示（管理端直接写云端等场景使用） */
+let _pendingChangeHints = null
+/** 管理端云函数直接写云端后，下一次同步需要全量拉回本地 */
+let _forceNextFull = false
 /** 同步完成回调（页面注册：云端有拉取 / 删除变化时刷新列表与地图） */
 let _onSynced = null
 
@@ -145,77 +160,205 @@ function init() {
   }
 }
 
-/* ---------------- 数据库更改标志位（多端共用远端版本号） ---------------- */
+/* ---------------- 数据库更改标志位（多端共用远端版本号 + 变化 id） ---------------- */
 
 /**
- * 多客户端场景：本地标志位只对本机有效，跨端更改通知用远端版本号
- * （集合 sync_flags，doc 'db'：{ rev: 自增版本号, at: 最近更改时间 }）。
- * 任一客户端更改数据 → bumpRemoteRev() 使 rev + 1；
- * 所有客户端每 30 秒读一次 rev，比本机已同步的 rev 新 → 重新加载数据库。
+ * 多客户端场景：sync_flags 的 doc 'db' 保存
+ * { rev: 自增版本号, at: 最近更改时间, scope: 'incremental' | 'full', changes: { records, messages, ... } }。
+ * 客户端每 30 秒只读这一个文档：rev 未变不发任何请求；rev 变化时按 changes 里的 id 增量拉取。
+ * 变化 id 超过 SYNC_CHANGE_LIMIT 或来源不明（老版本 / 云函数直接写入）→ scope='full'，回退全量同步。
  */
 
-/** 数据库有更改：本地标志位置 true（30 秒后自动置 false）+ 远端版本号 +1（通知其他端） */
-function markDirty() {
-  writeStorage(DIRTY_KEY, { dirty: true, at: Date.now() })
-  if (_dirtyTimer) clearTimeout(_dirtyTimer)
-  _dirtyTimer = setTimeout(() => {
-    _dirtyTimer = null
-    writeStorage(DIRTY_KEY, { dirty: false, at: Date.now() })
-  }, 30000)
-  bumpRemoteRev()
+const CHANGE_KEYS = [
+  'records', 'messages', 'supplements', 'details',
+  'removedRecords', 'removedMessages', 'removedSupplements', 'removedDetails'
+]
+
+function normalizeChangeItem(key, item) {
+  if (typeof item === 'string' || typeof item === 'number') {
+    return key === 'records' || key === 'removedRecords'
+      ? { id: String(item), category: '' }
+      : String(item)
+  }
+  if (!item || typeof item !== 'object') return null
+  const id = item.id || item._id || item.venueId || item.venue_id
+  if (!id) return null
+  return key === 'records' || key === 'removedRecords'
+    ? { id: String(id), category: String(item.category || '') }
+    : String(id)
 }
 
-/** 远端版本号 +1（去重：并发时只发一次，完成后补发） */
+function normalizeChanges(change) {
+  const out = {}
+  if (!change || typeof change !== 'object') return out
+  CHANGE_KEYS.forEach((key) => {
+    let src = change[key]
+    if (key === 'details' && !src) src = change.venueDetails
+    if (key === 'removedDetails' && !src) src = change.removedVenueDetails
+    if (!Array.isArray(src)) return
+    const seen = {}
+    const list = []
+    src.forEach((item) => {
+      const v = normalizeChangeItem(key, item)
+      if (!v) return
+      const mark = typeof v === 'string' ? v : v.id + '|' + v.category
+      if (seen[mark]) return
+      seen[mark] = true
+      list.push(v)
+    })
+    if (list.length) out[key] = list
+  })
+  return out
+}
+
+function changeCount(changes) {
+  return CHANGE_KEYS.reduce((n, key) => n + ((changes && changes[key] && changes[key].length) || 0), 0)
+}
+
+function hasChanges(changes) {
+  return changeCount(changes) > 0
+}
+
+function smallChanges(changes) {
+  const norm = normalizeChanges(changes)
+  return hasChanges(norm) && changeCount(norm) <= SYNC_CHANGE_LIMIT ? norm : null
+}
+
+function appendChanges(target, extra) {
+  const out = normalizeChanges(target)
+  CHANGE_KEYS.forEach((key) => {
+    const list = extra && extra[key]
+    if (!Array.isArray(list)) return
+    const seen = {}
+    ;(out[key] || []).forEach((v) => {
+      seen[typeof v === 'string' ? v : v.id + '|' + v.category] = true
+    })
+    list.forEach((v) => {
+      const mark = typeof v === 'string' ? v : v.id + '|' + v.category
+      if (seen[mark]) return
+      seen[mark] = true
+      if (!out[key]) out[key] = []
+      out[key].push(v)
+    })
+  })
+  return out
+}
+
+function rememberChangeHints(change) {
+  const hints = normalizeChanges(change)
+  if (hasChanges(hints)) _pendingChangeHints = appendChanges(_pendingChangeHints, hints)
+}
+
+function takeChangeHints() {
+  const hints = _pendingChangeHints || null
+  _pendingChangeHints = null
+  return hints
+}
+
+function firstSyncNeeded() {
+  const v = readStorage(FIRST_SYNC_KEY, 1)
+  return !(v === 0 || v === '0' || v === false)
+}
+
+function markFirstSyncDone() {
+  writeStorage(FIRST_SYNC_KEY, 0)
+}
+
+/** 数据库有更改：本地标志位置 true，并在 1.2 秒后合并推送一次（不再每次写操作都抬远端 rev） */
+function markDirty(change) {
+  writeStorage(DIRTY_KEY, { dirty: true, at: Date.now() })
+  rememberChangeHints(change)
+  if (_pushTimer) clearTimeout(_pushTimer)
+  _pushTimer = setTimeout(() => {
+    _pushTimer = null
+    syncAll().catch(() => {})
+  }, PUSH_DEBOUNCE_MS)
+}
+
+/** 远端版本号 +1，并写入本次变化 id（去重：并发时只发一次，完成后补发） */
 let _bumping = false
 let _bumpPending = false
+let _bumpPendingChanges = null
+let _bumpWaiters = []
 let _bumpWarned = false
-function bumpRemoteRev() {
-  if (!ready()) return
+function bumpRemoteRev(changes) {
+  if (!ready()) return Promise.resolve(false)
+  const norm = smallChanges(changes)
+  const base = {
+    at: Date.now(),
+    scope: norm ? 'incremental' : 'full',
+    changes: norm
+  }
   if (_bumping) {
     _bumpPending = true
-    return
+    _bumpPendingChanges = appendChanges(_bumpPendingChanges, norm)
+    return new Promise((resolve) => _bumpWaiters.push(resolve))
   }
   _bumping = true
-  const inc = db().command.inc(1)
-  const finish = () => {
+  const finish = (ok) => {
     _bumping = false
+    _bumpWaiters.splice(0).forEach((resolve) => resolve(ok))
     if (_bumpPending) {
+      const pending = _bumpPendingChanges
       _bumpPending = false
-      bumpRemoteRev()
+      _bumpPendingChanges = null
+      bumpRemoteRev(pending)
     }
   }
-  db()
-    .collection('sync_flags')
-    .doc('db')
-    .update({ data: { rev: inc, at: Date.now() } })
-    .then(finish)
-    .catch(() => {
-      // doc 不存在（首次使用）→ 创建
-      db()
-        .collection('sync_flags')
-        .doc('db')
-        .set({ data: { rev: 1, at: Date.now() } })
-        .then(finish)
-        .catch((e) => {
-          // 集合 sync_flags 不存在 / 权限不足：只提示一次，不影响数据同步本身
+  const update = () =>
+    db().collection('sync_flags').doc('db').update({
+      data: Object.assign({ rev: db().command.inc(1) }, base)
+    })
+  const create = () =>
+    db().collection('sync_flags').doc('db').set({
+      data: Object.assign({ rev: 1 }, base)
+    })
+  return update()
+    .then(() => { finish(true); return true })
+    .catch((e) => {
+      // 只有「文档不存在」才创建；网络 / 权限失败不能 set，否则会把 rev 重置为 1
+      if (!isDocNotFound(e)) {
+        if (!_bumpWarned) _bumpWarned = true
+        finish(false)
+        return false
+      }
+      return create()
+        .then(() => { finish(true); return true })
+        .catch(() => {
           if (!_bumpWarned) _bumpWarned = true
-          finish()
+          finish(false)
+          return false
         })
     })
 }
 
-/** 读取远端版本号；不可用返回 -1（跳过跨端比对，回退本地标志位） */
-async function getRemoteRev() {
-  if (!ready()) return -1
+/** 读取远端同步标志（含变化 id）；不可用返回 rev=-1（跳过跨端比对） */
+async function getRemoteSyncInfo() {
+  if (!ready()) return { rev: -1, at: 0, scope: 'full', changes: null }
   try {
     const res = await db().collection('sync_flags').doc('db').get()
-    return Number(res.data && res.data.rev) || 0
+    const d = (res && res.data) || {}
+    const changes = normalizeChanges(d.changes)
+    let scope = d.scope
+    if (scope !== 'full' && scope !== 'incremental') scope = hasChanges(changes) ? 'incremental' : 'full'
+    if (scope === 'incremental' && !hasChanges(changes)) scope = 'full'
+    return {
+      rev: Number(d.rev) || 0,
+      at: Number(d.at) || 0,
+      scope,
+      changes
+    }
   } catch (e) {
-    return -1
+    return { rev: -1, at: 0, scope: 'full', changes: null }
   }
 }
 
-/** 读取标志位（true = 数据库有更改待重新加载） */
+/** 读取远端版本号；兼容旧调用点 */
+async function getRemoteRev() {
+  return (await getRemoteSyncInfo()).rev
+}
+
+/** 读取标志位（true = 本地有更改待推送） */
 function isDirty() {
   const v = readStorage(DIRTY_KEY, null)
   return !!(v && v.dirty === true)
@@ -227,24 +370,60 @@ function clearDirty() {
     clearTimeout(_dirtyTimer)
     _dirtyTimer = null
   }
+  if (_pushTimer) {
+    clearTimeout(_pushTimer)
+    _pushTimer = null
+  }
   writeStorage(DIRTY_KEY, { dirty: false, at: Date.now() })
 }
 
-/** 客户端每 30 秒监测：远端版本号比本机已同步的新（其他端有更改）或本地标志位为 true → 重新加载。
+/** 同步期间又产生了新的标脏时不清除，也不取消新的推送定时器 */
+function clearDirtyIfUnchanged(startedAt) {
+  const v = readStorage(DIRTY_KEY, null)
+  if (v && Number(v.at) >= startedAt) return false
+  clearDirty()
+  return true
+}
+
+/** 客户端每 30 秒只读一次 sync_flags：rev 未变不出网；变化后按 scope 走增量 / 全量。
  * 连续失败时按次数退避（1 分钟 × 次数，封顶 5 分钟），避免权限等永久性失败导致无限循环读写 */
 let _failStreak = 0
 let _retryNotBefore = 0
 function startWatcher() {
   if (_watcher) return
   _watcher = setInterval(() => {
-    if (!ready() || _syncing) return
-    if (Date.now() < _retryNotBefore) return
-    getRemoteRev().then((rev) => {
-      const last = readStorage(LAST_REV_KEY, 0)
-      if (rev > last) syncAll()
-       else if (isDirty()) syncAll()
-    })
+    pollRemoteChanges().catch(() => {})
   }, 30000)
+}
+
+async function pollRemoteChanges() {
+  if (!ready() || _syncing || Date.now() < _retryNotBefore) return
+  if (firstSyncNeeded()) {
+    syncAll({ forceFull: true }).catch(() => {})
+    return
+  }
+  // 本地还有未推送数据：先合并推送一次，推送后本机会抬 rev，无需再拉取同一版本
+  if (isDirty()) {
+    await syncAll()
+    return
+  }
+  const info = await getRemoteSyncInfo()
+  if (info.rev < 0) return
+  const last = Number(readStorage(LAST_REV_KEY, 0)) || 0
+  if (info.rev <= last) return
+  if (info.scope === 'full') {
+    await syncAll({ forceFull: true })
+    return
+  }
+  const out = emptySyncOut()
+  const ok = await applyRemoteChanges(info.changes, info.rev, out)
+  if (!ok) {
+    _failStreak++
+    _retryNotBefore = Date.now() + Math.min(_failStreak * 60000, 300000)
+  } else {
+    _failStreak = 0
+    _retryNotBefore = 0
+  }
 }
 
 function db() {
@@ -402,7 +581,6 @@ function isValidDoc(d) {
 async function pullAll(collectionName) {
   const PAGE = 20
   const CONCURRENCY = 8
-  const MAX = 2000
   const all = []
   const query = (s) =>
     db().collection(collectionName).orderBy('_id', 'asc').skip(s).limit(PAGE).get()
@@ -412,9 +590,9 @@ async function pullAll(collectionName) {
     all.push.apply(all, firstData)
     if (firstData.length < PAGE) return all.map((d) => Object.assign({}, d, { id: d._id }))
     let skip = PAGE
-    while (skip < MAX) {
+    for (;;) {
       const skips = []
-      for (let i = 0; i < CONCURRENCY && skip + i * PAGE < MAX; i++) skips.push(skip + i * PAGE)
+      for (let i = 0; i < CONCURRENCY; i++) skips.push(skip + i * PAGE)
       const batches = await Promise.all(skips.map(query))
       let short = false
       batches.forEach((res) => {
@@ -492,84 +670,49 @@ async function checkRecordValid(id, category) {
   }
 }
 
+/** 本地搭子关联的云端场馆被删除 / 标历史后，搭子同步视为无效并移除；
+ * 内置场地 id 非 u- 前缀、自定义选点无 locId，始终视为有效。 */
+function pruneInvalidBuddyLinks() {
+  const venueMap = {}
+  TABLE_KEYS.forEach((key) => {
+    if (key === 'table_buddy') return
+    const rows = readStorage(key, [])
+    if (!Array.isArray(rows)) return
+    rows.forEach((row) => {
+      if (row && row.id) venueMap[row.id] = row
+    })
+  })
+  const venueValid = (locId) => {
+    if (!locId || String(locId).indexOf('u-') !== 0) return true
+    const row = venueMap[locId]
+    return !!row && row.isHistory !== true && !(row.expireAt && Number(row.expireAt) <= Date.now())
+  }
+  const rows = readStorage('table_buddy', [])
+  if (!Array.isArray(rows)) return
+  const kept = rows.filter((r) => !r || !r.id || !r.cloudSynced || venueValid(r.locId))
+  if (kept.length !== rows.length) {
+    writeStorage('table_buddy', kept)
+    tableMod.invalidateCache()
+  }
+}
+
 /**
- * 保存搭子前刷新：拉取云端三张记录表，只把搭子类有效数据合并到本地缓存；
- * 场馆有效性映射来自 free/training 两张表。
- * 校验（同一用户 2 小时约定间隔等）以云端有效数据为准 —— 本地缓存可能落后于其他端的发布。
- * 返回 true = 已按云端刷新本地；false = 云端不可用 / 拉取失败（本地数据保留，调用方中止发布）
+ * 保存搭子前 / 切到搭子列表时刷新：
+ * 首次进入走全量同步；之后只检查 sync_flags 变化标志并按 id 增量更新，
+ * rev 未变化则直接使用本地 storage 缓存，避免每次切页都分页拉 6 个集合。
+ * 返回 true = 本地缓存已就绪；false = 云端不可用 / 首次同步失败。
  */
 async function refreshBuddies() {
   if (!ready()) return false
   try {
-    const remote = await pullRecords()
-    if (!remote) return false
-    const buddyDocs = remote.filter((d) => d.category === 'buddy')
-    const local = readStorage('table_buddy', [])
-    let rows = Array.isArray(local) ? local.slice() : []
-    // 场馆有效性映射：搭子关联的场馆记录丢失（云端不存在）或已标记历史 → 该搭子等同无效记录
-    // （内置场地 id 非 u- 前缀、自定义选点无 locId，始终视为有效）
-    const venueMap = {}
-    remote.forEach((d) => {
-      if (d && d.category !== 'buddy') venueMap[d.id] = d
-    })
-    const venueValid = (locId) => {
-      if (!locId || String(locId).indexOf('u-') !== 0) return true
-      const v = venueMap[locId]
-      return !!v && v.isHistory !== true
+    if (firstSyncNeeded()) {
+      await syncAll({ forceFull: true })
+      pruneInvalidBuddyLinks()
+      return !firstSyncNeeded()
     }
-    let changed = false
-    // 其他端已标记历史 / 已物理删除 / 云端已不存在（如云端被清空）/ 关联场馆已无效 的记录 → 本地同步移除（仅已同步过的行）
-    const kept = rows.filter((r) => {
-      if (!r || !r.id || !r.cloudSynced) return true
-      const d = buddyDocs.find((x) => x.id === r.id)
-      if (!d || d.isHistory === true) {
-        changed = true
-        return false
-      }
-      // 关联场馆丢失 / 标记历史 → 搭子等同无效，本地移除
-      if (!venueValid(r.locId)) {
-        changed = true
-        return false
-      }
-      return true
-    })
-    rows = kept
-    // 合并云端有效搭子（按 id 去重，内容变化则更新；云端为准）
-    let merged = 0
-    let skippedInvalid = 0
-    let skippedVenue = 0
-    buddyDocs.forEach((doc) => {
-      // 历史 / 已过期（约定时间 + 2 小时后失效）：不进本机，也不显示
-      if (!isValidDoc(doc)) {
-        skippedInvalid++
-        return
-      }
-      // 关联场馆丢失 / 标记历史 → 搭子等同无效：不合并，本地已有则移除
-      if (!venueValid(doc.locId)) {
-        skippedVenue++
-        const idx = rows.findIndex((r) => r && r.id === doc.id)
-        if (idx >= 0) {
-          rows.splice(idx, 1)
-          changed = true
-        }
-        return
-      }
-      const row = Object.assign({}, doc, { cloudSynced: true })
-      delete row._openid
-      const idx = rows.findIndex((r) => r && r.id === doc.id)
-      if (idx >= 0) {
-        if (!contentEq(rows[idx], doc)) {
-          rows[idx] = row
-          changed = true
-          merged++
-        }
-      } else {
-        rows.push(row)
-        changed = true
-        merged++
-      }
-    })
-    if (changed) writeStorage('table_buddy', rows)
+    if (isDirty()) await syncAll()
+    await pollRemoteChanges()
+    pruneInvalidBuddyLinks()
     return true
   } catch (e) {
     return false
@@ -948,14 +1091,8 @@ function contentEq(local, remote) {
   return strip(local) === strip(remote)
 }
 
-/**
- * 全量同步：推送本地新增 → 清理待删除 → 拉取云端合并
- * 优化：只推未同步的行 / 复用已上传媒体 / 拉取按 id 与内容去重，避免重复操作；
- * 同步进行中（_syncing）不再重入；全部推送成功才清标志位（失败保留，30 秒监测自动重试）。
- * 返回 Promise<{pushed, pushFailed, pulled, msgsPulled, removed}>
- */
-async function syncAll() {
-  const out = {
+function emptySyncOut() {
+  return {
     pushed: 0,
     pushFailed: 0,
     pulled: 0,
@@ -963,37 +1100,95 @@ async function syncAll() {
     venueInfoPulled: 0,
     removed: 0,
     invalidated: 0,
-    addressFilled: 0
+    addressFilled: 0,
+    fullyPulled: false,
+    notified: false
   }
-  if (!ready()) {
-    // 逐项打印失败原因，定位是哪一环不通（模拟器常见：基础库过低 / 测试号 / 账号无云环境权限）
-    return out
-  }
+}
+
+function mergeSyncOut(out, src) {
+  if (!src) return
+  ;['pushed', 'pushFailed', 'pulled', 'msgsPulled', 'venueInfoPulled', 'removed', 'invalidated', 'addressFilled']
+    .forEach((key) => { out[key] += Number(src[key]) || 0 })
+  out.fullyPulled = out.fullyPulled || src.fullyPulled === true
+  if (src.notified) out.notified = true
+}
+
+async function waitForSync() {
   // 已有同步在跑时等待其结束，避免管理员保存后的这次 syncAll 被直接跳过
-  if (_syncing) {
-    for (let i = 0; i < 20 && _syncing; i++) {
-      await new Promise((resolve) => setTimeout(resolve, 100))
-    }
-    if (_syncing) return out
+  for (let i = 0; i < 20 && _syncing; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 100))
+  }
+  return !_syncing
+}
+
+/**
+ * 首次进入：全量同步云端并缓存到 wx.storage，成功后把 cloud_first_sync 置 0；
+ * 之后各业务调用的 syncAll() 只推送本地未同步数据（不扫描全表），
+ * 远端变化由 30 秒轮询 sync_flags 后按 id 增量拉取；forceFull 用于远端标志声明为 full 的兜底。
+ */
+async function syncAll(options) {
+  const out = emptySyncOut()
+  if (!ready()) return out
+  const full = !!(options && options.forceFull) || firstSyncNeeded()
+  if (!(await waitForSync())) return out
+  if (_pushTimer) {
+    clearTimeout(_pushTimer)
+    _pushTimer = null
   }
   _syncing = true
   try {
-    await doSyncAll(out)
-    // 推送全部成功才清标志位；有失败保留 dirty，30 秒监测自动重试（带退避）
-    if (out.pushFailed > 0) {
+    const startedAt = Date.now()
+    const hadDirty = isDirty()
+    let changes = null
+    let remoteReady = true
+    const forceAdminFull = _forceNextFull
+    _forceNextFull = false
+    if (full || forceAdminFull) {
+      // 首次同步 / 管理端直接写云端后：推送本地新增 + 拉取云端合并
+      changes = await doSyncAll(out)
+    } else {
+      // 常规运行：只推送本地变化，避免每次保存都分页拉 6 个集合
+      changes = await pushLocalChanges(out, takeChangeHints())
+      // 本地有写入时才看远端标志：先消化已有变化，避免抬 rev 后跳过中间版本
+      if (hadDirty || hasChanges(changes) || out.pushed > 0 || out.invalidated > 0) {
+        const last = Number(readStorage(LAST_REV_KEY, 0)) || 0
+        const remote = await getRemoteSyncInfo()
+        if (remote.rev >= 0 && remote.rev > last) {
+          if (remote.scope === 'full') {
+            changes = await doSyncAll(out)
+          } else {
+            const pullOut = emptySyncOut()
+            remoteReady = await applyRemoteChanges(remote.changes, remote.rev, pullOut)
+            mergeSyncOut(out, pullOut)
+          }
+        }
+      }
+    }
+    // 只有成功写入云端的变化才写进 sync_flags；失败项仍保留在本地队列里重试
+    const wrote = hasChanges(changes) || out.pushed > 0 || out.invalidated > 0
+    let bumped = true
+    if (wrote) {
+      bumped = await bumpRemoteRev(changes)
+    } else if (hadDirty) {
+      // 来源不明的变化（老版本写入等）→ 通知其他端做一次全量同步
+      bumped = await bumpRemoteRev(null)
+    }
+    if (bumped && (wrote || hadDirty || full || forceAdminFull)) {
+      const rev = await getRemoteRev()
+      if (rev >= 0) writeStorage(LAST_REV_KEY, rev)
+    }
+    if (out.pushFailed > 0 || !remoteReady || !bumped) {
       _failStreak++
       _retryNotBefore = Date.now() + Math.min(_failStreak * 60000, 300000)
     } else {
-      // 本次同步向云端写入了新数据（推送 / 打历史标记）→ 统一抬一次远端 rev 通知其他端；
-      // 先 bump 再读 rev，本机已同步版本号包含自身 bump，不会自我触发下一轮同步
-      if (out.pushed > 0 || out.invalidated > 0) bumpRemoteRev()
-      const rev = await getRemoteRev()
-      if (rev >= 0) writeStorage(LAST_REV_KEY, rev)
-      clearDirty()
+      const keptDirty = !clearDirtyIfUnchanged(startedAt)
+      if (!keptDirty && full && out.fullyPulled === true) markFirstSyncDone()
       _failStreak = 0
       _retryNotBefore = 0
     }
-    if (_onSynced && (out.pulled || out.msgsPulled || out.venueInfoPulled || out.removed)) {
+    if (!out.notified && _onSynced && (out.pulled || out.msgsPulled || out.venueInfoPulled || out.removed)) {
+      out.notified = true
       try {
         _onSynced(out)
       } catch (e) {
@@ -1030,10 +1225,21 @@ function resetCloudSynced(id) {
   }
 }
 
-async function doSyncAll(out) {
+const CAT_BY_TABLE_KEY = { table_free: 'free', table_training: 'training', table_buddy: 'buddy' }
+
+function addChange(changes, key, value) {
+  if (!changes[key]) changes[key] = []
+  const mark = typeof value === 'string' ? value : value.id + '|' + (value.category || '')
+  const exists = changes[key].some((v) => (typeof v === 'string' ? v : v.id + '|' + (v.category || '')) === mark)
+  if (!exists) changes[key].push(value)
+}
+
+/** 推送本地未同步数据 + 处理待删除队列；返回本次变化 id（供 sync_flags 做增量通知） */
+async function pushLocalChanges(out, hints) {
+  const changes = normalizeChanges(hints)
+  const pushTasks = []
 
   // 1. 推送本地未同步过的记录（三张表）；等待全部推送完成，失败回退标记
-  const pushTasks = []
   TABLE_KEYS.forEach((key) => {
     const rows = readStorage(key, [])
     if (!Array.isArray(rows)) return
@@ -1049,7 +1255,9 @@ async function doSyncAll(out) {
           if (!ok) {
             resetCloudSynced(r.id)
             out.pushFailed++
+            return
           }
+          addChange(changes, 'records', { id: r.id, category: r.category || CAT_BY_TABLE_KEY[key] || '' })
         })
       )
     })
@@ -1068,7 +1276,9 @@ async function doSyncAll(out) {
             if (!ok) {
               resetMsgSynced(m.id)
               out.pushFailed++
+              return
             }
+            addChange(changes, 'messages', m.id)
           })
         )
       })
@@ -1085,7 +1295,9 @@ async function doSyncAll(out) {
         if (!ok) {
           resetSupplementSynced(id)
           out.pushFailed++
+          return
         }
+        addChange(changes, 'supplements', id)
       })
     )
   })
@@ -1099,7 +1311,9 @@ async function doSyncAll(out) {
         if (!ok) {
           resetDetailSynced(id)
           out.pushFailed++
+          return
         }
+        addChange(changes, 'details', id)
       })
     )
   })
@@ -1113,8 +1327,10 @@ async function doSyncAll(out) {
     for (const item of invIds) {
       const id = typeof item === 'string' ? item : item && item.id
       const cat = typeof item === 'string' ? recordCategory({ id }) : item && item.category
-      if (await invalidateRecord(id, cat)) out.invalidated++
-      else rest.push(item)
+      if (await invalidateRecord(id, cat)) {
+        out.invalidated++
+        addChange(changes, 'removedRecords', { id, category: cat || '' })
+      } else rest.push(item)
     }
     writeStorage(PENDING_INVALIDS, rest)
   }
@@ -1122,11 +1338,19 @@ async function doSyncAll(out) {
   if (invMsgIds.length) {
     const restMsgs = []
     for (const id of invMsgIds) {
-      if (await invalidateMsg(id)) out.invalidated++
-      else restMsgs.push(id)
+      if (await invalidateMsg(id)) {
+        out.invalidated++
+        addChange(changes, 'removedMessages', id)
+      } else restMsgs.push(id)
     }
     writeStorage(PENDING_MSG_INVALIDS, restMsgs)
   }
+
+  return normalizeChanges(changes)
+}
+
+async function doSyncAll(out) {
+  const localChanges = await pushLocalChanges(out, takeChangeHints())
 
   // 4. 拉取云端记录合并到本地（多端一致：云端为准）
   //  - 远端标记 isHistory / 已物理删除 → 本地同步移除（其他端的删除在本机生效）
@@ -1138,7 +1362,7 @@ async function doSyncAll(out) {
   const remoteVenueInfoPromise = pullVenueInfo()
   const remote = await pullRecords()
   if (!remote) {
-    return
+    return localChanges
   }
   // 场馆地址为空 / null / 未填写地址：用该坐标最近 POI 回填，并写回云端
   out.addressFilled = await backfillRemoteAddresses(remote)
@@ -1229,7 +1453,7 @@ async function doSyncAll(out) {
   //    拉取失败 → 跳过留言合并（本地数据保留）
   const remoteMsgs = await remoteMsgsPromise
   if (!remoteMsgs) {
-    return
+    return localChanges
   }
   const local = readStorage(MSG_KEY, [])
   // 5a. 其他端标记历史 / 已物理删除的留言 → 本机同步移除
@@ -1323,9 +1547,365 @@ async function doSyncAll(out) {
         /* 忽略 */
       }
     }
+    out.fullyPulled = true
   }
 
-  return out
+  return localChanges
+}
+
+/* ---------------- 按变化 id 增量同步 ---------------- */
+
+async function mapLimit(items, limit, mapper) {
+  const result = new Array(items.length)
+  let cursor = 0
+  const size = Math.min(limit, items.length)
+  if (!size) return result
+  const workers = []
+  for (let i = 0; i < size; i++) {
+    workers.push((async () => {
+      while (cursor < items.length) {
+        const idx = cursor++
+        result[idx] = await mapper(items[idx], idx)
+      }
+    })())
+  }
+  await Promise.all(workers)
+  return result
+}
+
+async function fetchDocsByIds(collectionName, ids, toRow) {
+  const list = (ids || []).map((id) => String(id || '')).filter(Boolean)
+  const results = await mapLimit(list, FETCH_CONCURRENCY, async (id) => {
+    try {
+      const res = await db().collection(collectionName).doc(id).get()
+      const d = res && res.data
+      return { ok: true, doc: d ? (toRow ? toRow(d, id) : Object.assign({}, d, { id })) : null }
+    } catch (e) {
+      return isDocNotFound(e) ? { ok: true, doc: null } : { ok: false }
+    }
+  })
+  const docs = []
+  const missing = []
+  let failed = 0
+  results.forEach((r, i) => {
+    if (!r || !r.ok) {
+      failed++
+    } else if (r.doc) {
+      docs.push(r.doc)
+    } else {
+      missing.push(list[i])
+    }
+  })
+  return { docs, missing, failed }
+}
+
+const RECORD_CATEGORIES = ['free', 'training', 'buddy']
+
+/** 变化 id 对应的候选集合：显式分类、本地所在表、id 前缀都尝试；全都不命中才按删除处理 */
+function recordCandidates(item, tableRows) {
+  const id = String((typeof item === 'string' ? item : item && item.id) || '')
+  const list = []
+  let certain = false
+  const add = (cat) => {
+    if (RECORD_CATEGORIES.indexOf(cat) < 0 || list.indexOf(cat) >= 0) return
+    list.push(cat)
+    certain = true
+  }
+  const explicit = item && typeof item === 'object' ? String(item.category || '') : ''
+  add(explicit)
+  const hit = tableRows && findTableRow(tableRows, id)
+  if (hit) {
+    const local = tableRows[hit.key][hit.idx]
+    add((local && String(local.category || '')) || CAT_BY_TABLE_KEY[hit.key])
+  }
+  const m = id.match(/^(?:u|imp)-(free|training|buddy)-/)
+  if (m) add(m[1])
+  if (!list.length) return { list: RECORD_CATEGORIES.slice(), certain: false }
+  return { list, certain }
+}
+
+async function fetchRecordDocs(items, tableRows) {
+  const list = (items || []).filter(Boolean)
+  const results = await mapLimit(list, FETCH_CONCURRENCY, async (item) => {
+    const id = String((typeof item === 'string' ? item : item && item.id) || '')
+    if (!id) return { ok: false }
+    const candidates = recordCandidates(item, tableRows)
+    for (const cat of candidates.list) {
+      try {
+        const res = await db().collection(recordCollection(cat)).doc(id).get()
+        const d = res && res.data
+        return { ok: true, doc: d ? Object.assign({}, d, { id, category: cat }) : null }
+      } catch (e) {
+        if (isDocNotFound(e)) continue
+        return { ok: false }
+      }
+    }
+    return candidates.certain ? { ok: true, doc: null } : { ok: true, uncertain: true }
+  })
+  const docs = []
+  const missing = []
+  const uncertain = []
+  let failed = 0
+  results.forEach((r, i) => {
+    const id = typeof list[i] === 'string' ? list[i] : list[i] && list[i].id
+    if (!r || !r.ok) failed++
+    else if (r.doc) docs.push(r.doc)
+    else if (r.uncertain) uncertain.push(id)
+    else if (id) missing.push(id)
+  })
+  return { docs, missing, uncertain, failed }
+}
+
+function tableRowsSnapshot() {
+  const rows = {}
+  TABLE_KEYS.forEach((key) => {
+    const v = readStorage(key, [])
+    rows[key] = Array.isArray(v) ? v : []
+  })
+  return rows
+}
+
+function findTableRow(tableRows, id) {
+  for (const key of TABLE_KEYS) {
+    const idx = tableRows[key].findIndex((r) => r && r.id === id)
+    if (idx >= 0) return { key, idx }
+  }
+  return null
+}
+
+function removeTableIds(tableRows, ids, out, dirtyKeys) {
+  ;(ids || []).forEach((item) => {
+    const id = typeof item === 'string' ? item : item && item.id
+    if (!id) return
+    const hit = findTableRow(tableRows, id)
+    if (!hit) return
+    const local = tableRows[hit.key][hit.idx]
+    if (local && local.cloudSynced === false) return // 本地新增 / 修改尚未推云，不能被远端变化覆盖删除
+    tableRows[hit.key].splice(hit.idx, 1)
+    dirtyKeys[hit.key] = true
+    out.removed++
+  })
+}
+
+function upsertRemoteRecord(tableRows, doc, out, dirtyKeys) {
+  if (!doc || !doc.id) return
+  const id = doc.id
+  if (!isValidDoc(doc)) {
+    removeTableIds(tableRows, [id], out, dirtyKeys)
+    return
+  }
+  const hit = findTableRow(tableRows, id)
+  const localRow = hit ? tableRows[hit.key][hit.idx] : null
+  let row = Object.assign({}, doc, { cloudSynced: true })
+  if (doc.category !== 'buddy' && doc.venueCode) {
+    const decoded = decodeVenueCode(doc.venueCode, localRow || doc)
+    if (decoded) row = Object.assign({}, doc, decoded, { media: [], cloudSynced: true })
+  }
+  delete row._openid
+  const keyByCat = { free: 'table_free', training: 'table_training', buddy: 'table_buddy' }
+  const targetKey = keyByCat[doc.category] || 'table_buddy'
+  if (!hit) {
+    tableRows[targetKey].push(row)
+    dirtyKeys[targetKey] = true
+    out.pulled++
+    return
+  }
+  if (hit.key !== targetKey) {
+    tableRows[hit.key].splice(hit.idx, 1)
+    tableRows[targetKey].push(row)
+    dirtyKeys[hit.key] = true
+    dirtyKeys[targetKey] = true
+    out.pulled++
+    return
+  }
+  if (localRow && !localRow.cloudSynced && !contentEq(localRow, doc)) return
+  if (!localRow || !contentEq(localRow, doc)) {
+    tableRows[hit.key][hit.idx] = row
+    dirtyKeys[hit.key] = true
+    out.pulled++
+  }
+}
+
+function flushTableRows(tableRows, dirtyKeys) {
+  const keys = Object.keys(dirtyKeys)
+  if (!keys.length) return
+  keys.forEach((key) => writeStorage(key, tableRows[key]))
+  tableMod.invalidateCache()
+}
+
+function mergeRemoteRecords(docs, removed, out, tableRows) {
+  const rows = tableRows || tableRowsSnapshot()
+  const dirtyKeys = {}
+  removeTableIds(rows, removed, out, dirtyKeys)
+  ;(docs || []).forEach((doc) => upsertRemoteRecord(rows, doc, out, dirtyKeys))
+  flushTableRows(rows, dirtyKeys)
+}
+
+function mergeRemoteMessages(docs, removedIds, out) {
+  let local = readStorage(MSG_KEY, [])
+  local = Array.isArray(local) ? local : []
+  const removeSet = {}
+  ;(removedIds || []).forEach((id) => {
+    if (id) removeSet[String(id)] = true
+  })
+  let dirty = false
+  if (Object.keys(removeSet).length) {
+    const kept = local.filter((m) => !m || !m.id || !removeSet[m.id])
+    if (kept.length !== local.length) {
+      out.removed += local.length - kept.length
+      local = kept
+      dirty = true
+    }
+  }
+  ;(docs || []).forEach((m) => {
+    if (!m || !m.id) return
+    const idx = local.findIndex((x) => x && x.id === m.id)
+    if (!isValidDoc(m)) {
+      if (idx >= 0) {
+        local.splice(idx, 1)
+        out.removed++
+        dirty = true
+      }
+      return
+    }
+    const row = Object.assign({}, m, { cloudSynced: true })
+    delete row._openid
+    if (idx < 0) {
+      local.push(row)
+      out.msgsPulled++
+      dirty = true
+    } else if (!contentEq(local[idx], m)) {
+      local[idx] = row
+      out.msgsPulled++
+      dirty = true
+    }
+  })
+  if (dirty) writeStorage(MSG_KEY, local)
+}
+
+function mergeRemoteVenueInfo(suppDocs, detailDocs, removedSupp, removedDetail, out) {
+  const supps = venueInfo.supplements()
+  const suppRemoveSet = {}
+  ;(removedSupp || []).forEach((id) => {
+    if (id) suppRemoveSet[String(id)] = true
+  })
+  let suppDirty = false
+  for (let i = supps.length - 1; i >= 0; i--) {
+    if (supps[i] && suppRemoveSet[supps[i].id]) {
+      supps.splice(i, 1)
+      out.removed++
+      suppDirty = true
+    }
+  }
+  ;(suppDocs || []).forEach((doc) => {
+    if (!doc) return
+    const row = Object.assign({}, doc, { id: doc.id || doc._id, cloudSynced: true })
+    delete row._openid
+    if (!row.id) return
+    if (!isValidDoc(doc)) {
+      const idx = supps.findIndex((s) => s && s.id === row.id)
+      if (idx >= 0) {
+        supps.splice(idx, 1)
+        out.removed++
+        suppDirty = true
+      }
+      return
+    }
+    const idx = supps.findIndex((s) => s && s.id === row.id)
+    if (idx < 0) {
+      supps.push(row)
+      out.venueInfoPulled++
+      suppDirty = true
+    } else if (!contentEq(supps[idx], row)) {
+      supps[idx] = row
+      out.venueInfoPulled++
+      suppDirty = true
+    }
+  })
+  if (suppDirty) {
+    try {
+      wx.setStorageSync(venueInfo.SUPPLEMENT_KEY, supps)
+    } catch (e) { /* 忽略 */ }
+  }
+
+  const details = venueInfo.details()
+  let detailDirty = false
+  ;(removedDetail || []).forEach((id) => {
+    if (id && details[id]) {
+      delete details[id]
+      out.removed++
+      detailDirty = true
+    }
+  })
+  ;(detailDocs || []).forEach((doc) => {
+    if (!doc) return
+    const id = doc.venueId || doc.id
+    if (!id || venueInfo.isImportedId(id)) return
+    if (!isValidDoc(doc)) {
+      if (details[id]) {
+        delete details[id]
+        out.removed++
+        detailDirty = true
+      }
+      return
+    }
+    const row = Object.assign({}, doc, { cloudSynced: true })
+    delete row._openid
+    delete row.id
+    delete row._id
+    if (!details[id] || !contentEq(details[id], row)) {
+      details[id] = row
+      out.venueInfoPulled++
+      detailDirty = true
+    }
+  })
+  if (detailDirty) {
+    try {
+      wx.setStorageSync(venueInfo.DETAIL_KEY, details)
+    } catch (e) { /* 忽略 */ }
+  }
+}
+
+/** 按 sync_flags.changes 拉取变化文档并更新本地 storage；任一关键 id 网络失败则不推进 rev，下轮重试 */
+async function applyRemoteChanges(changes, rev, out) {
+  const tableRows = tableRowsSnapshot()
+  const [records, msgs, supps, details] = await Promise.all([
+    fetchRecordDocs(changes.records, tableRows),
+    fetchDocsByIds('messages', changes.messages),
+    fetchDocsByIds(COL_VENUE_SUPPLEMENTS, changes.supplements),
+    fetchDocsByIds(COL_VENUE_DETAILS, changes.details, (d, id) => Object.assign({}, d, { id }))
+  ])
+  if (records.failed || msgs.failed || supps.failed || details.failed) return false
+
+  mergeRemoteRecords(
+    records.docs,
+    records.missing.concat(changes.removedRecords || []),
+    out,
+    tableRows
+  )
+  mergeRemoteMessages(
+    msgs.docs,
+    msgs.missing.concat(changes.removedMessages || []),
+    out
+  )
+  mergeRemoteVenueInfo(
+    supps.docs,
+    details.docs,
+    supps.missing.concat(changes.removedSupplements || []),
+    details.missing.concat(changes.removedDetails || []),
+    out
+  )
+
+  if (!out.notified && _onSynced && (out.pulled || out.msgsPulled || out.venueInfoPulled || out.removed)) {
+    out.notified = true
+    try {
+      _onSynced(out)
+    } catch (e) {
+      /* 页面回调异常不阻断同步 */
+    }
+  }
+  writeStorage(LAST_REV_KEY, rev)
+  return true
 }
 
 /* ---------------- 后端管理（仅 admin） ---------------- */
@@ -1405,6 +1985,18 @@ function createBackup() {
   return callAdmin('createBackup')
 }
 
+const ADMIN_DATA_ACTIONS = {
+  updateVenueAddress: true,
+  updateVenueRecord: true,
+  markVenueInvalid: true,
+  markMsgInvalid: true,
+  markMsgsInvalidByBuddy: true,
+  markUserInvalidByNick: true,
+  markExpired: true,
+  deleteHistory: true,
+  importVenueRecords: true
+}
+
 function callAdmin(action, data) {
   return new Promise((resolve) => {
     if (!ready()) {
@@ -1416,8 +2008,11 @@ function callAdmin(action, data) {
       data: Object.assign({ action }, data || {}),
       success: (res) => {
         const result = res.result || { ok: false }
-        // 管理端操作成功 = 数据库有更改 → 标志位置 true（30 秒内各端重新加载）
-        if (result.ok) markDirty()
+        // 管理端直接写云端：本地标脏并强制下一次全量拉回，兼容云函数未写 sync_flags 的情况
+        if (result.ok) {
+          markDirty()
+          if (ADMIN_DATA_ACTIONS[action]) _forceNextFull = true
+        }
         resolve(result)
       },
       fail: (e) => {

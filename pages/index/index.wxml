@@ -1,10 +1,6 @@
 <!--index.wxml-->
-<!-- 顶部标题行 / 信息提示行只在第一级列表页显示；详情页、表单及更深子页面一律隐藏 -->
+<!-- 顶部标题与提示始终显示，内容随底部菜单切换 -->
 <wxs module="topbar">
-function firstLevel(showList, selected, route, showForm, showMenu, buddyPeek, showProfile, showMsgPanel, showInbox, showGuestTip, showAdminLogin) {
-  return !!(showList && !selected && !route && !showForm && !showMenu && !buddyPeek && !showProfile && !showMsgPanel && !showInbox && !showGuestTip && !showAdminLogin)
-}
-module.exports.firstLevel = firstLevel
 function locText(form, locOptions, locIndex) {
   if (!form) return ''
   if (form.locLockedToVenue) return form.locDisplayName || form.locationText || ''
@@ -222,7 +218,7 @@ module.exports.locText = locText
       <view class="nav-line"></view>
     </view>
     <view class="app-nav-menu" wx:if="{{showAppNavMenu}}">
-      <view class="app-nav-title">切换运动</view>
+      <view class="app-nav-title">切换项目</view>
       <scroll-view class="app-nav-list" scroll-y>
         <view
           wx:for="{{sportCards}}"
@@ -242,17 +238,14 @@ module.exports.locText = locText
     </view>
   </view>
 
-  <!-- 顶部工具栏 -->
+  <!-- 顶部工具栏：内容随底部菜单切换，表单 / 详情页打开时不再隐藏 -->
   <view class="toolbar">
-    <!-- 标题只在第一级列表页显示：详情 / 表单 / 速览 / 消息等子页面一律隐藏 -->
-    <view class="toolbar-left" wx:if="{{topbar.firstLevel(showList, selected, route, showForm, showMenu, buddyPeek, showProfile, showMsgPanel, showInbox, showGuestTip, showAdminLogin)}}">
+    <view class="toolbar-left">
       <text class="toolbar-title">{{activeLabel}}</text>
-      <text class="toolbar-count">{{totalCount}} 个{{cityName ? ' · ' + cityName + '同城' : ''}}</text>
+      <text class="toolbar-count">{{displayCount}} 个{{cityName ? ' · ' + cityName + '同城' : ''}}</text>
     </view>
-    <view class="toolbar-left" wx:else></view>
   </view>
-  <!-- 地图上方说明：同样只在第一级列表页显示 -->
-  <view class="hint-bar" wx:if="{{hint && topbar.firstLevel(showList, selected, route, showForm, showMenu, buddyPeek, showProfile, showMsgPanel, showInbox, showGuestTip, showAdminLogin)}}">
+  <view class="hint-bar" wx:if="{{hint}}">
     <text class="hint-text">{{hint}}</text>
   </view>
 
@@ -530,7 +523,7 @@ module.exports.locText = locText
       <text class="add-close" bindtap="cancelForm">取消</text>
     </view>
 
-    <scroll-view class="add-body" scroll-y="{{form.title !== '邀请搭子'}}" show-scrollbar="{{form.title !== '邀请搭子'}}">
+    <scroll-view class="add-body" scroll-y="true" show-scrollbar="{{form.title !== '邀请搭子'}}">
       <!-- 邀请搭子：第一行（游客专属）= 头像 + 昵称 + 性别，均可输入；注册用户不显示 -->
       <view class="profile-row" wx:if="{{form.category === 'buddy' && !form.locked}}">
         <!-- 点头像：有图预览，无图选择，右上角 × 可删除 -->
@@ -733,14 +726,15 @@ module.exports.locText = locText
           </view>
         </view>
 
-        <view class="invite-card" wx:if="{{form.locMode === 'custom' && !form.locLockedToVenue}}">
-          <view class="loc-custom-row">
+        <view class="invite-card">
+          <view class="loc-custom-row {{form.locLockedToVenue && form.locMode !== 'custom' ? 'loc-custom-row-disabled' : ''}}">
             <text class="loc-custom-label">详细地址<text class="optional">（选填）</text></text>
             <input
-              class="field-input loc-custom-input"
-              value=""
-              data-field="locationText"
+              class="field-input loc-custom-input {{form.locLockedToVenue && form.locMode !== 'custom' ? 'locked' : ''}}"
+              value="{{form.address}}"
+              data-field="address"
               bindinput="onFormInput"
+              disabled="{{form.locLockedToVenue && form.locMode !== 'custom'}}"
               placeholder="门牌号或者具体位置，例如：体育馆东门 3 号室"
             />
           </view>
