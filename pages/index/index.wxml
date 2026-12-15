@@ -1469,6 +1469,17 @@ module.exports.locText = locText
       <view wx:if="{{!inboxMsgs.length}}" class="review-empty">暂无新信息</view>
       <view class="list-bottom-space"></view>
     </scroll-view>
+    <!-- 对话框底部右侧「回复」按钮 -->
+    <view class="inbox-actions" wx:if="{{inboxMsgs.length}}">
+      <view class="inbox-reply-btn" bindtap="onInboxReply">回复</view>
+    </view>
+  </view>
+
+  <!-- 新信息提示条（popup）：昵称 + 回复内容，点击打开聊天信息对话框 -->
+  <view class="inbox-popup" wx:if="{{inboxPopup}}" bindtap="openInboxFromPopup">
+    <view class="inbox-popup-badge">信</view>
+    <text class="inbox-popup-text">{{inboxPopup.fromNick}}：{{inboxPopup.text || '发来一条信息'}}</text>
+    <text class="inbox-popup-arrow">›</text>
   </view>
 
   <!-- 搭子速览弹层：点「N个搭子」按约定时间先后显示简要信息，点条目弹出详细信息页面 -->
@@ -1680,6 +1691,10 @@ module.exports.locText = locText
             </view>
             <view class="admin-menu-item" bindtap="onAdminBackup">
               <text>数据备份</text>
+              <text class="admin-menu-arrow">›</text>
+            </view>
+            <view class="admin-menu-item" bindtap="onUploadStaticZip">
+              <text>上传静态数据 zip</text>
               <text class="admin-menu-arrow">›</text>
             </view>
             <view class="admin-menu-item" wx:if="{{backupFilePath}}" bindtap="onExportBackup">

@@ -1,0 +1,1057 @@
+/**
+ * 首次启动本地缓存：
+ *   1. 从云端存储下载 god.zip（场馆表）与 hot.zip（热搭子表）到本地临时目录
+ *   2. 使用 FileSystemManager.unzip 解压
+ *   3. 读取 JSON 内容并缓存到 wx.storage
+ *   4. 按 hot 文件与场馆表 id 关联生成搭子数据，并为场馆记录关联搭子信息
+ *
+ * 文件名对应关系（场馆表 ↔ hot 文件）：
+ *   freeTables  ↔ hotfree      paidTables ↔ hotpaid
+ *   ktv         ↔ hotktv       bar        ↔ hotbar
+ *   badminton   ↔ hotbad       fit        ↔ hotfit
+ *   park        ↔ hotpark      swim       ↔ hotswim
+ *   health      ↔ hothealth（可选）
+ *
+ * storage key：
+ *   场馆表：freeTables / paidTables / ktv / bar / badminton / fit / park / swim / health / buddy_records
+ *   热数据：hotfree / hotpaid / hotktv / hotbar / hotbad / hotfit / hotpark / hotswim / hothealth
+ *   生成结果：hot_buddies（搭子行）、hot_venue_assoc（场馆关联搭子信息）、god_hot_zip_meta（缓存元信息）
+ */
+const { matchCity } = require('../data/venues')
+
+const META_KEY = 'god_hot_zip_meta'
+const BUDDIES_KEY = 'hot_buddies'
+const ASSOC_KEY = 'hot_venue_assoc'
+const BACKUP_INFO_KEY = 'god_hot_backup_info'
+const BUDDY_TTL = 2 * 60 * 60 * 1000
+
+/** 场馆表配置：key=god.zip 中的表名 / hot=hot.zip 中对应的文件名 / sport=生成的搭子所属运动 */
+const TABLES = [
+  { key: 'freeTables', hot: 'hotfree', category: 'free', sport: '乒乓球', collection: '', keyword: '', isPoi: false },
+  { key: 'paidTables', hot: 'hotpaid', category: 'training', sport: '乒乓球', collection: '', keyword: '', isPoi: false },
+  { key: 'ktv', hot: 'hotktv', category: 'training', sport: 'K歌', collection: 'KTV', keyword: 'KTV', isPoi: true },
+  { key: 'bar', hot: 'hotbar', category: 'training', sport: '酒吧', collection: 'bar', keyword: '酒吧', isPoi: true },
+  { key: 'badminton', hot: 'hotbad', category: 'training', sport: '羽毛球', collection: 'badminton', keyword: '羽毛球', isPoi: true },
+  { key: 'fit', hot: 'hotfit', category: 'training', sport: '撸铁', collection: 'fit', keyword: '健身', isPoi: true },
+  { key: 'park', hot: 'hotpark', category: 'training', sport: '跳舞', collection: 'park', keyword: '公园', isPoi: true },
+  { key: 'swim', hot: 'hotswim', category: 'training', sport: '游泳', collection: 'swim', keyword: '游泳', isPoi: true },
+  { key: 'health', hot: 'hothealth', category: 'training', sport: '养生', collection: 'health', keyword: '养生', isPoi: true }
+]
+
+const GOD_KEYS = [
+  'freeTables', 'paidTables', 'ktv', 'bar', 'badminton', 'fit', 'park', 'swim', 'health', 'buddy_records'
+]
+
+const HOT_KEYS = (function () {
+  const list = []
+  TABLES.forEach((t) => {
+    if (list.indexOf(t.hot) < 0) list.push(t.hot)
+  })
+  return list
+})()
+
+/** 文件名（去目录、去扩展名、去分隔符、小写）→ 表 key */
+const GOD_FILE_MAP = {
+  freetables: 'freeTables',
+  paidtables: 'paidTables',
+  ktv: 'ktv',
+  bar: 'bar',
+  swim: 'swim',
+  badminton: 'badminton',
+  fit: 'fit',
+  park: 'park',
+  health: 'health',
+  buddyrecords: 'buddy_records'
+}
+
+const HOT_FILE_MAP = {
+  hotfree: 'hotfree',
+  hotfreetables: 'hotfree',
+  hotpaid: 'hotpaid',
+  hotpaidtables: 'hotpaid',
+  hotktv: 'hotktv',
+  hotbar: 'hotbar',
+  hotbad: 'hotbad',
+  hotbadminton: 'hotbad',
+  hotfit: 'hotfit',
+  hotfitness: 'hotfit',
+  hotgym: 'hotfit',
+  hotpark: 'hotpark',
+  hotdance: 'hotpark',
+  hotswim: 'hotswim',
+  hotswimming: 'hotswim',
+  hothealth: 'hothealth',
+  hotyangsheng: 'hothealth'
+}
+
+const EMPTY_ASSOC = { hotBuddyCount: 0, hotBuddyIds: [], hotBuddies: [] }
+
+let _memo = null
+let _ensurePromise = null
+// 静态搭子与场馆关联数据量可达数千条，超过 storage 单 key 1MB 限制，只保存在内存中，按需由 hot 原始数据重建
+let _buddies = null
+let _assoc = null
+
+function readStorage(key, fallback) {
+  try {
+    const v = wx.getStorageSync(key)
+    if (v === '' || v === undefined || v === null) return fallback
+    return v
+  } catch (e) {
+    return fallback
+  }
+}
+
+function writeStorage(key, value) {
+  try {
+    wx.setStorageSync(key, value)
+  } catch (e) {
+    /* 忽略存储失败 */
+  }
+}
+
+function readArray(key) {
+  const v = readStorage(key, [])
+  return Array.isArray(v) ? v : []
+}
+
+function invalidate() {
+  _memo = null
+}
+
+function formatTime(ts) {
+  const d = new Date(ts || Date.now())
+  const p = (n) => (n < 10 ? '0' + n : '' + n)
+  return (
+    d.getFullYear() +
+    '-' +
+    p(d.getMonth() + 1) +
+    '-' +
+    p(d.getDate()) +
+    ' ' +
+    p(d.getHours()) +
+    ':' +
+    p(d.getMinutes())
+  )
+}
+
+function todayKey(now) {
+  const d = new Date(now || Date.now())
+  const p = (n) => (n < 10 ? '0' + n : '' + n)
+  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate())
+}
+
+/* ---------------- 字段解析 ---------------- */
+
+function pickField(row, keys) {
+  if (!row || typeof row !== 'object') return ''
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i]
+    if (Object.prototype.hasOwnProperty.call(row, k)) {
+      const v = row[k]
+      if (v !== undefined && v !== null && String(v).trim() !== '') return v
+    }
+  }
+  const lower = {}
+  Object.keys(row).forEach((k) => {
+    lower[String(k).toLowerCase()] = k
+  })
+  for (let i = 0; i < keys.length; i++) {
+    const lk = String(keys[i]).toLowerCase()
+    if (Object.prototype.hasOwnProperty.call(lower, lk)) {
+      const v = row[lower[lk]]
+      if (v !== undefined && v !== null && String(v).trim() !== '') return v
+    }
+  }
+  return ''
+}
+
+function normalizeGender(value) {
+  const s = String(value == null ? '' : value).trim().toLowerCase()
+  if (!s) return ''
+  if (s === '男' || s === 'male' || s === 'm' || s === '1') return 'male'
+  if (s === '女' || s === 'female' || s === 'f' || s === '2') return 'female'
+  return ''
+}
+
+function parseChineseNumber(input) {
+  const s = String(input == null ? '' : input).trim()
+  if (!s) return 0
+  if (/^\d+$/.test(s)) return parseInt(s, 10)
+  const digits = { 零: 0, 〇: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 }
+  let total = 0
+  let num = 0
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i]
+    if (Object.prototype.hasOwnProperty.call(digits, ch)) {
+      num = digits[ch]
+    } else if (ch === '十') {
+      total += (num || 1) * 10
+      num = 0
+    } else if (ch === '百') {
+      total += (num || 1) * 100
+      num = 0
+    }
+  }
+  return total + num
+}
+
+/**
+ * 解析约定时间：
+ *   来源包含「第一天 / 第二天 / ...」→ 以今天为基准顺延对应天数；
+ *   时间字段解析 HH:mm 作为约定时刻（也兼容完整日期时间 / 时间戳）。
+ * 返回 { ts, end }：end 为当天 23:59:59.999（hot 搭子当天有效）
+ */
+function parseMeetTime(timeValue, source, base) {
+  const sourceStr = String(source == null ? '' : source)
+  const m = sourceStr.match(/第\s*([0-9一二三四五六七八九十百零〇两]+)\s*天/)
+  const hasSourceDay = !!m
+  const offset = hasSourceDay ? Math.max(0, parseChineseNumber(m[1]) - 1) : 0
+  const day = new Date(base.getFullYear(), base.getMonth(), base.getDate() + offset)
+  let hour = 19
+  let minute = 0
+  let parsed = false
+
+  if (timeValue !== undefined && timeValue !== null && String(timeValue).trim() !== '') {
+    const rawText = String(timeValue).trim()
+    if (typeof timeValue === 'number' || /^\d{11,}$/.test(rawText)) {
+      const tsNum = Number(timeValue)
+      if (isFinite(tsNum) && tsNum > 100000000000) {
+        const d = new Date(tsNum)
+        if (!isNaN(d.getTime())) {
+          if (!hasSourceDay) day.setFullYear(d.getFullYear(), d.getMonth(), d.getDate())
+          hour = d.getHours()
+          minute = d.getMinutes()
+          parsed = true
+        }
+      }
+    }
+    if (!parsed) {
+      const dm = rawText.match(/(\d{4})\s*[-/.年]\s*(\d{1,2})\s*[-/.月]\s*(\d{1,2})/)
+      if (dm && !hasSourceDay) {
+        const y = parseInt(dm[1], 10)
+        const mo = parseInt(dm[2], 10) - 1
+        const da = parseInt(dm[3], 10)
+        const dd = new Date(y, mo, da)
+        if (!isNaN(dd.getTime())) day.setFullYear(y, mo, da)
+      }
+      const tm = rawText.match(/(\d{1,2})\s*[:：时点]\s*(\d{1,2})?/)
+      if (tm) {
+        hour = parseInt(tm[1], 10)
+        minute = tm[2] ? parseInt(tm[2], 10) : 0
+        if (/(下午|晚上|傍晚|夜间)/.test(rawText) && hour < 12) hour += 12
+        parsed = true
+      } else if (/^\d{1,2}$/.test(rawText)) {
+        hour = parseInt(rawText, 10)
+        minute = 0
+        parsed = true
+      }
+    }
+  }
+  if (!(hour >= 0 && hour <= 23)) hour = 19
+  if (!(minute >= 0 && minute <= 59)) minute = 0
+  const ts = new Date(day.getFullYear(), day.getMonth(), day.getDate(), hour, minute, 0, 0).getTime()
+  const end = new Date(day.getFullYear(), day.getMonth(), day.getDate(), 23, 59, 59, 999).getTime()
+  return { ts, end }
+}
+
+/* ---------------- 场馆行规范化 ---------------- */
+
+function numOf(v) {
+  const n = Number(v)
+  return isFinite(n) ? n : NaN
+}
+
+function normalizeVenueRow(cfg, row) {
+  if (!row || typeof row !== 'object' || !cfg) return null
+  const id = String(row.id != null ? row.id : (row._id != null ? row._id : '')).trim()
+  const name = String(row.name != null ? row.name : (row.title != null ? row.title : '')).trim()
+  const loc = row.location && typeof row.location === 'object' ? row.location : {}
+  const lat = numOf(row.latitude != null ? row.latitude : (row.lat != null ? row.lat : loc.lat))
+  const lng = numOf(row.longitude != null ? row.longitude : (row.lng != null ? row.lng : (row.lon != null ? row.lon : loc.lng)))
+  if (!id || !name || !isFinite(lat) || !isFinite(lng)) return null
+  let city = String(row.city == null ? '' : row.city).trim()
+  if (!city) {
+    const matched = matchCity({ latitude: lat, longitude: lng })
+    city = matched ? matched.name : ''
+  }
+  const out = Object.assign({}, row, {
+    id,
+    name,
+    latitude: lat,
+    longitude: lng,
+    address: String(row.address != null ? row.address : (row.addr != null ? row.addr : '')).trim(),
+    city
+  })
+  if (cfg.isPoi) {
+    out.category = 'training'
+    out.price = row.price || 'paid'
+    out.poiCategory = String(row.poiCategory || '').trim()
+    out.keyword = String(row.keyword || row.sportKeyword || cfg.keyword || '').trim()
+    out.collection = String(row.collection || cfg.collection || '').trim()
+    out.poiCollection = cfg.collection
+    out.source = row.source || 'tencent_poi'
+  } else {
+    out.category = cfg.category
+    out.price = row.price || (cfg.category === 'free' ? 'free' : 'paid')
+  }
+  return out
+}
+
+/* ---------------- zip 解析 ---------------- */
+
+/** 常见 JSON 包装字段（数组或嵌套对象） */
+const ROW_ARRAY_KEYS = ['data', 'rows', 'list', 'items', 'records', 'result', 'buddies', 'venues', 'hot', 'content']
+
+/** 搭子行特征字段（用于判断单个对象是否为一条搭子） */
+const BUDDY_HINT_KEYS = ['昵称', 'nickname', 'nick', '性别', 'gender', 'sex', '简介', 'intro', '时间', 'meetAt', 'meetTime', '来源', 'source', '头像', 'avatar']
+
+function looksLikeBuddyRow(o) {
+  if (!o || typeof o !== 'object' || Array.isArray(o)) return false
+  const keys = {}
+  Object.keys(o).forEach((k) => {
+    keys[String(k).toLowerCase()] = true
+  })
+  return BUDDY_HINT_KEYS.some((k) => keys[String(k).toLowerCase()])
+}
+
+/**
+ * 兼容多种 hot JSON 结构：
+ *   1. 数组：[{ 昵称, 场馆id, ... }, ...]
+ *   2. 包装对象：{ data / rows / list / items / records / result / buddies: [...] }
+ *   3. 按场馆 id 分组：{ 场馆id: [搭子...] } 或 { 场馆id: { buddies: [...] } } 或 { 场馆id: "昵称" }
+ * 分组形式会给搭子行注入 __venueKey 作为场馆 id 兜底。
+ */
+function rowsFromAny(obj, venueKey, depth) {
+  if (depth > 4 || obj == null) return []
+  if (Array.isArray(obj)) {
+    const out = []
+    obj.forEach((item) => {
+      if (item && typeof item === 'object' && !Array.isArray(item)) {
+        out.push(venueKey ? Object.assign({ __venueKey: venueKey }, item) : item)
+      } else if (typeof item === 'string' && item.trim()) {
+        const r = { name: item.trim() }
+        if (venueKey) r.__venueKey = venueKey
+        out.push(r)
+      }
+    })
+    return out
+  }
+  if (typeof obj !== 'object') return []
+  // 包装字段（数组或嵌套对象）
+  for (let i = 0; i < ROW_ARRAY_KEYS.length; i++) {
+    const v = obj[ROW_ARRAY_KEYS[i]]
+    if (Array.isArray(v)) {
+      const rows = rowsFromAny(v, venueKey, depth + 1)
+      if (rows.length) return rows
+    } else if (v && typeof v === 'object' && !Array.isArray(v)) {
+      const rows = rowsFromAny(v, venueKey, depth + 1)
+      if (rows.length) return rows
+    }
+  }
+  if (looksLikeBuddyRow(obj)) {
+    return [venueKey ? Object.assign({ __venueKey: venueKey }, obj) : obj]
+  }
+  const keys = Object.keys(obj).filter((k) => k !== '_id' && k !== 'manifest')
+  if (!keys.length) return []
+  const out = []
+  keys.forEach((k) => {
+    const v = obj[k]
+    const isWrapper = ROW_ARRAY_KEYS.indexOf(k) >= 0
+    if (Array.isArray(v)) {
+      // { 场馆id: [搭子行...] }
+      rowsFromAny(v, isWrapper ? venueKey : k, depth + 1).forEach((r) => out.push(r))
+    } else if (v && typeof v === 'object') {
+      // { 场馆id: { buddies: [...] } } / { data: { ... } }
+      rowsFromAny(v, isWrapper ? venueKey : k, depth + 1).forEach((r) => out.push(r))
+    } else if (typeof v === 'string' && v.trim() && !isWrapper) {
+      // { 场馆id: "昵称" }
+      out.push({ __venueKey: k, name: v.trim() })
+    }
+  })
+  return out
+}
+
+function extractRows(raw) {
+  if (raw == null) return []
+  let obj = raw
+  if (typeof raw === 'string') {
+    const text = raw.replace(/^\uFEFF/, '').trim()
+    if (!text) return []
+    try {
+      obj = JSON.parse(text)
+    } catch (e) {
+      return []
+    }
+  }
+  return rowsFromAny(obj, '', 0)
+}
+
+/** 返回 JSON 内容结构摘要（用于日志排查） */
+function contentShape(raw) {
+  if (raw == null) return '空'
+  let obj = raw
+  if (typeof raw === 'string') {
+    const text = raw.replace(/^\uFEFF/, '').trim()
+    if (!text) return '空文本'
+    try {
+      obj = JSON.parse(text)
+    } catch (e) {
+      return '非 JSON：' + text.slice(0, 60)
+    }
+  }
+  if (Array.isArray(obj)) return '数组(' + obj.length + ')'
+  if (obj && typeof obj === 'object') {
+    const keys = Object.keys(obj).slice(0, 8)
+    return '对象{' + keys.join(',') + '}'
+  }
+  return typeof obj
+}
+
+function normalizeFileName(name) {
+  return String(name || '')
+    .toLowerCase()
+    .replace(/^.*\//, '')
+    .replace(/\.[^.]+$/, '')
+    .replace(/[\s_\-]+/g, '')
+}
+
+function parseZipEntries(files, kind) {
+  const god = {}
+  const hot = {}
+  ;(files || []).forEach((f) => {
+    const names = []
+    const baseKey = normalizeFileName(f && f.name)
+    if (baseKey) names.push(baseKey)
+    // 支持按文件夹分组：hotfree/1.json 这类结构用所在目录名匹配
+    if (f && f.path) {
+      const parts = String(f.path).replace(/\\/g, '/').split('/')
+      for (let i = parts.length - 2; i >= 0; i--) {
+        const pk = normalizeFileName(parts[i])
+        if (pk && names.indexOf(pk) < 0) names.push(pk)
+      }
+    }
+    const rows = extractRows(f.content)
+    for (let i = 0; i < names.length; i++) {
+      const key = names[i]
+      const hotKey = HOT_FILE_MAP[key]
+      const godKey = GOD_FILE_MAP[key]
+      if (hotKey) {
+        hot[hotKey] = (hot[hotKey] || []).concat(rows)
+        return
+      }
+      if (godKey) {
+        if (kind === 'hot') {
+          const cfg = TABLES.find((t) => t.key === godKey)
+          if (cfg) {
+            hot[cfg.hot] = (hot[cfg.hot] || []).concat(rows)
+            return
+          }
+        } else {
+          god[godKey] = (god[godKey] || []).concat(rows)
+          return
+        }
+      }
+    }
+  })
+  return { god, hot }
+}
+
+/* ---------------- 下载与解压 ---------------- */
+
+function cloudReady() {
+  return !!(wx.cloud && typeof wx.cloud.downloadFile === 'function' && typeof wx.cloud.database === 'function')
+}
+
+/** 云函数读取备份信息：绕开 sync_flags 读权限 / 文档缺失，并探测手动上传的 god.zip / hot.zip */
+function fetchBackupInfoFromCloud() {
+  return new Promise((resolve) => {
+    if (!wx.cloud || typeof wx.cloud.callFunction !== 'function') {
+      resolve(null)
+      return
+    }
+    wx.cloud.callFunction({
+      name: 'admin',
+      data: { action: 'getBackupInfo' },
+      success: (res) => {
+        const r = res && res.result
+        console.log('[zipData] getBackupInfo 返回', r)
+        if (r && r.ok && (r.godFileID || r.hotFileID || r.root)) {
+          const info = {
+            godFileID: r.godFileID || '',
+            hotFileID: r.hotFileID || '',
+            root: r.root || ''
+          }
+          writeStorage(BACKUP_INFO_KEY, info)
+          resolve(info)
+        } else {
+          resolve(null)
+        }
+      },
+      fail: (err) => {
+        console.log('[zipData] getBackupInfo 调用失败', (err && (err.errMsg || err.message)) || err)
+        resolve(null)
+      }
+    })
+  })
+}
+
+/** 读取管理员备份后写入 sync_flags/backup 的文件信息（含 godFileID / root / hotFileID） */
+async function readBackupInfo() {
+  let info = null
+  if (cloudReady()) {
+    try {
+      const res = await wx.cloud.database().collection('sync_flags').doc('backup').get()
+      const d = res && res.data
+      if (d) {
+        info = Object.assign({}, d)
+        delete info._id
+      }
+    } catch (e) {
+      /* 文档不存在或权限不足：走云函数 / 本地缓存 */
+    }
+  }
+  // 云端文档缺失，或还没有 god / hot 的 fileID（例如 zip 是手动上传到云端存储的）→ 云函数探测
+  if (!info || !info.godFileID || !info.hotFileID) {
+    const remote = await fetchBackupInfoFromCloud()
+    if (remote) info = Object.assign({}, info || {}, remote)
+  }
+  if (info && (info.godFileID || info.hotFileID || info.root)) {
+    writeStorage(BACKUP_INFO_KEY, info)
+    return info
+  }
+  return readStorage(BACKUP_INFO_KEY, null)
+}
+
+function filePrefixFromFileID(fileID) {
+  const s = String(fileID || '')
+  const start = s.indexOf('cloud://') === 0 ? 8 : 0
+  const slash = s.indexOf('/', start)
+  return slash > 0 ? s.slice(0, slash + 1) : ''
+}
+
+function buildFileCandidates(info, kind) {
+  const out = []
+  const add = (id) => {
+    const s = String(id || '').trim()
+    if (s && out.indexOf(s) < 0) out.push(s)
+  }
+  if (info) {
+    if (kind === 'god') add(info.godFileID)
+    else add(info.hotFileID)
+  }
+  const root =
+    (info && info.root) ||
+    filePrefixFromFileID(info && info.godFileID) ||
+    filePrefixFromFileID(info && info.hotFileID)
+  if (root) {
+    const cloudPath = info && (kind === 'god' ? info.godCloudPath : info.hotCloudPath)
+    if (cloudPath) add(root + String(cloudPath).replace(/^\/+/, ''))
+    const paths = kind === 'god' ? ['backup/god.zip', 'god.zip'] : ['backup/hot.zip', 'hot.zip']
+    paths.forEach((p) => add(root + p))
+  }
+  return out
+}
+
+function downloadFile(fileID) {
+  return new Promise((resolve, reject) => {
+    wx.cloud.downloadFile({
+      fileID,
+      success: (res) => {
+        const p = res && (res.tempFilePath || res.tempFileURL)
+        if (p) resolve(p)
+        else reject(new Error('下载结果缺少临时文件路径'))
+      },
+      fail: (err) => reject(err || new Error('下载失败'))
+    })
+  })
+}
+
+async function downloadFirst(candidates) {
+  for (let i = 0; i < candidates.length; i++) {
+    try {
+      return await downloadFile(candidates[i])
+    } catch (e) {
+      /* 尝试下一个候选路径 */
+    }
+  }
+  return null
+}
+
+function safeRemoveDir(dir) {
+  try {
+    const fs = wx.getFileSystemManager()
+    if (fs && typeof fs.rmdirSync === 'function') fs.rmdirSync(dir, true)
+  } catch (e) {
+    /* 目录不存在或清理失败忽略 */
+  }
+}
+
+function unzipTo(zipPath, targetDir) {
+  return new Promise((resolve, reject) => {
+    const fs = wx.getFileSystemManager()
+    if (!fs || typeof fs.unzip !== 'function') {
+      reject(new Error('当前基础库不支持解压 zip'))
+      return
+    }
+    safeRemoveDir(targetDir)
+    try {
+      if (typeof fs.mkdirSync === 'function') fs.mkdirSync(targetDir, true)
+    } catch (e) {
+      /* 已存在忽略 */
+    }
+    fs.unzip({
+      zipFilePath: zipPath,
+      targetPath: targetDir,
+      success: () => resolve(targetDir),
+      fail: (err) => reject(err || new Error('解压失败'))
+    })
+  })
+}
+
+function readDirFiles(dir, out, depth, prefix) {
+  const fs = wx.getFileSystemManager()
+  let names = []
+  try {
+    names = fs.readdirSync(dir) || []
+  } catch (e) {
+    return out
+  }
+  names.forEach((name) => {
+    const full = dir + '/' + name
+    const rel = prefix ? prefix + '/' + name : name
+    let content = null
+    try {
+      content = fs.readFileSync(full, 'utf8')
+    } catch (e) {
+      content = null
+    }
+    if (content != null) {
+      out.push({ name, path: rel, content })
+    } else if ((depth || 0) < 6) {
+      readDirFiles(full, out, (depth || 0) + 1, rel)
+    }
+  })
+  return out
+}
+
+/* ---------------- 生成搭子 / 场馆关联 ---------------- */
+
+const VENUE_ID_KEYS = [
+  '场馆id', '场馆ID', '场馆Id', 'venueId', 'venue_id', 'venueid', 'venue', 'vid',
+  'tableId', 'table_id', 'placeId', 'place_id', 'poiId', 'poi_id', 'shopId', 'storeId',
+  '场馆编号', '场地id', '场地ID', '场地编号', '__venueKey', 'id'
+]
+const VENUE_NAME_KEYS = [
+  '场馆名称', '场馆名', '场地名称', '店名', '门店名称', 'venueName', 'venue_name',
+  'venue', 'place', 'locationName', 'location', 'shopName', 'storeName', '场馆'
+]
+
+/** 场馆名称归一化：去空白与标点、转小写 */
+function normName(s) {
+  return String(s == null ? '' : s)
+    .replace(/[\s·•,，。.\-_()（）【】\[\]]+/g, '')
+    .toLowerCase()
+}
+
+function rowKeysPreview(row) {
+  if (!row || typeof row !== 'object') return typeof row
+  return Object.keys(row).slice(0, 16).join(',')
+}
+
+function makeBuddyRow(cfg, row, idx, venueMap, base, now, venueByName) {
+  if (!row || typeof row !== 'object') return null
+  // 场馆 id 优先取明确的场馆字段（hot 行自身可能也带 id 字段，不能先取 id）
+  let venueId = String(pickField(row, VENUE_ID_KEYS)).trim()
+  let venue = venueId ? venueMap[venueId] || venueMap[venueId.toLowerCase()] : null
+  // 场馆 id 未命中时按场馆名称匹配（精确 → 归一化）
+  const venueNameRaw = String(pickField(row, VENUE_NAME_KEYS) || '').trim()
+  if (!venue && venueByName && venueNameRaw) {
+    venue = venueByName[venueNameRaw] || venueByName['~' + normName(venueNameRaw)] || null
+    if (venue) venueId = venue.id
+  }
+  if (!venue) {
+    // 行内自带经纬度时允许脱离场馆表单独生成搭子
+    const loc = row.location && typeof row.location === 'object' ? row.location : {}
+    const rLat = numOf(row.latitude != null ? row.latitude : (row.lat != null ? row.lat : loc.lat))
+    const rLng = numOf(row.longitude != null ? row.longitude : (row.lng != null ? row.lng : (row.lon != null ? row.lon : loc.lng)))
+    if (isFinite(rLat) && isFinite(rLng)) {
+      let city = String(pickField(row, ['城市', 'city']) || '').trim()
+      if (!city) {
+        const matched = matchCity({ latitude: rLat, longitude: rLng })
+        city = matched ? matched.name : ''
+      }
+      venue = {
+        id: venueId || '',
+        name: venueNameRaw || '搭子',
+        address: String(pickField(row, ['地址', 'address', 'addr']) || venueNameRaw || '').trim(),
+        latitude: rLat,
+        longitude: rLng,
+        city
+      }
+    } else {
+      return null
+    }
+  }
+  const name = String(pickField(row, ['昵称', 'nickname', 'nick', 'name']) || '').trim() || '搭子'
+  const intro = String(pickField(row, ['简介', 'intro', 'subtitle', 'desc']) || '').trim()
+  const gender = normalizeGender(pickField(row, ['性别', 'gender', 'sex']))
+  const source = String(pickField(row, ['来源', 'source', 'from', 'origin']) || '').trim()
+  const timeRaw = pickField(row, ['时间', '约定时间', 'meetAt', 'meetTime', 'time', 'date'])
+  const meet = parseMeetTime(timeRaw, source, base)
+  if (!meet || !isFinite(meet.ts)) return null
+  const lat = Number(venue.latitude)
+  const lng = Number(venue.longitude)
+  if (!isFinite(lat) || !isFinite(lng)) return null
+  const safeVenueId = venueId.replace(/[^a-zA-Z0-9_-]/g, '').slice(-24) || 'v'
+  const id = 'hot-' + cfg.key + '-' + safeVenueId + '-' + idx
+  const sport = String(pickField(row, ['运动', 'sport', 'keyword']) || '').trim() || cfg.sport
+  return {
+    id,
+    category: 'buddy',
+    price: '',
+    gender,
+    avatar: String(pickField(row, ['头像', 'avatar']) || '').trim(),
+    voice: '',
+    voiceDuration: 0,
+    video: '',
+    videoThumb: '',
+    name,
+    // hot 文件中的「简介」对应搭子简介（subtitle）
+    subtitle: intro,
+    desc: '',
+    sport,
+    locId: venueId,
+    address: String(venue.address || venue.name || '').trim(),
+    latitude: lat,
+    longitude: lng,
+    city: String(venue.city || '').trim(),
+    images: [],
+    createdAt: now,
+    meetAt: formatTime(meet.ts),
+    meetTs: meet.ts,
+    // hot 数据按来源天数生效，当天有效（避免约定时间过早被 2 小时规则隐藏）
+    expireAt: meet.end || meet.ts + BUDDY_TTL,
+    fromHot: true,
+    hotSource: source,
+    loginNick: ''
+  }
+}
+
+function rebuildBuddies(now) {
+  const base = new Date(now || Date.now())
+  base.setHours(0, 0, 0, 0)
+  const buddies = []
+  const assoc = {}
+  TABLES.forEach((cfg) => {
+    const venueRows = readArray(cfg.key)
+      .map((r) => normalizeVenueRow(cfg, r))
+      .filter(Boolean)
+    const venueMap = {}
+    const venueByName = {}
+    const addVenue = (v) => {
+      if (!v) return
+      venueMap[v.id] = v
+      venueMap[String(v.id).toLowerCase()] = v
+      if (v._id) {
+        venueMap[String(v._id)] = v
+        venueMap[String(v._id).toLowerCase()] = v
+      }
+      if (v.name) {
+        const n = String(v.name).trim()
+        if (!venueByName[n]) venueByName[n] = v
+        const nn = '~' + normName(n)
+        if (nn !== '~' && !venueByName[nn]) venueByName[nn] = v
+      }
+    }
+    venueRows.forEach(addVenue)
+    // 乒乓球场馆也可能来自云端同步记录（table_free / table_training）：一起作为 hot 搭子的场馆索引
+    const cloudKey = cfg.key === 'freeTables' ? 'table_free' : cfg.key === 'paidTables' ? 'table_training' : ''
+    if (cloudKey) {
+      readArray(cloudKey)
+        .map((r) => normalizeVenueRow(cfg, r))
+        .filter(Boolean)
+        .forEach(addVenue)
+    }
+    const hotRows = readArray(cfg.hot)
+    let made = 0
+    const dropSamples = []
+    hotRows.forEach((row, idx) => {
+      const buddy = makeBuddyRow(cfg, row, idx, venueMap, base, now, venueByName)
+      if (!buddy) {
+        if (dropSamples.length < 2) dropSamples.push(rowKeysPreview(row))
+        return
+      }
+      made++
+      buddies.push(buddy)
+      const aid = buddy.locId
+      let a = assoc[aid]
+      if (!a) {
+        a = assoc[aid] = { hotBuddyCount: 0, hotBuddyIds: [], hotBuddies: [] }
+      }
+      a.hotBuddyCount++
+      a.hotBuddyIds.push(buddy.id)
+      a.hotBuddies.push({
+        id: buddy.id,
+        name: buddy.name,
+        gender: buddy.gender,
+        intro: buddy.subtitle,
+        meetAt: buddy.meetAt,
+        meetTs: buddy.meetTs
+      })
+    })
+    if (hotRows.length) {
+      console.log(
+        '[zipData] 静态搭子', cfg.key,
+        '原始', hotRows.length, '生成', made, '场馆索引', venueRows.length,
+        dropSamples.length ? '未生成样例字段：' + dropSamples.join(' | ') : ''
+      )
+    }
+  })
+  _buddies = buddies
+  _assoc = assoc
+  _memo = null
+  // 生成结果只放内存：数千条搭子写入 storage 会超出单 key 1MB 限制而失败；
+  // 同时清理旧版本可能残留的 storage key 释放空间
+  try {
+    wx.removeStorageSync(BUDDIES_KEY)
+    wx.removeStorageSync(ASSOC_KEY)
+  } catch (e) {
+    /* 忽略清理失败 */
+  }
+}
+
+/* ---------------- 对外读取 ---------------- */
+
+function loadCache() {
+  if (_memo) return _memo
+  // 内存中的静态搭子尚未生成（如页面早于 ensure 读取）：按 hot 原始数据即时重建
+  if (_buddies === null || _assoc === null) rebuildBuddies(Date.now())
+  const venues = {}
+  const poiByCollection = {}
+  TABLES.forEach((cfg) => {
+    const rows = readArray(cfg.key)
+      .map((r) => normalizeVenueRow(cfg, r))
+      .filter(Boolean)
+    venues[cfg.key] = rows
+    if (cfg.isPoi && cfg.collection) poiByCollection[cfg.collection] = rows
+  })
+  if (poiByCollection.KTV) poiByCollection.ktv = poiByCollection.KTV
+  const buddies = _buddies || []
+  const assoc = _assoc || {}
+  _memo = { venues, poiByCollection, buddies, assoc }
+  return _memo
+}
+
+/** god.zip 缓存的免费球场 / 运动场馆行（供 table.allVenues 合并） */
+function godVenueRows() {
+  const cache = loadCache()
+  const out = []
+  TABLES.forEach((cfg) => {
+    if (cfg.isPoi) return
+    ;(cache.venues[cfg.key] || []).forEach((row) => out.push(row))
+  })
+  return out
+}
+
+/** 指定 POI 集合对应的 god.zip 场馆行（供运动卡片模式与云端 POI 合并） */
+function poiRowsForCollection(collection) {
+  const name = String(collection || '').trim()
+  if (!name || name === 'custom') return []
+  const cache = loadCache()
+  if (cache.poiByCollection[name]) return cache.poiByCollection[name]
+  const lower = name.toLowerCase()
+  if (lower === 'ktv') return cache.poiByCollection.KTV || cache.poiByCollection.ktv || []
+  const hit = Object.keys(cache.poiByCollection).find((k) => k.toLowerCase() === lower)
+  return hit ? cache.poiByCollection[hit] : []
+}
+
+/** hot.zip 生成的搭子行 */
+function generatedBuddies() {
+  return loadCache().buddies
+}
+
+/** 场馆关联的搭子信息（由 hot 文件按场馆 id 匹配生成） */
+function assocForVenue(id) {
+  const a = loadCache().assoc[String(id || '')]
+  return a || EMPTY_ASSOC
+}
+
+function getGodRows(key) {
+  return readArray(key)
+}
+
+function getHotRows(key) {
+  return readArray(key)
+}
+
+function getMeta() {
+  return Object.assign({}, readStorage(META_KEY, {}))
+}
+
+/**
+ * 首次启动缓存入口（幂等，同一会话只执行一次）：
+ *   无缓存 → 下载并解压 god.zip / hot.zip；
+ *   hot 缓存不是当天 → 尝试刷新 hot.zip（失败则继续用旧缓存）；
+ *   每次都会按当天日期重建搭子（「第一天 / 第二天」相对当天计算）。
+ */
+function ensure() {
+  if (_ensurePromise) return _ensurePromise
+  _ensurePromise = (async () => {
+    const result = {
+      ok: false,
+      downloadedGod: false,
+      downloadedHot: false,
+      venueCount: 0,
+      buddyCount: 0
+    }
+    const meta = Object.assign({}, readStorage(META_KEY, {}))
+    const today = todayKey(Date.now())
+    const info = await readBackupInfo()
+    // 上次缓存为空（旧版本 / zip 内容异常）时重新下载，避免一直停留在空数据
+    const needGod = !meta.godAt || !(Number(meta.godCount) > 0)
+    const needHot = !meta.hotAt || meta.hotDay !== today || !(Number(meta.hotCount) > 0)
+    const baseDir = (wx.env && wx.env.USER_DATA_PATH ? wx.env.USER_DATA_PATH : '') + '/zipcache'
+
+    if (needGod) {
+      const godCandidates = buildFileCandidates(info, 'god')
+      if (!godCandidates.length) {
+        console.log('[zipData] 未找到 god.zip 的云端文件信息（sync_flags/backup 缺失）')
+      }
+      const zipPath = await downloadFirst(godCandidates)
+      if (zipPath) {
+        try {
+          const dir = await unzipTo(zipPath, baseDir + '/god')
+          const files = readDirFiles(dir, [])
+          const parsed = parseZipEntries(files, 'god')
+          let godRows = 0
+          GOD_KEYS.forEach((key) => {
+            const cfg = TABLES.find((t) => t.key === key)
+            let rows = parsed.god[key] || []
+            rows = cfg
+              ? rows.map((r) => normalizeVenueRow(cfg, r)).filter(Boolean)
+              : (Array.isArray(rows) ? rows : [])
+            if (rows.length) godRows += rows.length
+            // 空表不覆盖已有缓存：避免 zip 文件命名 / 内容异常时清空本机场馆数据
+            if (rows.length) writeStorage(key, rows)
+          })
+          Object.keys(parsed.hot).forEach((hk) => {
+            if (HOT_KEYS.indexOf(hk) >= 0) {
+              const rows = parsed.hot[hk]
+              if (Array.isArray(rows) && rows.length) writeStorage(hk, rows)
+            }
+          })
+          // 解析到数据才记录缓存时间：zip 内容异常 / 为空时下次启动重试
+          if (godRows > 0) {
+            meta.godAt = Date.now()
+            meta.godCount = godRows
+          } else {
+            meta.godCount = 0
+          }
+          result.downloadedGod = true
+          console.log('[zipData] god.zip 解压完成：文件', files.map((f) => f.name).join(','), '有效记录', godRows)
+        } catch (e) {
+          console.log('[zipData] god.zip 解压失败', e)
+        }
+      }
+    }
+
+    if (needHot) {
+      const hotCandidates = buildFileCandidates(info, 'hot')
+      if (!hotCandidates.length) {
+        console.log('[zipData] 未找到 hot.zip 的云端文件信息（sync_flags/backup 缺失）')
+      }
+      const zipPath = await downloadFirst(hotCandidates)
+      if (zipPath) {
+        try {
+          const dir = await unzipTo(zipPath, baseDir + '/hot')
+          const files = readDirFiles(dir, [])
+          const parsed = parseZipEntries(files, 'hot')
+          let hotRows = 0
+          HOT_KEYS.forEach((key) => {
+            const rows = parsed.hot[key] || []
+            if (Array.isArray(rows)) hotRows += rows.length
+            // 空表不覆盖已有缓存
+            if (Array.isArray(rows) && rows.length) writeStorage(key, rows)
+          })
+          // 解析到数据才记录当天已刷新：zip 内容异常 / 为空时下次启动重试
+          if (hotRows > 0) {
+            meta.hotAt = Date.now()
+            meta.hotDay = today
+            meta.hotCount = hotRows
+          } else {
+            meta.hotCount = 0
+          }
+          result.downloadedHot = true
+          const hotTableLog = Object.keys(parsed.hot)
+            .map((k) => k + ':' + ((parsed.hot[k] && parsed.hot[k].length) || 0))
+            .join(',')
+          console.log(
+            '[zipData] hot.zip 解压完成：文件', files.map((f) => f.name).join(','),
+            '解析表', hotTableLog || '无', '记录', hotRows
+          )
+          if (!Object.keys(parsed.hot).length && files.length) {
+            files.slice(0, 4).forEach((f) => {
+              console.log('[zipData] hot.zip 未识别文件', f.name, '结构', contentShape(f.content))
+            })
+          }
+        } catch (e) {
+          console.log('[zipData] hot.zip 解压失败', e)
+        }
+      }
+    }
+
+    writeStorage(META_KEY, meta)
+    rebuildBuddies(Date.now())
+    _memo = null
+    const cache = loadCache()
+    result.ok = true
+    result.venueCount = TABLES.reduce((n, t) => n + (cache.venues[t.key] || []).length, 0)
+    result.buddyCount = cache.buddies.length
+    console.log('[zipData] 本地缓存就绪：场馆', result.venueCount, '静态搭子', result.buddyCount)
+    return result
+  })().catch((e) => {
+    _ensurePromise = null
+    console.log('[zipData] 初始化异常', e)
+    return { ok: false, downloadedGod: false, downloadedHot: false, venueCount: 0, buddyCount: 0 }
+  })
+  return _ensurePromise
+}
+
+/** 管理员上传 / 更新 zip 后清空元信息与缓存，下一次 ensure 重新下载 */
+function refresh() {
+  _ensurePromise = null
+  _memo = null
+  _buddies = null
+  _assoc = null
+  try {
+    wx.removeStorageSync(META_KEY)
+  } catch (e) {
+    /* 忽略 */
+  }
+}
+
+module.exports = {
+  ensure,
+  invalidate,
+  refresh,
+  isReady: function () {
+    const m = readStorage(META_KEY, {})
+    return !!(m && (m.godAt || m.hotAt))
+  },
+  godVenueRows,
+  poiRowsForCollection,
+  generatedBuddies,
+  assocForVenue,
+  getGodRows,
+  getHotRows,
+  getMeta,
+  TABLES,
+  STORAGE_KEYS: {
+    META_KEY,
+    BUDDIES_KEY,
+    ASSOC_KEY,
+    GOD_KEYS,
+    HOT_KEYS
+  }
+}

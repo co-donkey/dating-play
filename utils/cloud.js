@@ -1243,11 +1243,18 @@ async function pushLocalChanges(out, hints) {
   TABLE_KEYS.forEach((key) => {
     const rows = readStorage(key, [])
     if (!Array.isArray(rows)) return
-    const unsynced = rows.filter((r) => r && r.id && !r.cloudSynced)
+    // hot.zip 生成的搭子属于本地静态数据，不推送到云端
+    const unsynced = rows.filter(
+      (r) => r && r.id && !r.cloudSynced && !r.fromHot && String(r.id).indexOf('hot-') !== 0
+    )
     if (!unsynced.length) return
     out.pushed += unsynced.length
-    // 标记后再推（异步）：避免重复推送
-    const marked = rows.map((r) => (r && !r.cloudSynced && r.id ? Object.assign({}, r, { cloudSynced: true }) : r))
+    // 标记后再推（异步）：避免重复推送（hot 静态搭子不参与标记与推送）
+    const marked = rows.map((r) =>
+      r && !r.cloudSynced && r.id && !r.fromHot && String(r.id).indexOf('hot-') !== 0
+        ? Object.assign({}, r, { cloudSynced: true })
+        : r
+    )
     writeStorage(key, marked)
     unsynced.forEach((r) => {
       pushTasks.push(
@@ -1980,9 +1987,30 @@ function adminImportVenueRecords(records) {
   return callAdmin('importVenueRecords', { records })
 }
 
-/** 管理员一键备份：云端打包数据 + 音视频为 zip，返回 fileID */
+/** 管理员一键备份：导出各数据表有效数据为 god.zip 并保存到云端，返回 fileID / cloudPath */
 function createBackup() {
   return callAdmin('createBackup')
+}
+
+/** 管理员登记上传到云端存储的 god.zip / hot.zip 文件信息（sync_flags/backup） */
+function setBackupInfo(info) {
+  return new Promise((resolve) => {
+    if (!ready()) {
+      resolve({ ok: false, msg: '云开发未配置' })
+      return
+    }
+    wx.cloud.callFunction({
+      name: 'admin',
+      data: Object.assign({ action: 'setBackupInfo' }, info || {}),
+      success: (res) => resolve((res && res.result) || { ok: false, msg: '云函数无返回' }),
+      fail: (err) => resolve({ ok: false, msg: (err && (err.errMsg || err.message)) || '云函数调用失败' })
+    })
+  })
+}
+
+/** 同 createBackup（god.zip 导出），保留独立动作名兼容旧调用 */
+function createGodBackup() {
+  return callAdmin('createGodBackup')
 }
 
 const ADMIN_DATA_ACTIONS = {
@@ -2247,6 +2275,8 @@ module.exports = {
   adminDeleteHistory,
   adminImportVenueRecords,
   createBackup,
+  setBackupInfo,
+  createGodBackup,
   listPois,
   checkPoiSync,
   upsertPois,

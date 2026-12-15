@@ -7,6 +7,8 @@ const venueInfo = require('../../utils/venueInfo')
 const cloudSync = require('../../utils/cloud')
 /** 通用关键词 POI 检索：登录后台无头同步使用，不需要打开 POI 地图页 */
 const poi = require('../../utils/poi')
+/** 首次启动下载 god.zip / hot.zip 缓存的场馆与搭子数据 */
+const zipData = require('../../utils/zipData')
 
 /** marker 图标（tools/gen-icons.js 生成） */
 const ICON = {
@@ -45,8 +47,18 @@ const INITIAL_LOAD = 50
 const LOAD_STEP = 50
 /** 每批之间的间隔（ms）：给地图渲染留时间，避免一次性 setData 大量 marker 卡顿 */
 const LOAD_INTERVAL = 120
+/** 列表 / 地图标记最多渲染数量：zip 场馆与静态搭子可达数千条，全量 setData 会超过 1MB 导致页面与地图渲染失败 */
+const MAX_LIST_ITEMS = 300
+const MAX_MARKERS = 200
+/** 「附近搭子」概览模式：地图上最多渲染的场馆 / 自定位置搭子数量 */
+const MAX_OVERVIEW_VENUES = 80
+const MAX_OVERVIEW_LONE = 50
 /** 单击/双击判定间隔（ms） */
 const TAP_INTERVAL = 300
+/** 详情页选中 logo 渐隐渐现：一个完整周期（ms）、刷新间隔（ms）与最低透明度 */
+const LOGO_PULSE_CYCLE = 7200
+const LOGO_PULSE_STEP = 800
+const LOGO_PULSE_MIN_ALPHA = 0.25
 /** 三个菜单对应的添加入口文案 */
 const ADD_LABEL = {
   free: '添加球场',
@@ -75,6 +87,18 @@ const NICK_MIN = 2
 const BUDDY_TTL = 2 * 60 * 60 * 1000
 /** 被「取消搭子」隐藏的内置示例数据 id（包内文件不可写，存 storage） */
 const VENUE_HIDDEN_KEY = 'venue_hidden'
+/** 被标注过期的搭子 id → 过期时间戳（静态搭子包内数据不可写，存 storage 覆盖过期时间） */
+const BUDDY_EXPIRED_KEY = 'buddy_expired'
+/** 给静态搭子发送信息后：自动回复延迟（ms） */
+const STATIC_REPLY_DELAY = 60 * 1000
+/** 静态搭子自动回复文案（随机三选一） */
+const STATIC_REPLY_TEXTS = [
+  '对不起，我换场地了',
+  '对不起，临时有事，改天再约',
+  '对不起，路上有点堵，不能按时到'
+]
+/** 待触发的静态搭子自动回复队列（storage，页面重进 / 切后台后按剩余时间触发） */
+const STATIC_REPLY_PENDING_KEY = 'static_buddy_reply_pending'
 /** 腾讯位置服务 Key（逆地理编码用；需开启 WebServiceAPI，并把 apis.map.qq.com 加入 request 合法域名） */
 const LBS_KEY = 'TJXBZ-ST6L4-KYMUE-FFHEL-KDIXS-KWFSD'
 /** 场馆联系电话：手机号（含 +86）/ 座机（含区号、可选分机） */
@@ -169,16 +193,16 @@ const SPORT_POI_CONFIG = {
 
 /** 附近搭子页顶部统计的固定附加数：展示数 = 实际搭子数 + 当前运动附加数 */
 const BUDDY_COUNT_OFFSET = {
-  乒乓球: 4222,
-  羽毛球: 2729,
-  游泳: 1623,
-  撸铁: 2148,
-  养生: 1937,
-  K歌: 3259,
-  酒吧: 4376,
-  骑行: 1623,
-  郊游: 1788,
-  跳舞: 3266
+  乒乓球: 247,
+  羽毛球: 229,
+  游泳: 123,
+  撸铁: 148,
+  养生: 337,
+  K歌: 259,
+  酒吧: 376,
+  骑行: 123,
+  郊游: 88,
+  跳舞: 66
 }
 
 function buddyCountOffset(name) {
@@ -299,6 +323,8 @@ Page({
     // 收到的信息展示面板
     showInbox: false,
     inboxMsgs: [],
+    // 新信息提示条（popup）：显示「昵称 + 回复内容」，点击打开聊天信息对话框
+    inboxPopup: null,
     // 「我」详情页：我发布的搭子（勾选删除）与我发出的留言
     myBuddyList: [],
     myBuddySel: {},
@@ -502,6 +528,9 @@ Page({
     // 清除超过 2 小时的搭子，之后每分钟检查一次
     this._purgeBuddies()
     this._expireTimer = setInterval(() => this._purgeBuddies(), 60000)
+    // 静态搭子自动回复：恢复待触发队列（页面重进 / 切后台后按剩余时间触发）
+    this._staticReplyTimers = {}
+    this._armAllStaticReplies()
     // 多客户端数据一致性：云端有拉取 / 删除变化时自动刷新列表与地图（含 30 秒监测触发）
     if (cloudSync.onSynced) {
       cloudSync.onSynced((res) => {
@@ -513,14 +542,28 @@ Page({
           if (this._splashHidden) this._refreshList()
           if (this.data.isAdmin) this._refreshReviewList()
           if (this.data.selected && this.selectedVenue) this.openDetail(this.selectedVenue, true)
+          // 其他端删除了留言：清理「我找搭子 / 联系搭子」与收件箱中已失效的留言
+          if (res.removed) this._refreshSyncedMsgs()
         }
       })
     }
-    // 启动即同步一次：推送本地新增 → 拉取远端搭子 / 留言合并到本地
+    // 首次启动：先下载解压 god.zip / hot.zip 并生成场馆搭子数据，再执行云端同步
     // 同步完成后主动刷新一次，避免 onSynced 回调尚未注册时拉取结果不渲染
-    cloudSync.syncAll().then(() => {
-      if (this._splashHidden) this._refreshList()
-    }).catch(() => {})
+    zipData.ensure()
+      .catch(() => {})
+      .then(() => {
+        table.invalidateCache()
+        if (this._splashHidden) {
+          this._refreshList()
+          if (this._sportPoiCfg) this._loadSportPoiVenues()
+          this._syncMarkers()
+        }
+        return cloudSync.syncAll()
+      })
+      .then(() => {
+        if (this._splashHidden) this._refreshList()
+      })
+      .catch(() => {})
     // 欢迎封面停留 2 秒，期间后台定位所在城市
    // this._startSplash()
   },
@@ -561,8 +604,6 @@ Page({
     if (this._expireTimer) clearInterval(this._expireTimer)
     this._expireTimer = null
     this._stopMeetTimer()
-    if (this._blinkTimer) clearInterval(this._blinkTimer)
-    this._blinkTimer = null
     if (this._tapTimer) clearTimeout(this._tapTimer)
     this._tapTimer = null
     if (this._regionTimer) clearTimeout(this._regionTimer)
@@ -575,6 +616,8 @@ Page({
     this._fadeTimer = null
     if (this._voiceTipTimer) clearTimeout(this._voiceTipTimer)
     this._voiceTipTimer = null
+    this._stopLogoPulse()
+    this._clearStaticReplyTimers()
     this._lastTap = null
     if (this.data.recording && this.recorder) this.recorder.stop()
     if (this.audio) {
@@ -653,6 +696,8 @@ Page({
     // 回到页面时刷新管理员待审核数量并检查搭子是否超过 2 小时
     if (this.data.isAdmin) this._refreshReviewList()
     this._purgeBuddies()
+    // 切回前台：重新对齐静态搭子自动回复的定时器（后台期间到点的会立即触发）
+    this._armAllStaticReplies()
     },
 
   _startSplash() {
@@ -935,20 +980,40 @@ Page({
     if (!cfg) return
     const token = (this._poiLoadToken || 0) + 1
     this._poiLoadToken = token
+    // god.zip 本地缓存：首次启动先用缓存立即展示，再与云端 POI 合并（云端同 id 覆盖缓存）
+    const cachedRows = zipData.poiRowsForCollection(cfg.collection)
+    const applyRows = (rows, keepCached) => {
+      const map = {}
+      if (keepCached) {
+        cachedRows.forEach((row) => {
+          const id = String(row.id || row._id || '')
+          if (id) map[id] = row
+        })
+      }
+      ;(rows || []).forEach((row) => {
+        const id = String(row.id || row._id || '')
+        if (id) map[id] = row
+      })
+      const allRows = Object.keys(map).map((k) => map[k])
+      const matched = allRows.filter((row) => this._poiRowMatchesSport(row, cfg))
+      const venues = matched
+        .map((row) => this._poiRowToVenue(row, cfg))
+        .filter(Boolean)
+      this._sportPoiVenues = venues
+      table.setSportVenues(venues)
+      this._refreshList()
+      // 数据异步到达后：原生地图可能仍保留上一分类的图层，下一帧整数组重设
+      setTimeout(() => this._syncMarkers(), 80)
+    }
+    if (cachedRows.length) applyRows([], true)
     cloudSync.listPois(cfg.collection)
       .then((res) => {
         if (token !== this._poiLoadToken || this._sportPoiCfg !== cfg) return
         const ok = !!(res && res.ok)
         const rows = ok && Array.isArray(res.list) ? res.list : []
-        const matched = rows.filter((row) => this._poiRowMatchesSport(row, cfg))
-        const venues = matched
-          .map((row) => this._poiRowToVenue(row, cfg))
-          .filter(Boolean)
-        this._sportPoiVenues = venues
-        table.setSportVenues(venues)
-        this._refreshList()
-        // 云端数据异步到达后：原生地图可能仍保留上一分类的图层，下一帧整数组重设
-        setTimeout(() => this._syncMarkers(), 80)
+        // 云端读取失败：保留本地 god.zip 缓存，不清空
+        if (!ok && cachedRows.length) return
+        applyRows(rows, cachedRows.length > 0)
       })
       .catch((err) => { console.log('[POI] 云端读取异常', err) })
   },
@@ -986,8 +1051,10 @@ Page({
     if (hours) meta.push({ label: '营业时间', value: hours })
     if (phone) meta.push({ label: '联系电话', value: phone })
     if (row.poiCategory) meta.push({ label: '类别', value: row.poiCategory })
+    const id = String(row.id || row._id || '')
+    const assoc = zipData.assocForVenue(id)
     return {
-      id: String(row.id || row._id || ''),
+      id,
       category: 'training',
       price: 'paid',
       name,
@@ -998,7 +1065,7 @@ Page({
       phone: phone,
       latitude: lat,
       longitude: lng,
-      city: '',
+      city: String(row.city || '').trim(),
       badge: cfg.label || '运动场馆',
       badgeColor: '#dc2626',
       bg: 'linear-gradient(135deg, #f87171 0%, #b91c1c 100%)',
@@ -1013,6 +1080,10 @@ Page({
       poiCollection: cfg.collection,
       sportKeyword: cfg.keyword,
       source: 'tencent_poi',
+      // hot.zip 按场馆 id 关联生成的搭子信息
+      hotBuddyCount: assoc.hotBuddyCount || 0,
+      hotBuddyIds: assoc.hotBuddyIds || [],
+      hotBuddies: assoc.hotBuddies || [],
       userAdded: false
     }
   },
@@ -1150,7 +1221,10 @@ Page({
       profileAvatar: target.avatar || '',
       hasProfile: true,
       switching: false,
-      showNavMenu: false
+      showNavMenu: false,
+      // 换人后上一用户的信息提示条 / 对话框内容作废
+      inboxPopup: null,
+      inboxMsgs: []
     })
     // 换人登录：上一用户的表单草稿作废；列表 / 搭子表格按新用户名重建「我」标记
     this._draft = null
@@ -1796,27 +1870,31 @@ console.log('onSportTap', name, card)
     const full = this._buildList(key, cityName)
     // 搭子页地图概览还要叠加同城场馆，一起纳入渐进计数
     this._buddyOverviewVenues = key === 'buddy' ? this._collectOverviewVenues(cityName) : []
-    const target = Math.max(full.length, this._buddyOverviewVenues.length)
-    const first = full.slice(0, INITIAL_LOAD)
+    const fullCount = full.length
+    const rawTarget = Math.max(full.length, this._buddyOverviewVenues.length)
+    // 仅渐进渲染最近的前 MAX_LIST_ITEMS 条，总数仍按全量统计
+    const target = Math.min(rawTarget, MAX_LIST_ITEMS)
+    const first = full.slice(0, Math.min(INITIAL_LOAD, target))
     const shown = Math.min(INITIAL_LOAD, target)
     // 数据变更 / 切分类 / 地图移动：取消上一轮补齐，从新数据重新开始
     this._clearLoadTimer()
     this._fullList = full
     // 地址缺失的场馆：异步按坐标取最近 POI，回填后自动刷新列表
-    this._ensureListVenueAddresses(full)
+    this._ensureListVenueAddresses(first)
     this._loadCursor = first.length
     this._shownCount = shown
     // 附近搭子页展示数 = 实际搭子条数 + 当前运动固定附加数；场馆列表仍用真实总数
     const buddyActual = key === 'buddy' ? full.filter((v) => v && v.category === 'buddy').length : 0
     const displayCount = key === 'buddy'
       ? buddyActual + buddyCountOffset(this._currentSport())
-      : target
+      : fullCount
     const patch = Object.assign({}, extraPatch || {}, {
-      list: first,
+      // 列表项用轻量副本，详情需要的大字段（图片 / 描述等）由 _fullVenue 按 id 回填
+      list: first.map((v) => this._toLightVenue(v)),
       loadedCount: shown,
       loadTarget: target,
       // 顶部标题总数固定为本次匹配总量，不随渐进加载的 list.length 变化
-      totalCount: target,
+      totalCount: fullCount,
       displayCount,
       loadingMore: shown < target,
       cityName: cityName || '',
@@ -1913,17 +1991,42 @@ console.log('onSportTap', name, card)
     const listStart = this.data.list.length
     const patch = { loadedCount: this._shownCount, loadingMore: more }
     next.forEach((v, i) => {
-      patch['list[' + (listStart + i) + ']'] = v
+      patch['list[' + (listStart + i) + ']'] = this._toLightVenue(v)
     })
     this.setData(patch)
     this._syncMarkers()
+  },
+
+  /** 列表渲染用轻量副本：去掉仅详情使用的大字段，避免 setData 超限导致页面 / 地图渲染失败 */
+  _toLightVenue(v) {
+    if (!v || typeof v !== 'object') return v
+    const out = Object.assign({}, v)
+    delete out.hotBuddies
+    delete out.hotBuddyIds
+    delete out.media
+    delete out.images
+    delete out.video
+    delete out.videoThumb
+    delete out.voice
+    delete out.desc
+    delete out.hotSource
+    return out
+  },
+
+  /** 列表项为轻量副本，打开详情前按 id 回填完整场馆对象 */
+  _fullVenue(v) {
+    if (!v || !v.id) return v
+    const find = (arr) => (arr || []).find((x) => x && x.id === v.id)
+    const hit = find(this._fullList) || find(VENUES) || find(table.allVenues())
+    if (!hit) return this._withExpiredOverride(v)
+    return this._withExpiredOverride(Object.assign({}, hit, v))
   },
 
   /** 分批补齐剩余场馆 / 搭子 */
   _scheduleNextBatch() {
     if (this._loadTimer) return
     const full = this._fullList || []
-    const target = Math.max(full.length, (this._buddyOverviewVenues || []).length)
+    const target = Math.min(Math.max(full.length, (this._buddyOverviewVenues || []).length), MAX_LIST_ITEMS)
     if (this._shownCount >= target) {
       this.setData({ loadingMore: false })
       return
@@ -1959,7 +2062,7 @@ console.log('onSportTap', name, card)
     limitD.setMonth(limitD.getMonth() + 3)
     const limit = limitD.getTime()
     const pad2 = (n) => (n < 10 ? '0' + n : '' + n)
-    const all = VENUES.concat(table.allVenues())
+    const all = VENUES.concat(table.allVenues()).map((v) => this._withExpiredOverride(v))
     // 有效场馆集合：搭子关联的场馆记录丢失（不在本地列表）→ 该条搭子等同无效记录
     // （本地已同步场馆被标记历史 / 物理删除后即从列表移除，故"找不到"涵盖两种情况；
     //   内置场地 id 非 u- 前缀、自定义选点无 locId，始终有效）
@@ -2410,8 +2513,11 @@ console.log('onSportTap', name, card)
         if (detailAddresses && Object.prototype.hasOwnProperty.call(detailAddresses, v.id)) {
           base = Object.assign({}, base, { address: detailAddresses[v.id] })
         }
+        // 被标注过期的搭子：过期时间覆盖为标注时间
+        base = this._withExpiredOverride(base)
         const d = metersBetween(center, base)
-        const mine = !!nick && String(base.name || '').trim() === nick
+        // hot 静态搭子不视为当前用户发布，避免出现「我找搭子 / 不找了」等云端记录操作
+        const mine = !base.fromHot && !!nick && String(base.name || '').trim() === nick
         // 球场 / 场馆：备注「昵称添加于时间」中「添加于」之前的昵称与登录昵称一致
         // → 「我添加于 + 时间」；否则原样显示
         let remark = String(base.subtitle || '').trim()
@@ -2449,6 +2555,8 @@ console.log('onSportTap', name, card)
           subtitle: base.subtitle||''
         })
       })
+      // 搭子：已过期（含被标注过期）的不再展示在地图 / 列表数据中
+      .filter((v) => key !== 'buddy' || !v.expireAt || v.expireAt > Date.now())
       .filter((v) => {
         const query = String(this.data.listSearchText || '').trim().toLowerCase()
         if (!query || key === 'buddy') return true
@@ -2563,36 +2671,21 @@ console.log('onSportTap', name, card)
     return ICON[v.category] || ICON.free
   },
 
-  /** 「附近搭子」焦点闪烁：开启 / 关闭交替闪烁定时器 */
-  _ensureBlinkTimer(on) {
-    if (on && !this._blinkTimer) {
-      this._blinkTimer = setInterval(() => {
-        this._blinkOn = !this._blinkOn
-        this._syncMarkers()
-      }, 600)
-    } else if (!on && this._blinkTimer) {
-      clearInterval(this._blinkTimer)
-      this._blinkTimer = null
-      this._blinkOn = false
-    }
-  },
-
   /**
    * 「附近搭子」焦点模式的地图标注（随渐进加载逐步补齐）：
    * 1. 已加载的同城球场 / 场馆地标常亮；
-   * 2. 有搭子的场地：地标图标与「搭子数量 logo」交替闪烁；
-   * 3. 不在球场 / 场馆上的搭子：在其实际位置闪烁人物 logo
+   * 2. 有搭子的场地：地标与搭子数量 logo 常亮显示；
+   * 3. 不在球场 / 场馆上的搭子：在其实际位置显示人物 logo
    */
   _appendBuddyOverview(markers, listOverride) {
-    const on = !!this._blinkOn
     const all = this._buddyOverviewVenues || []
     // 归属判定用全量场馆，避免尚未加载到的场馆被误判为「自定位置」
     const venueIds = {}
     all.forEach((v) => {
       venueIds[v.id] = true
     })
-    // 渐进显示：只渲染已加载的前 loadedCount 个场馆
-    const venues = all.slice(0, this.data.loadedCount || all.length)
+    // 渐进显示：只渲染已加载的前 loadedCount 个场馆，并限制总数避免原生地图标记过多
+    const venues = all.slice(0, Math.min(this.data.loadedCount || all.length, MAX_OVERVIEW_VENUES))
     const counts = this._buddyCountMap()
     venues.forEach((v, i) => {
       const base = {
@@ -2613,20 +2706,20 @@ console.log('onSportTap', name, card)
         }))
         return
       }
-      // 有搭子：地标与数量 logo 交替闪烁（相位互补）
+      // 有搭子：场馆地标与搭子数量 logo 常亮显示
       markers.push(Object.assign(base, {
         id: 20000 + i,
         iconPath: this._markerIcon(v),
         width: 30,
         height: 30,
-        alpha: on ? 1 : 0
+        alpha: 1
       }))
       markers.push(Object.assign({}, base, {
         id: 30000 + i,
         iconPath: ICON.buddy,
         width: 30,
         height: 30,
-        alpha: on ? 0 : 1,
+        alpha: 1,
         label: {
           content: String(count),
           color: '#ffffff',
@@ -2639,11 +2732,12 @@ console.log('onSportTap', name, card)
         }
       }))
     })
-    // 不在球场 / 场馆上的搭子：在实际位置闪烁人物 logo
+    // 不在球场 / 场馆上的搭子：在实际位置显示人物 logo
     let loneId = 40000
     ;(listOverride || this.data.list).forEach((v) => {
       if (v.category !== 'buddy') return
-      if (v.locId && venueIds[v.locId]) return // 已计入场地数量，由场地交替闪烁
+      if (v.locId && venueIds[v.locId]) return // 已计入场地数量
+      if (loneId - 40000 >= MAX_OVERVIEW_LONE) return
       markers.push({
         id: loneId++,
         latitude: v.latitude,
@@ -2652,7 +2746,7 @@ console.log('onSportTap', name, card)
         width: 30,
         height: 30,
         anchor: { x: 0.5, y: 1 },
-        alpha: on ? 1 : 0.25,
+        alpha: 1,
         zIndex: 12
       })
     })
@@ -2669,6 +2763,8 @@ console.log('onSportTap', name, card)
     const hasPanel = !!(this.data.selected || this.data.route)
     const companion = isCompanionSport(this._entrySport)
     const markers = []
+    // 详情页打开时选中的地标 id（用于 logo 渐隐渐现动画）
+    let selectedMarkerId = null
     // 当前位置图标（启动定位成功后显示；长按选点后移动到点按位置）
     const meAt = this.meOverride || this.userLocation
     if (meAt) {
@@ -2694,11 +2790,11 @@ console.log('onSportTap', name, card)
       !this.data.dragMode &&
       !this.data.selected &&
       !this.data.route
-    this._ensureBlinkTimer(buddyOverview)
     if (!buddyOverview) {
-      const renderList = companion ? list.filter((v) => v && v.category === 'buddy') : list
+      const renderList = (companion ? list.filter((v) => v && v.category === 'buddy') : list).slice(0, MAX_MARKERS)
       renderList.forEach((v, i) => {
         const sel = !!selId && v.id === selId
+        if (sel) selectedMarkerId = i + 1
         const dragging = this.data.dragMode && i + 1 === this._dragMarkerId
         markers.push({
           id: i + 1,
@@ -2712,11 +2808,10 @@ console.log('onSportTap', name, card)
           zIndex: dragging ? 120 : sel ? 100 : 10
         })
       })
-    } 
-    //me adjust
-    // else if (!nearbyRadius) {
-    //   this._appendBuddyOverview(markers, list)
-    // }
+    } else {
+      // 附近搭子概览：显示同城场馆地标、有搭子的场地数量 logo 与自定位置搭子
+      this._appendBuddyOverview(markers, list)
+    }
     // 添加表单打开期间：在选点位置显示对应分类的 logo（搭子为男/女/神秘人物图标）
     if (this.data.showForm && this.data.form && this.data.form.latitude) {
       markers.push({
@@ -2771,7 +2866,57 @@ console.log('onSportTap', name, card)
         zIndex: 101
       })
     }
+    this._selectedMarkerId = selectedMarkerId
     this.setData(Object.assign({}, basePatch || {}, { markers }))
+    this._syncLogoPulse(markers)
+  },
+
+  /** 选中地标（详情页中间固定显示的 logo）渐隐渐现：有选中地标时启动，失去选中时停止 */
+  _syncLogoPulse(markers) {
+    const selId = this._selectedMarkerId
+    const list = markers || this.data.markers || []
+    const idx =
+      this.data.selected && selId != null
+        ? list.findIndex((m) => m && m.id === selId)
+        : -1
+    if (idx < 0) {
+      this._stopLogoPulse()
+      return
+    }
+    this._logoPulseIndex = idx
+    if (this._pulseTimer) return
+    this._pulseStart = Date.now()
+    this._pulseTimer = setInterval(() => this._tickLogoPulse(), LOGO_PULSE_STEP)
+  },
+
+  /** 逐帧调整选中地标透明度：1 → 最小透明度 → 1 余弦缓动，形成渐隐渐现 */
+  _tickLogoPulse() {
+    if (!this.data.selected) {
+      this._stopLogoPulse()
+      return
+    }
+    const markers = this.data.markers || []
+    const selId = this._selectedMarkerId
+    const idx = selId != null ? markers.findIndex((m) => m && m.id === selId) : -1
+    if (idx < 0) {
+      this._stopLogoPulse()
+      return
+    }
+    const phase = ((Date.now() - this._pulseStart) % LOGO_PULSE_CYCLE) / LOGO_PULSE_CYCLE
+    const wave = 0.5 + 0.5 * Math.cos(phase * Math.PI * 2)
+    const alpha = Number(
+      (LOGO_PULSE_MIN_ALPHA + (1 - LOGO_PULSE_MIN_ALPHA) * wave).toFixed(2)
+    )
+    if (markers[idx] && markers[idx].alpha === alpha) return
+    const patch = {}
+    patch['markers[' + idx + '].alpha'] = alpha
+    this.setData(patch)
+  },
+
+  _stopLogoPulse() {
+    if (this._pulseTimer) clearInterval(this._pulseTimer)
+    this._pulseTimer = null
+    this._logoPulseIndex = -1
   },
 
   /** 以当前中心点居中，并按最远点的距离调整比例，让已显示的地标都在视野内 */
@@ -3018,9 +3163,9 @@ console.log('onSportTap', name, card)
         (m.video ? '[视频]' : '')
       return m.text || media || '[媒体]'
     }
-    // 我发布的找搭子信息：昵称与当前登录昵称一致
+    // 我发布的找搭子信息：昵称与当前登录昵称一致（hot.zip 静态搭子不算用户发布）
     const myBuddyList = all
-      .filter((v) => v.category === 'buddy' && String(v.name || '').trim() === nick)
+      .filter((v) => v.category === 'buddy' && !v.fromHot && String(v.name || '').trim() === nick)
       .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
       .map((v) => {
         const locVenue = v.locId
@@ -3124,6 +3269,32 @@ console.log('onSportTap', name, card)
     const mine = this._buildMyBuddyData()
     this.setData({ myBuddyList: mine.myBuddyList, mySentMsgs: mine.mySentMsgs })
     this._openMyStat('contact', mine.mySentMsgs)
+  },
+
+  /** 同步删除其他端的留言后：刷新已展示的「我找搭子 / 联系搭子」与收件箱数据 */
+  _refreshSyncedMsgs() {
+    const patch = {}
+    const alive = {}
+    this._readMsgs().forEach((m) => {
+      if (m && m.id) alive[m.id] = true
+    })
+    if (Array.isArray(this.data.mySentMsgs) && this.data.mySentMsgs.length) {
+      patch.mySentMsgs = this._buildMyBuddyData().mySentMsgs
+    }
+    if (Array.isArray(this.data.myBuddyList) && this.data.myBuddyList.length) {
+      patch.myBuddyList = this._buildMyBuddyData().myBuddyList
+    }
+    if (Array.isArray(this.data.inboxMsgs) && this.data.inboxMsgs.length) {
+      const kept = this.data.inboxMsgs.filter((m) => m && alive[m.id])
+      if (kept.length !== this.data.inboxMsgs.length) {
+        patch.inboxMsgs = kept
+        if (!kept.length) patch.showInbox = false
+      }
+    }
+    if (this.data.inboxPopup && !alive[this.data.inboxPopup.id]) {
+      patch.inboxPopup = null
+    }
+    if (Object.keys(patch).length) this.setData(patch)
   },
 
   /** 构建并打开「我」页统计弹窗 */
@@ -3472,28 +3643,30 @@ console.log('onSportTap', name, card)
   },
 
   /** 管理员页「上传数据」：从聊天选择 JSON / CSV 文件，批量写入云端球场 / 场馆数据表 */
-  /** 管理员一键备份：云端打包四类数据 + 音视频，下载到本地 / 转发保存 */
+  /** 管理员一键备份：导出各数据表有效数据为 god.zip，保存在云端 backup/god.zip */
   async onAdminBackup() {
     if (!this.data.isAdmin && !wx.getStorageSync(ADMIN_KEY)) {
       wx.showToast({ title: '仅管理员可备份', icon: 'none' })
       return
     }
-    wx.showLoading({ title: '正在生成备份', mask: true })
+    wx.showLoading({ title: '正在生成 god.zip', mask: true })
     try {
       const res = await cloudSync.createBackup()
       if (!res || !res.ok) {
-        throw new Error((res && res.msg) || '生成备份失败')
+        throw new Error((res && res.msg) || '生成 god.zip 失败')
       }
-      const dl = await new Promise((resolve, reject) => {
-        wx.cloud.downloadFile({
-          fileID: res.fileID,
-          success: resolve,
-          fail: reject
-        })
-      })
       wx.hideLoading()
-      this.setData({ backupFilePath: dl.tempFilePath })
-      wx.showToast({ title: '备份已生成，请点「转发备份」', icon: 'none', duration: 2500 })
+      const counts = res.counts || {}
+      const detail = Object.keys(counts).map((k) => k + ' ' + counts[k]).join('、')
+      wx.showModal({
+        title: 'god.zip 已保存到云端',
+        content:
+          (res.cloudPath || 'backup/god.zip') +
+          '\n有效数据共 ' + (res.total || 0) + ' 条' +
+          (detail ? '\n' + detail : '') +
+          (res.missing && res.missing.length ? '\n缺失集合：' + res.missing.join('、') : ''),
+        showCancel: false
+      })
     } catch (e) {
       wx.hideLoading()
       wx.showModal({
@@ -3502,6 +3675,69 @@ console.log('onSportTap', name, card)
         showCancel: false
       })
     }
+  },
+
+  /** 管理员页「上传静态数据 zip」：从聊天选择 god.zip / hot.zip 上传到云端 backup/ 并登记 fileID */
+  onUploadStaticZip() {
+    if (!this.data.isAdmin && !wx.getStorageSync(ADMIN_KEY)) {
+      wx.showToast({ title: '仅管理员可上传', icon: 'none' })
+      return
+    }
+    wx.chooseMessageFile({
+      count: 2,
+      type: 'file',
+      extension: ['zip'],
+      success: async (res) => {
+        const files = (res.tempFiles || []).filter((f) => f && f.path)
+        if (!files.length) return
+        wx.showLoading({ title: '正在上传', mask: true })
+        try {
+          const info = {}
+          const names = []
+          for (let i = 0; i < files.length; i++) {
+            const f = files[i]
+            const rawName = String(f.name || '')
+            const isHot = /hot/i.test(rawName)
+            const cloudPath = 'backup/' + (isHot ? 'hot.zip' : 'god.zip')
+            const up = await new Promise((resolve, reject) => {
+              wx.cloud.uploadFile({
+                cloudPath,
+                filePath: f.path,
+                success: resolve,
+                fail: reject
+              })
+            })
+            if (!up || !up.fileID) throw new Error('上传失败：' + rawName)
+            if (isHot) info.hotFileID = up.fileID
+            else info.godFileID = up.fileID
+            names.push(cloudPath)
+          }
+          const reg = await cloudSync.setBackupInfo(info)
+          if (!reg || !reg.ok) throw new Error((reg && reg.msg) || '登记备份信息失败')
+          // 清空本地缓存并重新下载解压，立即生效
+          zipData.refresh()
+          const result = await zipData.ensure()
+          table.invalidateCache()
+          wx.hideLoading()
+          this._refreshList()
+          this._syncMarkers()
+          wx.showModal({
+            title: '静态数据已上传',
+            content:
+              '已上传：' + names.join('、') +
+              '\n场馆 ' + ((result && result.venueCount) || 0) + ' 条，静态搭子 ' + ((result && result.buddyCount) || 0) + ' 条',
+            showCancel: false
+          })
+        } catch (e) {
+          wx.hideLoading()
+          wx.showModal({
+            title: '上传失败',
+            content: (e && (e.message || e.errMsg)) || '请确认 cloudfunctions/admin 已部署',
+            showCancel: false
+          })
+        }
+      }
+    })
   },
 
   /** 用户手势触发：转发 / 保存已生成的备份文件 */
@@ -4720,13 +4956,15 @@ console.log('onSportTap', name, card)
   _buddyCountMap() {
     const now = Date.now()
     const counts = {}
-    VENUES.concat(table.allVenues()).forEach((v) => {
-      if (v.category !== 'buddy' || !v.locId) return
-      if (!this._sameSport(v)) return
-      if (v.expireAt && v.expireAt < now) return
-      if (!this._sameCityBuddy(v)) return
-      counts[v.locId] = (counts[v.locId] || 0) + 1
-    })
+    VENUES.concat(table.allVenues())
+      .map((v) => this._withExpiredOverride(v))
+      .forEach((v) => {
+        if (v.category !== 'buddy' || !v.locId) return
+        if (!this._sameSport(v)) return
+        if (v.expireAt && v.expireAt < now) return
+        if (!this._sameCityBuddy(v)) return
+        counts[v.locId] = (counts[v.locId] || 0) + 1
+      })
     return counts
   },
 
@@ -4737,6 +4975,7 @@ console.log('onSportTap', name, card)
     if (!venue) return
     const now = Date.now()
     const buddies = VENUES.concat(table.allVenues())
+      .map((v) => this._withExpiredOverride(v))
       .filter((v) => v.category === 'buddy' && v.locId === venue.id)
       .filter((v) => !v.expireAt || v.expireAt > now)
       .filter((v) => this._sameCityBuddy(v))
@@ -6619,6 +6858,7 @@ console.log('onSportTap', name, card)
       table.allVenues().forEach((v) => {
         if (conflict) return
         if (v.category !== 'buddy') return
+        if (v.fromHot) return // hot 静态搭子不是用户发布的记录，不参与间隔校验
         if (!this._sameSport(v)) return // 两小时间隔仅在同一运动项目内校验
         const sameUser =
           (v.name || '').trim() === name ||
@@ -6834,8 +7074,9 @@ console.log('onSportTap', name, card)
     if (!profile || !profile.nickname) return null
     const nick = String(profile.nickname).trim()
     return (
-      this.data.list.find((v) => v.category === 'buddy' && String(v.name || '').trim() === nick) ||
-      null
+      this.data.list.find(
+        (v) => v.category === 'buddy' && !v.fromHot && String(v.name || '').trim() === nick
+      ) || null
     )
   },
 
@@ -6997,6 +7238,15 @@ console.log('onSportTap', name, card)
    */
   _adminRemoveVenue(venue, silent) {
     if (!venue) return
+    // hot.zip 生成的搭子属于本地静态数据：只在本机隐藏，不调用云端
+    if (venue.fromHot) {
+      this._hideVenue(venue.id)
+      if (!silent) {
+        this._refreshList()
+        this._syncMarkers()
+      }
+      return
+    }
     if (venue.category === 'buddy') {
       // 管理员删搭子：本机移除 + 云端标记历史（含关联留言）
       if (venue.userAdded) table.removeByName('buddy', venue.name)
@@ -7010,6 +7260,11 @@ console.log('onSportTap', name, card)
         (b) => b.category === 'buddy' && b.locId === venue.id
       )
       buddies.forEach((b) => {
+        if (b.fromHot) {
+          // hot 静态搭子：仅本机隐藏
+          this._hideVenue(b.id)
+          return
+        }
         // 本机：运行时新增的移出表格；内置示例标记隐藏
         if (b.userAdded) table.removeById('buddy', b.id)
         else this._hideVenue(b.id)
@@ -7093,6 +7348,38 @@ console.log('onSportTap', name, card)
     return this._cachedStorage(VENUE_HIDDEN_KEY, '_hiddenCache')
   },
 
+  /** 被标注过期的搭子：id → 过期时间戳（静态搭子包内数据不可写，存 storage 覆盖过期时间） */
+  _venueExpired() {
+    return this._cachedStorage(BUDDY_EXPIRED_KEY, '_expiredCache')
+  },
+
+  /** 把某条搭子信息标注为过期（过期时间记为当前时间） */
+  _markBuddyExpired(id) {
+    if (!id) return
+    try {
+      const map = this._venueExpired()
+      map[id] = Date.now()
+      wx.setStorageSync(BUDDY_EXPIRED_KEY, map)
+    } catch (e) {
+      /* 忽略存储失败 */
+    }
+  },
+
+  /** 应用过期标注：被标注过的搭子过期时间覆盖为标注时间 */
+  _withExpiredOverride(v) {
+    if (!v || !v.id) return v
+    const ts = this._venueExpired()[v.id]
+    if (!ts) return v
+    return Object.assign({}, v, { expireAt: ts })
+  },
+
+  /** 静态搭子：内置示例 / hot.zip 生成的本地搭子（非用户发布、非云端 u- 记录） */
+  _isStaticBuddy(v) {
+    if (!v || v.category !== 'buddy') return false
+    if (v.fromHot || v.userAdded === false) return true
+    return !v.userAdded && String(v.id || '').indexOf('u-') !== 0
+  },
+
   /** 点附近搭子表单里自己的昵称：确认取消搭子 */
   onNameTap() {
     const form = this.data.form
@@ -7134,6 +7421,25 @@ console.log('onSportTap', name, card)
     }
     if (id === DEST_MARKER_ID) {
       this._handleTap('dest', DEST_MARKER_ID, this.routeDest)
+      return
+    }
+    // 「附近搭子」概览模式标记：20000+i / 30000+i → 同城场馆；40000+k → 不在场馆上的搭子
+    if (id >= 20000 && id < 40000) {
+      const idx = id >= 30000 ? id - 30000 : id - 20000
+      const v = (this._buddyOverviewVenues || [])[idx]
+      if (v) this._handleTap('marker', v.id, v)
+      return
+    }
+    if (id >= 40000 && id < 50000) {
+      const venueIds = {}
+      ;(this._buddyOverviewVenues || []).forEach((v) => {
+        venueIds[v.id] = true
+      })
+      const lone = (this.data.list || []).filter(
+        (v) => v && v.category === 'buddy' && !(v.locId && venueIds[v.locId])
+      )
+      const v = lone[id - 40000]
+      if (v) this._handleTap('marker', v.id, v)
       return
     }
     const venue = this.data.list[id - 1]
@@ -7244,9 +7550,12 @@ console.log('onSportTap', name, card)
   async openDetail(venue, asChild) {
     // 非从父详情进入：清空返回栈，避免残留的父详情被误恢复
     if (!asChild) this._parentDetail = null
+    // 列表里保存的是轻量副本：打开详情前回填完整字段（图片 / 视频 / 描述等）
+    venue = this._fullVenue(venue)
     // 运行时记录（u- 前缀，云端有对应文档）：打开详情前先检查云端该记录是否仍有效
     // 无效（已被删除 / 标记历史 / 已过期）→ 提示并阻止打开；内置示例记录不查云端直接打开
-    if (venue && venue.id && String(venue.id).indexOf('u-') === 0) {
+    // 本地刚新增 / 修改、尚未推送到云端的记录（如邀请搭子表单刚保存）跳过检查
+    if (venue && venue.id && String(venue.id).indexOf('u-') === 0 && venue.cloudSynced !== false) {
       const valid = await cloudSync.checkRecordValid(venue.id, venue.category)
       if (!valid) {
         wx.showToast({
@@ -7318,6 +7627,7 @@ console.log('onSportTap', name, card)
     const selectedBuddies =
       venue.category !== 'buddy'
         ? VENUES.concat(table.allVenues())
+            .map((v) => this._withExpiredOverride(v))
             .filter((v) => v.category === 'buddy' && v.locId === venue.id)
             .filter((v) => !v.expireAt || v.expireAt > now)
             .filter((v) => this._sameCityBuddy(v))
@@ -7350,10 +7660,10 @@ console.log('onSportTap', name, card)
             (x) => x.id === venue.locId && x.category !== 'buddy'
           )
         : null
-      // 是否为登录者本人发布的搭子（昵称与当前登录昵称一致）
+      // 是否为登录者本人发布的搭子（昵称与当前登录昵称一致；hot 静态搭子不算）
       const curProfile = this._readProfile()
       const curNick = curProfile && curProfile.nickname ? String(curProfile.nickname).trim() : ''
-      const mineBuddy = !!curNick && String(venue.name || '').trim() === curNick
+      const mineBuddy = !venue.fromHot && !!curNick && String(venue.name || '').trim() === curNick
       buddyInfo = {
         // 本人发布的搭子：底部「发送信息」按钮变为「不找了」（删除该条记录）
         mine: mineBuddy,
@@ -7928,6 +8238,115 @@ console.log('onSportTap', name, card)
     cloudSync.syncAll().catch(() => {})
   },
 
+  /* ---------------- 静态搭子自动回复：发送信息 1 分钟后弹出聊天信息对话框并标注搭子过期 ---------------- */
+
+  _readStaticReplies() {
+    try {
+      const list = wx.getStorageSync(STATIC_REPLY_PENDING_KEY)
+      return Array.isArray(list) ? list.filter((r) => r && r.buddyId && r.dueAt) : []
+    } catch (e) {
+      return []
+    }
+  },
+
+  _saveStaticReplies(list) {
+    try {
+      wx.setStorageSync(STATIC_REPLY_PENDING_KEY, list)
+    } catch (e) {
+      /* 忽略存储失败 */
+    }
+  },
+
+  /** 预约自动回复：写入待触发队列并启动定时器（同一搭子重复发送则重新计时） */
+  _scheduleStaticReply(buddy) {
+    if (!buddy || !buddy.id) return
+    const profile = this._readProfile() || {}
+    const toNick = String(profile.nickname || '').trim() || '游客'
+    const text = STATIC_REPLY_TEXTS[Math.floor(Math.random() * STATIC_REPLY_TEXTS.length)]
+    const entry = {
+      buddyId: buddy.id,
+      buddyName: buddy.name || '搭子',
+      buddyAvatar: (buddy.buddyInfo && buddy.buddyInfo.avatar) || buddy.avatar || '',
+      buddyIntro: (buddy.buddyInfo && buddy.buddyInfo.intro) || buddy.subtitle || '',
+      toNick,
+      text,
+      dueAt: Date.now() + STATIC_REPLY_DELAY
+    }
+    const list = this._readStaticReplies().filter((r) => r.buddyId !== buddy.id)
+    list.push(entry)
+    this._saveStaticReplies(list)
+    this._armStaticReplyTimer(entry)
+  },
+
+  _armAllStaticReplies() {
+    if (!this._staticReplyTimers) this._staticReplyTimers = {}
+    this._readStaticReplies().forEach((entry) => this._armStaticReplyTimer(entry))
+  },
+
+  _armStaticReplyTimer(entry) {
+    if (!entry || !entry.buddyId) return
+    if (!this._staticReplyTimers) this._staticReplyTimers = {}
+    const old = this._staticReplyTimers[entry.buddyId]
+    if (old) clearTimeout(old)
+    const delay = Math.max(0, Number(entry.dueAt) - Date.now())
+    this._staticReplyTimers[entry.buddyId] = setTimeout(() => {
+      delete this._staticReplyTimers[entry.buddyId]
+      this._fireStaticReply(entry.buddyId)
+    }, delay)
+  },
+
+  _clearStaticReplyTimers() {
+    const timers = this._staticReplyTimers || {}
+    Object.keys(timers).forEach((k) => clearTimeout(timers[k]))
+    this._staticReplyTimers = {}
+  },
+
+  /** 到点触发：写入一条搭子发来的信息 → 标注该条搭子信息过期 → 自动弹出「收到的信息」聊天对话框 */
+  _fireStaticReply(buddyId) {
+    const list = this._readStaticReplies()
+    const entry = list.find((r) => r.buddyId === buddyId)
+    if (!entry) return
+    this._saveStaticReplies(list.filter((r) => r.buddyId !== buddyId))
+    // 搭子已被隐藏 / 已标注过期 → 不再回复
+    if (this._venueHidden()[buddyId]) return
+    if (this._venueExpired()[buddyId]) return
+    const now = Date.now()
+    const reply = {
+      id: 'msg-reply-' + now,
+      buddyId: entry.buddyId,
+      toNick: entry.toNick,
+      fromNick: entry.buddyName,
+      fromAvatar: entry.buddyAvatar,
+      fromIntro: entry.buddyIntro,
+      text: entry.text,
+      images: [],
+      video: '',
+      videoThumb: '',
+      voice: '',
+      voiceDuration: 0,
+      sentAt: now,
+      sentText: table.formatTime(now),
+      // 自动回复不受搭子过期影响，避免刚弹出就被清理
+      expireAt: 0,
+      seen: false
+    }
+    const msgs = this._readMsgs()
+    msgs.push(reply)
+    this._saveMsgs(msgs)
+    // 该条搭子信息标注过期：详情 / 列表 / 地图同步刷新
+    this._markBuddyExpired(entry.buddyId)
+    const sel = this.data.selected
+    if (sel && sel.id === entry.buddyId && sel.buddyInfo) {
+      this.setData({
+        'selected.expireAt': now,
+        'selected.buddyInfo.expireAt': table.formatTime(now)
+      })
+    }
+    this._refreshList()
+    // 封面阶段不弹面板：留言保持未读，进入主界面后由 _checkInbox 弹出
+    if (this._splashHidden) this._checkInbox()
+  },
+
   /** 检查收件箱：当前登录用户有未读且未过期的留言 → 弹出信息展示面板 */
   _checkInbox() {
     const profile = this._readProfile()
@@ -7943,11 +8362,54 @@ console.log('onSportTap', name, card)
     this._saveMsgs(
       all.map((m) => (fresh.some((f) => f.id === m.id) ? Object.assign({}, m, { seen: true }) : m))
     )
+    // 对话框已打开时直接追加到会话；否则先弹出「昵称 + 回复内容」提示条，点击提示条再打开对话框
+    const keepOpen = !!this.data.showInbox
+    const prev = Array.isArray(this.data.inboxMsgs) ? this.data.inboxMsgs : []
+    const merged =
+      keepOpen || this.data.inboxPopup
+        ? prev.concat(fresh.filter((m) => !prev.some((p) => p.id === m.id)))
+        : fresh
+    const patch = {
+      inboxMsgs: merged,
+      inboxPopup: keepOpen ? null : fresh[fresh.length - 1]
+    }
+    if (!keepOpen) patch.showInbox = false
+    this.setData(patch)
+  },
+
+  /** 点击新信息提示条：打开聊天信息对话框 */
+  openInboxFromPopup() {
+    if (!this.data.inboxPopup && !this.data.showInbox) return
     this.setData({
+      inboxPopup: null,
       showInbox: true,
       showMsgPanel: false,
-      inboxMsgs: fresh
+      detailDimmed: false
     })
+  },
+
+  /** 聊天信息对话框底部右侧「回复」：打开发送信息面板，回复最后一条信息的发送者 */
+  onInboxReply() {
+    const msgs = this.data.inboxMsgs || []
+    if (!msgs.length) return
+    const last = msgs[msgs.length - 1]
+    const fromNick = String(last.fromNick || '').trim()
+    if (!fromNick) return
+    this.setData({
+      showInbox: false,
+      showMsgPanel: true,
+      detailDimmed: false,
+      msgTarget: fromNick,
+      msgText: '',
+      msgVoice: '',
+      msgVoiceDuration: 0,
+      msgImages: [],
+      msgVideo: '',
+      msgVideoThumb: ''
+    })
+    this._msgBuddyId = last.buddyId || ''
+    // 回复自动信息不跟随搭子过期时间，避免刚发出就被清理
+    this._msgExpireAt = 0
   },
 
   /** 关闭收到的信息面板 */
@@ -8167,6 +8629,16 @@ console.log('onSportTap', name, card)
     this._refreshList()
     // 留言（含媒体）同步到远端微信云服务器
     cloudSync.syncAll().catch(() => {})
+    // 给静态搭子发送信息：1 分钟后自动回复（三选一）并标注该条搭子信息过期
+    const buddy = this.data.selected
+    if (
+      buddy &&
+      buddy.id === msg.buddyId &&
+      this._isStaticBuddy(buddy) &&
+      !this._venueExpired()[buddy.id]
+    ) {
+      this._scheduleStaticReply(buddy)
+    }
   },
 
   /** 搭子详情页「不找了」：登录者本人的搭子，删除该条记录并关闭详情 */

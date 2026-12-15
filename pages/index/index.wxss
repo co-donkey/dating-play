@@ -1743,6 +1743,91 @@ page {
   border-radius: 12rpx;
 }
 
+/* 聊天信息对话框底部右侧「回复」按钮 */
+.inbox-actions {
+  flex-shrink: 0;
+  display: flex;
+  justify-content: flex-end;
+  padding: 16rpx 24rpx calc(16rpx + env(safe-area-inset-bottom) / 2);
+  border-top: 1rpx solid #f1f5f9;
+  background: #ffffff;
+}
+
+.inbox-reply-btn {
+  padding: 0 48rpx;
+  height: 76rpx;
+  line-height: 76rpx;
+  border-radius: 20rpx;
+  background: #10b981;
+  color: #ffffff;
+  font-size: 28rpx;
+  font-weight: 600;
+}
+
+.inbox-reply-btn:active {
+  opacity: 0.85;
+}
+
+/* 新信息提示条（popup）：昵称 + 回复内容，点击打开聊天信息对话框 */
+.inbox-popup {
+  position: fixed;
+  top: 24rpx;
+  left: 24rpx;
+  right: 24rpx;
+  z-index: 1500;
+  display: flex;
+  align-items: center;
+  padding: 20rpx 24rpx;
+  border-radius: 20rpx;
+  background: rgba(15, 23, 42, 0.92);
+  box-shadow: 0 10rpx 30rpx rgba(15, 23, 42, 0.28);
+  animation: inboxPopupIn 0.24s ease-out;
+}
+
+@keyframes inboxPopupIn {
+  from {
+    opacity: 0;
+    transform: translateY(-24rpx);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.inbox-popup-badge {
+  flex-shrink: 0;
+  width: 48rpx;
+  height: 48rpx;
+  margin-right: 16rpx;
+  border-radius: 50%;
+  background: #10b981;
+  color: #ffffff;
+  font-size: 24rpx;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.inbox-popup-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 26rpx;
+  line-height: 1.4;
+  color: #ffffff;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.inbox-popup-arrow {
+  flex-shrink: 0;
+  margin-left: 12rpx;
+  font-size: 32rpx;
+  color: #cbd5e1;
+}
+
 /* 「我」页面：我找搭子 / 联系搭子列表 */
 .my-buddy-group {
   padding: 8rpx 0;

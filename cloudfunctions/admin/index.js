@@ -21,14 +21,11 @@
  *   deleteHistory         —— 按分类一键清除历史数据（event.cat = free|training|buddy|message|all）
  *   importVenueRecords    —— 批量导入 / 更新球场场馆（event.records：name / latitude / longitude / category）
  *   updateVenueRecord     —— 管理员直接更新正式场馆记录，场地条件压缩为 12 位 venueCode
- *   createBackup          —— 一键打包搭子 / 球场 / 场馆 / 用户 / 留言数据及音视频为 zip
+ *   createBackup          —— 导出各数据表有效数据为 god.zip 并保存到云端存储（createGodBackup 为同义动作）
  *
  * 除 login 外的所有操作：调用者 openid 必须已在管理员名单中，否则拒绝。
  */
 const cloud = require('wx-server-sdk')
-const fs = require('fs')
-const path = require('path')
-const os = require('os')
 const AdmZip = require('adm-zip')
 cloud.init({ env: cloud.DYNAMIC_CURRENT_ENV })
 const db = cloud.database()
@@ -82,9 +79,53 @@ function normalizeSyncChanges(changes) {
   return Object.keys(out).length ? out : null
 }
 
+/** 合并两组变化 id（按 key 去重），用于连续写入 sync_flags 时不丢失上一次的变化 */
+function mergeSyncChanges(base, extra) {
+  const out = {}
+  SYNC_CHANGE_KEYS.forEach((key) => {
+    const a = (base && Array.isArray(base[key]) && base[key]) || []
+    const b = (extra && Array.isArray(extra[key]) && extra[key]) || []
+    if (!a.length && !b.length) return
+    const seen = {}
+    const list = []
+    a.concat(b).forEach((item) => {
+      let v = null
+      if (key === 'records' || key === 'removedRecords') {
+        if (typeof item === 'string' || typeof item === 'number') {
+          v = { id: String(item), category: '' }
+        } else if (item && item.id) {
+          v = { id: String(item.id), category: String(item.category || '') }
+        }
+      } else if (item !== undefined && item !== null) {
+        v = String(item)
+      }
+      if (!v) return
+      const mark = typeof v === 'string' ? v : v.id + '|' + v.category
+      if (seen[mark]) return
+      seen[mark] = true
+      list.push(v)
+    })
+    if (list.length) out[key] = list
+  })
+  return Object.keys(out).length ? out : null
+}
+
 /** 云函数直接写业务表后更新远端同步标志；其他客户端 30 秒内据此增量拉取 */
 async function touchSyncFlags(changes) {
-  const norm = normalizeSyncChanges(changes)
+  let norm = normalizeSyncChanges(changes)
+  // 上一次写入的仍是增量变化时与之合并：连续两次调用（如先标记留言、再标记记录）
+  // 否则后一次会覆盖前一次的 changes，其他端增量拉取时就漏掉了留言删除
+  if (norm) {
+    try {
+      const old = await db.collection(COL_SYNC_FLAGS).doc('db').get()
+      const prev = (old && old.data) || {}
+      if (prev.scope === 'incremental' && prev.changes) {
+        norm = mergeSyncChanges(prev.changes, norm)
+      }
+    } catch (e) {
+      /* 文档不存在 / 读取失败：仅写入本次变化 */
+    }
+  }
   const count = norm
     ? SYNC_CHANGE_KEYS.reduce((n, key) => n + ((norm[key] && norm[key].length) || 0), 0)
     : 0
@@ -125,26 +166,124 @@ async function fetchAll(collectionName) {
   return out
 }
 
-/** 递归收集记录中的云存储 fileID */
-function collectCloudFileIds(value, set) {
-  if (!value) return
-  if (typeof value === 'string') {
-    if (value.indexOf('cloud://') === 0) set.add(value)
-    return
-  }
-  if (Array.isArray(value)) {
-    value.forEach((v) => collectCloudFileIds(v, set))
-    return
-  }
-  if (typeof value === 'object') {
-    Object.keys(value).forEach((k) => collectCloudFileIds(value[k], set))
-  }
+/**
+ * god.zip 导出清单：逻辑名称 → 云端集合候选名。
+ * 注意：POI 云函数写入的 KTV 集合为大写，这里兼容大小写两种命名；bar 重复项只导出一次。
+ */
+const GOD_BACKUP_COLLECTIONS = [
+  { name: 'freeTables', candidates: ['freeTables'] },
+  { name: 'paidTables', candidates: ['paidTables'] },
+  { name: 'ktv', candidates: ['KTV', 'ktv'] },
+  { name: 'bar', candidates: ['bar'] },
+  { name: 'swim', candidates: ['swim'] },
+  { name: 'badminton', candidates: ['badminton'] },
+  { name: 'fit', candidates: ['fit'] },
+  { name: 'health', candidates: ['health'] },
+  { name: 'park', candidates: ['park'] },
+  { name: 'buddy_records', candidates: ['buddy_records'] }
+]
+
+/** 有效数据判定：与小程序端一致（未标记历史、未过期） */
+function isGodBackupValid(row, now) {
+  if (!row) return false
+  if (row.isHistory === true) return false
+  if (row.expireAt && Number(row.expireAt) <= now) return false
+  return true
 }
 
-function safeBackupName(fileID, index) {
-  const extMatch = String(fileID).match(/\.([a-zA-Z0-9]{1,8})(?:\?|$)/)
-  const ext = extMatch ? extMatch[1].toLowerCase() : 'bin'
-  return String(index).padStart(4, '0') + '_' + String(fileID).replace(/[^a-zA-Z0-9]/g, '_').slice(-60) + '.' + ext
+/** 生成 god.zip：导出指定集合有效数据并上传到云端 backup/god.zip（同名覆盖） */
+async function buildGodBackup() {
+  const now = Date.now()
+  const data = {}
+  const counts = {}
+  const actualCollections = {}
+  const missing = []
+  const errors = []
+
+  for (const item of GOD_BACKUP_COLLECTIONS) {
+    let rows = null
+    let used = ''
+    let lastErr = null
+    for (const col of item.candidates) {
+      try {
+        rows = await fetchAll(col)
+        used = col
+        break
+      } catch (e) {
+        lastErr = e
+      }
+    }
+    if (rows === null) {
+      missing.push(item.name)
+      errors.push({
+        collection: item.name,
+        msg: (lastErr && (lastErr.message || lastErr.errMsg)) || '读取失败'
+      })
+      continue
+    }
+    const valid = rows.filter((row) => isGodBackupValid(row, now))
+    data[item.name] = valid
+    counts[item.name] = valid.length
+    actualCollections[item.name] = used
+  }
+
+  const zip = new AdmZip()
+  Object.keys(data).forEach((key) => {
+    zip.addFile('data/' + key + '.json', Buffer.from(JSON.stringify(data[key], null, 2)))
+  })
+  const manifest = {
+    createdAt: new Date(now).toISOString(),
+    source: 'cloud',
+    file: 'god.zip',
+    filter: 'isHistory !== true && (!expireAt || expireAt > now)',
+    collections: GOD_BACKUP_COLLECTIONS.map((item) => item.name),
+    actualCollections,
+    counts,
+    total: Object.keys(counts).reduce((n, key) => n + counts[key], 0),
+    missing,
+    errors
+  }
+  zip.addFile('manifest.json', Buffer.from(JSON.stringify(manifest, null, 2)))
+
+  const buf = zip.toBuffer()
+  const cloudPath = 'backup/god.zip'
+  const uploaded = await cloud.uploadFile({ cloudPath, fileContent: buf })
+  const fileID = uploaded.fileID
+  // 记录云端文件信息到 sync_flags/backup（所有用户可读），供小程序首次启动下载 god.zip / hot.zip
+  try {
+    const s = String(fileID || '')
+    const start = s.indexOf('cloud://') === 0 ? 8 : 0
+    const slash = s.indexOf('/', start)
+    const root = slash > 0 ? s.slice(0, slash + 1) : ''
+    let prev = {}
+    try {
+      const old = await db.collection('sync_flags').doc('backup').get()
+      prev = (old && old.data) || {}
+    } catch (e) {
+      prev = {}
+    }
+    delete prev._id
+    const info = Object.assign({}, prev, {
+      godFileID: fileID,
+      godCloudPath: cloudPath,
+      root: root || prev.root || '',
+      godUpdatedAt: Date.now()
+    })
+    await db.collection('sync_flags').doc('backup').set({ data: info })
+  } catch (e) {
+    /* 记录失败不影响 god.zip 已上传的结果 */
+  }
+  return {
+    ok: true,
+    fileID,
+    cloudPath,
+    size: buf.length,
+    counts,
+    actualCollections,
+    total: manifest.total,
+    missing,
+    errors
+  }
 }
 
 /** 分类 → 云端集合 */
@@ -329,9 +468,126 @@ async function getConfigDoc(id) {
   }
 }
 
+/** cloud:// fileID → 存储根前缀（cloud://环境.桶/） */
+function filePrefixOf(fileID) {
+  const s = String(fileID || '')
+  const start = s.indexOf('cloud://') === 0 ? 8 : 0
+  const slash = s.indexOf('/', start)
+  return slash > 0 ? s.slice(0, slash + 1) : ''
+}
+
+/**
+ * 读取 / 探测云端备份 zip（god.zip / hot.zip）的 fileID：
+ *   1. 优先取 sync_flags/backup 中记录的文件信息；
+ *   2. 记录缺失（如手动上传 zip 到云端存储）时，探测 backup/ 与根目录下的固定文件名，
+ *      探测结果写回 sync_flags/backup 供所有客户端直接读取。
+ */
+async function getBackupStorageInfo() {
+  let info = {}
+  try {
+    const old = await db.collection(COL_SYNC_FLAGS).doc('backup').get()
+    info = (old && old.data) || {}
+  } catch (e) {
+    info = {}
+  }
+  const out = {
+    godFileID: String(info.godFileID || ''),
+    hotFileID: String(info.hotFileID || ''),
+    root: String(info.root || '')
+  }
+  if (!out.root) out.root = filePrefixOf(out.godFileID) || filePrefixOf(out.hotFileID)
+
+  let probeFileID = ''
+  if (!out.root) {
+    try {
+      const up = await cloud.uploadFile({
+        cloudPath: 'backup/.probe',
+        fileContent: Buffer.from('probe')
+      })
+      probeFileID = (up && up.fileID) || ''
+      out.root = filePrefixOf(probeFileID)
+    } catch (e) {
+      out.root = ''
+    }
+  }
+  if (out.root && (!out.godFileID || !out.hotFileID)) {
+    const candidates = []
+    if (!out.godFileID) {
+      ;['backup/god.zip', 'god.zip', 'data/god.zip', 'static/god.zip'].forEach((p) => candidates.push(out.root + p))
+    }
+    if (!out.hotFileID) {
+      ;['backup/hot.zip', 'hot.zip', 'data/hot.zip', 'static/hot.zip'].forEach((p) => candidates.push(out.root + p))
+    }
+    if (candidates.length) {
+      try {
+        const res = await cloud.getTempFileURL({ fileList: candidates })
+        const list = (res && res.fileList) || []
+        list.forEach((item) => {
+          if (!item || item.status !== 0 || !item.tempFileURL) return
+          const fid = String(item.fileID || '')
+          if (!fid) return
+          const lower = fid.toLowerCase()
+          if (!out.godFileID && /(^|\/)god\.zip$/.test(lower)) out.godFileID = fid
+          else if (!out.hotFileID && /(^|\/)hot\.zip$/.test(lower)) out.hotFileID = fid
+        })
+      } catch (e) {
+        /* 探测失败：保持原值 */
+      }
+    }
+  }
+  if (probeFileID) {
+    try {
+      await cloud.deleteFile({ fileList: [probeFileID] })
+    } catch (e) {
+      /* 忽略探测文件清理失败 */
+    }
+  }
+  // 云端还没有 god.zip：自动从云端集合生成一次（含免费球场 / 运动场馆等），失败限频重试
+  if (!out.godFileID) {
+    const lastTry = Number(info.godAutoAt) || 0
+    if (Date.now() - lastTry > 5 * 60 * 1000) {
+      try {
+        const built = await buildGodBackup()
+        if (built && built.ok && built.fileID) {
+          out.godFileID = String(built.fileID)
+          out.root = filePrefixOf(out.godFileID) || out.root
+          console.log('[getBackupInfo] 已自动生成 god.zip，有效数据', built.total)
+        }
+      } catch (e) {
+        console.log('[getBackupInfo] 自动生成 god.zip 失败', e && (e.message || e.errMsg))
+      }
+      info = Object.assign({}, info, { godAutoAt: Date.now() })
+    }
+  }
+  if (
+    out.godFileID !== String(info.godFileID || '') ||
+    out.hotFileID !== String(info.hotFileID || '') ||
+    (out.root && out.root !== String(info.root || ''))
+  ) {
+    try {
+      const next = Object.assign({}, info, {
+        root: out.root || info.root || '',
+        godFileID: out.godFileID || info.godFileID || '',
+        hotFileID: out.hotFileID || info.hotFileID || '',
+        updatedAt: Date.now()
+      })
+      delete next._id
+      await db.collection(COL_SYNC_FLAGS).doc('backup').set({ data: next })
+    } catch (e) {
+      /* 写回失败不影响本次返回 */
+    }
+  }
+  return Object.assign({ ok: true }, out)
+}
+
 async function handle(event) {
   const { OPENID } = cloud.getWXContext()
   const action = event.action || ''
+
+  // 备份 zip 信息（god.zip / hot.zip 的 fileID）：所有用户首次启动都需要读取
+  if (action === 'getBackupInfo') {
+    return await getBackupStorageInfo()
+  }
 
   // 管理员登录：校验密码 → openid 记入名单（首次使用时用缺省密码 123 初始化）
   if (action === 'login') {
@@ -383,73 +639,40 @@ async function handle(event) {
   }
 
   switch (action) {
-    case 'createBackup': {
+    case 'setBackupInfo': {
+      // 管理员上传 god.zip / hot.zip 到云端存储后，登记 fileID 供所有客户端启动时下载
+      const godFileID = String(event.godFileID || '').trim()
+      const hotFileID = String(event.hotFileID || '').trim()
+      if (!godFileID && !hotFileID) return { ok: false, msg: '缺少 zip 文件信息' }
+      let prev = {}
       try {
-        const collections = {
-          buddy: COL_BUDDY,
-          free: COL_FREE,
-          training: COL_TRAINING,
-          users: COL_USERS,
-          messages: COL_MSGS,
-          supplements: COL_SUPPLEMENTS,
-          details: COL_DETAILS
-        }
-        const data = {}
-        for (const key of Object.keys(collections)) {
-          data[key] = await fetchAll(collections[key])
-        }
-
-        const fileIDs = new Set()
-        Object.keys(data).forEach((key) => {
-          data[key].forEach((row) => collectCloudFileIds(row, fileIDs))
-        })
-
-        const zip = new AdmZip()
-        const media = []
-        let index = 0
-        for (const fileID of fileIDs) {
-          index++
-          try {
-            const dl = await cloud.downloadFile({ fileID })
-            const buf = fs.readFileSync(dl.tempFilePath)
-            const fileName = safeBackupName(fileID, index)
-            zip.addFile('media/' + fileName, buf)
-            media.push({ fileID, fileName, size: buf.length })
-          } catch (e) {
-            media.push({ fileID, error: (e && (e.message || e.errMsg)) || '下载失败' })
-          }
-        }
-
-        Object.keys(data).forEach((key) => {
-          zip.addFile('data/' + key + '.json', Buffer.from(JSON.stringify(data[key], null, 2)))
-        })
-        const stamp = Date.now()
-        const manifest = {
-          createdAt: new Date(stamp).toISOString(),
-          source: 'cloud',
-          counts: Object.keys(data).reduce((acc, key) => {
-            acc[key] = data[key].length
-            return acc
-          }, {}),
-          mediaCount: media.length,
-          media
-        }
-        zip.addFile('manifest.json', Buffer.from(JSON.stringify(manifest, null, 2)))
-
-        const cloudPath = 'backup/backup_' + stamp + '.zip'
-        const uploaded = await cloud.uploadFile({
-          cloudPath,
-          fileContent: zip.toBuffer()
-        })
-        return {
-          ok: true,
-          fileID: uploaded.fileID,
-          cloudPath,
-          counts: manifest.counts,
-          mediaCount: media.length
-        }
+        const old = await db.collection(COL_SYNC_FLAGS).doc('backup').get()
+        prev = (old && old.data) || {}
       } catch (e) {
-        return { ok: false, msg: (e && (e.message || e.errMsg)) || '生成备份失败' }
+        prev = {}
+      }
+      delete prev._id
+      const next = Object.assign({}, prev, {
+        root: filePrefixOf(godFileID) || filePrefixOf(hotFileID) || prev.root || '',
+        updatedAt: Date.now()
+      })
+      if (godFileID) {
+        next.godFileID = godFileID
+        next.godUpdatedAt = Date.now()
+      }
+      if (hotFileID) {
+        next.hotFileID = hotFileID
+        next.hotUpdatedAt = Date.now()
+      }
+      await db.collection(COL_SYNC_FLAGS).doc('backup').set({ data: next })
+      return { ok: true, msg: '备份文件信息已登记', godFileID: next.godFileID || '', hotFileID: next.hotFileID || '' }
+    }
+    case 'createBackup':
+    case 'createGodBackup': {
+      try {
+        return await buildGodBackup()
+      } catch (e) {
+        return { ok: false, msg: (e && (e.message || e.errMsg)) || '生成 god.zip 失败' }
       }
     }
     case 'updateVenueRecord': {
@@ -578,11 +801,31 @@ async function handle(event) {
     case 'markMsgsInvalidByBuddy': {
       // 搭子关联的全部留言：标记为历史数据（保留不删除）
       if (!event.buddyId) return { ok: false, msg: '缺少搭子 id' }
+      // 先收集受影响留言 id，写入同步标志后其他端才能按增量移除本地留言
+      const msgIds = []
+      try {
+        for (let skip = 0; ; skip += 100) {
+          const res = await db
+            .collection(COL_MSGS)
+            .where({ buddyId: event.buddyId })
+            .field({ _id: true })
+            .skip(skip)
+            .limit(100)
+            .get()
+          const docs = (res && res.data) || []
+          docs.forEach((d) => {
+            if (d && d._id) msgIds.push(String(d._id))
+          })
+          if (docs.length < 100) break
+        }
+      } catch (e) {
+        /* 收集失败时仍执行标记，同步标志回退全量 */
+      }
       await db
         .collection(COL_MSGS)
         .where({ buddyId: event.buddyId })
         .update({ data: { isHistory: true, invalidAt: Date.now() } })
-      await touchSyncFlags()
+      if (msgIds.length) await touchSyncFlags({ messages: msgIds })
       return { ok: true, msg: '云端关联留言已标记为历史数据' }
     }
     case 'markUserInvalidByNick': {

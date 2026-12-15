@@ -1,6 +1,8 @@
 // app.js
 /** 云开发数据层：搭子信息 / 留言 / 媒体远端存储与同步 */
 const cloudSync = require('./utils/cloud')
+/** 首次启动本地缓存：下载解压 god.zip / hot.zip 并生成场馆搭子数据 */
+const zipData = require('./utils/zipData')
 
 /** 注册资料 / 本机用户列表缓存 key（与 pages/index、pages/register 保持一致） */
 const PROFILE_KEY = 'user_profile'
@@ -118,7 +120,12 @@ App({
     // 初始化微信云开发（环境 ID 见 utils/cloud.js），并把本地数据同步到远端：
     // 推送本地新增的搭子 / 留言 / 媒体 → 拉取云端记录合并（远端微信服务器为数据主库）
     if (cloudSync.init()) {
-      cloudSync.syncAll().catch(() => {})
+      // 首次启动优先下载解压 god.zip / hot.zip，再执行云端同步
+      zipData
+        .ensure()
+        .catch(() => {})
+        .then(() => cloudSync.syncAll())
+        .catch(() => {})
     }
   },
   onHide() {
