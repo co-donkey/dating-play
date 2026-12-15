@@ -15,8 +15,8 @@ const TOKEN_TTL = 2 * 60 * 60 * 1000
 
 const COLLECTIONS = {
   buddy: 'buddy_records',
-  free: 'free_records',
-  training: 'training_records',
+  free: 'freeTables',
+  training: 'paidTables',
   users: 'user',
   messages: 'messages',
   reviews: 'venue_supplements',

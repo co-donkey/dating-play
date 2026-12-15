@@ -77,14 +77,23 @@ page {
   background: #f59e0b;
 }
 
+/* 固定高度占位：提示文案切换 / 清空时地图容器高度不变，避免原生地图重绘抖动 */
 .hint-bar {
+  height: 48rpx;
+  box-sizing: border-box;
   background: #ffffff;
   padding: 0 28rpx 16rpx;
+  overflow: hidden;
 }
 
 .hint-text {
-  font-size: 22rpx;
+  display: block;
+  font-size: 21rpx;
+  line-height: 32rpx;
   color: #94a3b8;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* ---------------- 地图 ---------------- */

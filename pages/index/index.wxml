@@ -242,10 +242,11 @@ module.exports.locText = locText
   <view class="toolbar">
     <view class="toolbar-left">
       <text class="toolbar-title">{{activeLabel}}</text>
-      <text class="toolbar-count">{{displayCount}} 个{{cityName ? ' · ' + cityName + '同城' : ''}}</text>
+      <text class="toolbar-count" wx:if="{{!showProfile}}">{{displayCount}} 个{{cityName ? ' · ' + cityName + '同城' : ''}}</text>
     </view>
   </view>
-  <view class="hint-bar" wx:if="{{hint}}">
+  <!-- 提示条始终占位，只切换文案：避免提示显隐改变地图高度导致标记重绘抖动 -->
+  <view class="hint-bar">
     <text class="hint-text">{{hint}}</text>
   </view>
 

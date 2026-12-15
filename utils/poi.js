@@ -21,8 +21,8 @@ const MARKER_BASE = 6000
  * 腾讯 POI 自身的「运动健身：健身房」等类别另存到 poiCategory。
  */
 function recordCategoryOfCollection(collection) {
-  if (collection === 'free_records') return 'free'
-  if (collection === 'training_records') return 'training'
+  if (collection === 'freeTables') return 'free'
+  if (collection === 'paidTables') return 'training'
   return 'training'
 }
 

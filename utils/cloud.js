@@ -2,7 +2,7 @@
  * 微信云开发数据层：把本地搭子信息 / 留言 / 上传的音视频等保存到远端微信云服务器
  *
  * 云数据库集合（数据表）：
- *   free_records     —— 免费球场（free）运行时新增记录（场地条件压缩为 12 位 venueCode）
+ *   freeTables     —— 免费球场（free）运行时新增记录（场地条件压缩为 12 位 venueCode）
  *   training_records —— 运动场馆（training）运行时新增记录（同上）
  *   buddy_records    —— 搭子（buddy）运行时新增记录
  *   messages         —— 搭子留言（_id = 留言 id）
@@ -16,7 +16,7 @@
  * 云存储：头像 / 语音 / 视频 / 照片等媒体文件（fileID 可直接用于 image / video / audio 组件）
  *
  * 集合权限（云开发控制台手动设置）：
- *   free_records / training_records / buddy_records / messages：「所有用户可读，仅创建者可写」
+ *   freeTables / paidTables / buddy_records / messages：「所有用户可读，仅创建者可写」
  *   —— 本人可读写 / 标记无效自己的记录，别人的记录只能读；admin_config 仅由云函数（服务端）读写。
  *   venue_supplements / venue_details：「所有用户可读写」（提交补充 / 跨端同步审核结果）。
  *
@@ -62,8 +62,8 @@ const VENUE_BASE_FIELDS = [
 ]
 
 /** 三类运行期记录分别写入的云端集合 */
-const COL_FREE = 'free_records'
-const COL_TRAINING = 'training_records'
+const COL_FREE = 'freeTables'
+const COL_TRAINING = 'paidTables'
 const COL_BUDDY = 'buddy_records'
 const RECORD_COLLECTIONS = { free: COL_FREE, training: COL_TRAINING, buddy: COL_BUDDY }
 /** 场馆信息补充：待审核表单（用户提交）与审核通过后的正式覆盖（管理员审核写入） */

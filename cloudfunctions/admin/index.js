@@ -2,8 +2,8 @@
  * 云函数 admin：后端管理入口（仅管理员可用）
  *
  * 数据表（集合）：
- *   free_records     —— 免费球场（free）记录
- *   training_records —— 运动场馆（training）记录
+ *   freeTables     —— 免费球场（free）记录
+ *   paidTables    —— 运动场馆（training）记录
  *   buddy_records    —— 搭子（buddy）记录
  *   messages         —— 搭子留言
  *   admin_config     —— doc 'password'（管理员密码，缺省 123）、doc 'openids'（管理员 openid 名单）
@@ -36,8 +36,8 @@ const _ = db.command
 
 const DEFAULT_PWD = '123'
 /** 三类运行期记录分别管理的云端集合 */
-const COL_FREE = 'free_records'
-const COL_TRAINING = 'training_records'
+const COL_FREE = 'freeTables'
+const COL_TRAINING = 'paidTables'
 const COL_BUDDY = 'buddy_records'
 const RECORD_COLS = [COL_FREE, COL_TRAINING, COL_BUDDY]
 const COL_MSGS = 'messages'

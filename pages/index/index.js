@@ -647,7 +647,7 @@ Page({
         this._openAddForm({
           latitude: start.latitude,
           longitude: start.longitude
-        })
+        }, { fromList: true })
       }
     }
     // 回到页面时刷新管理员待审核数量并检查搭子是否超过 2 小时
@@ -1035,7 +1035,7 @@ Page({
       return
     }
     this.applyTab(targetTab || 'buddy', { fit: true, scale: FIRST_TAB_SCALE })
-    this.setData({ showList: true })
+    this.setData({ showList: true, hint: this._hintFor(this.data.cityName) })
     this._hideSplash()
     if (openBuddyStat) setTimeout(() => this.openBuddyStat(), 350)
   },
@@ -1058,7 +1058,7 @@ Page({
     else this._clearSportMode()
 
     this.applyTab('buddy', { fit: fit, scale: FIRST_TAB_SCALE })
-    this.setData({ showList: true })
+    this.setData({ showList: true, hint: this._hintFor(this.data.cityName) })
     this._hideSplash()
 
     if (companion) {
@@ -1821,8 +1821,8 @@ console.log('onSportTap', name, card)
       loadingMore: shown < target,
       cityName: cityName || '',
       addLabel: ADD_LABEL[key] || '添加',
-      // 说明信息只在菜单列表 / 表单打开时显示
-      hint: this.data.showList || this.data.showForm ? this._hintFor(cityName) : ''
+      // 说明信息在菜单列表 / 表单 / 「我」面板打开时显示（面板切换不改变地图提示）
+      hint: this.data.showList || this.data.showForm || this.data.showProfile ? this._hintFor(cityName) : ''
     })
     let center = null
     if (fit) {
@@ -2872,15 +2872,23 @@ console.log('onSportTap', name, card)
     if (this.data.showMenu) this.closeMenu()
     // 添加表单打开时先保存或取消，避免内容落到别的表格
     if (this.data.showForm) return
-    // 打开了「我」详情页时切到其他菜单：先关闭详情页
-    if (this.data.showProfile && key !== 'me') {
+    const fromProfile = !!this.data.showProfile
+    // 打开了「我」详情页时切到其他分类：先关闭详情页（标题在下方分支恢复）
+    if (fromProfile && key !== 'me' && key !== this.data.activeTab) {
       this.setData({ showProfile: false })
     }
     // 「我」/「管理员」：关闭之前打开的二级表单（搭子 / 球场 / 场馆详情页、路线、
     // 视频播放、数据列表），再打开相应信息面板
     if (key === 'me') {
+      const tabs = this._tabsData(this.data.isAdmin)
+      const meTab = tabs.find((t) => t.key === 'me')
       if (this.data.showProfile) {
-        this.setData({ showProfile: false })
+        const curTab = tabs.find((t) => t.key === this.data.activeTab)
+        // 关闭「我」面板：地图未操作，提示保持不变，只恢复底部菜单对应标题
+        this.setData({
+          showProfile: false,
+          activeLabel: curTab ? curTab.label : this.data.activeLabel
+        })
         return
       }
       const hadDetail = !!(this.data.selected || this.data.route)
@@ -2895,6 +2903,8 @@ console.log('onSportTap', name, card)
       this.setData({
         showProfile: true,
         showList: false,
+        // 标题随底部菜单切到「我 / 管理员」；地图未操作，提示保持原样
+        activeLabel: meTab ? meTab.label : '我',
         // 二级详情页 / 路线 / 视频一并关闭
         selected: null,
         route: null,
@@ -2920,10 +2930,23 @@ console.log('onSportTap', name, card)
     }
     // 再点当前菜单：收起 / 展开该分类的数据列表；地图中心和 11 比例尺保持不变
     if (key === this.data.activeTab) {
+      const tab = this._tabsData(this.data.isAdmin).find((t) => t.key === key)
+      const label = tab ? tab.label : this.data.activeLabel
+      // 从「我」面板切回原分类：地图未做任何操作，不重建列表 / 不重绘标记，只恢复面板与标题
+      if (fromProfile) {
+        this.setData({
+          showProfile: false,
+          showList: true,
+          activeLabel: label,
+          hint: this._hintFor(this.data.cityName)
+        })
+        return
+      }
       const showList = !this.data.showList
-      this._applyList(key, false)
+      // 展开 / 收起列表只切换面板显隐，地图标记保持不变，不重绘
       this.setData({
         showList,
+        activeLabel: label,
         hint: showList ? this._hintFor(this.data.cityName) : ''
       })
       return
@@ -2940,8 +2963,10 @@ console.log('onSportTap', name, card)
     if (this._adminFromMenu) {
       this._adminFromMenu = false
       const profile = this._readProfile() || {}
+      const meTab = this._tabsData(this.data.isAdmin).find((t) => t.key === 'me')
       this.setData({
         showProfile: true,
+        activeLabel: meTab ? meTab.label : this.data.activeLabel,
         showUserMgr: false,
         mgrUsers: [],
         mgrSel: {},
@@ -2958,8 +2983,11 @@ console.log('onSportTap', name, card)
 
   /** 关闭「我」详情页 */
   closeProfile() {
+    const tab = this._tabsData(this.data.isAdmin).find((t) => t.key === this.data.activeTab)
     this.setData({
       showProfile: false,
+      // 地图未操作：提示保持不变，只把标题恢复为当前底部菜单对应文案
+      activeLabel: tab ? tab.label : this.data.activeLabel,
       showUserMgr: false,
       mgrUsers: [],
       mgrSel: {},
@@ -3326,7 +3354,8 @@ console.log('onSportTap', name, card)
     if (!key) return
     // 标记来源：管理表单 → 下级列表关闭时回管理表单
     this._adminFromMenu = true
-    this.setData({ showProfile: false })
+    const tab = this._tabsData(this.data.isAdmin).find((t) => t.key === key)
+    this.setData({ showProfile: false, activeLabel: tab ? tab.label : this.data.activeLabel })
     if (key !== this.data.activeTab) this.applyTab(key, { fit: true })
     this.setData({ showList: true, hint: this._hintFor(this.data.cityName) })
   },
@@ -4058,9 +4087,8 @@ console.log('onSportTap', name, card)
       }
       // 注册用户：取消地图选点，直接打开表单；地图限定当前位置周边 10 公里
       this._openAddForm(
-        { latitude: start.latitude, longitude: start.longitude }
-        //me adjust
-        // ,        { nearby: true }
+        { latitude: start.latitude, longitude: start.longitude },
+        { fromList: true }
       )
       return
     }
@@ -4095,7 +4123,7 @@ console.log('onSportTap', name, card)
   onGuestTipCancel() {
     this.setData({ showGuestTip: false })
     const start = this.userLocation || this._centerPoint()
-    this._openAddForm({ latitude: start.latitude, longitude: start.longitude })
+    this._openAddForm({ latitude: start.latitude, longitude: start.longitude }, { fromList: true })
   },
 
   /** 统一的微信地图选点窗口：成功回传坐标与 POI，取消走回调 */
@@ -4402,6 +4430,8 @@ console.log('onSportTap', name, card)
     if (draft && draft.user && draft.user !== curNick) draft = null
     this._lastFormUser = curNick
     this._draft = null
+    // 记录表单来源：从列表「+」进入时，取消表单需回到原列表
+    this._formFromList = !!(opts && opts.fromList)
     const category = (draft && draft.category) || this.data.activeTab
     this.selectedVenue = null
     this.routeDest = null
@@ -4416,6 +4446,8 @@ console.log('onSportTap', name, card)
       selected: null,
       route: null,
       polyline: [],
+      // 表单打开期间顶部说明与列表口径一致
+      hint: this._hintFor(this.data.cityName),
       form: this._makeForm(category, draft && draft.price, point, draft)
     })
     this._formSnapshot = this._formSignature(this.data.form)
@@ -5184,7 +5216,8 @@ console.log('onSportTap', name, card)
       menuPoint: null,
       showLocSheet: false,
       showPoiSheet: false,
-      hint: '',
+      // 清除「点击地图重新选择」等临时提示，恢复表单常规说明
+      hint: this._hintFor(this.data.cityName),
       'form.latitude': picked.latitude,
       'form.longitude': picked.longitude,
       'form.locationText': '正在获取位置…'
@@ -5220,7 +5253,8 @@ console.log('onSportTap', name, card)
       menuPoint: null,
       showLocSheet: false,
       showPoiSheet: false,
-      hint: '',
+      // 清除「点击地图重新选择」等临时提示，恢复表单常规说明
+      hint: this._hintFor(this.data.cityName),
       'form.locMode': 'custom',
       'form.locVenueId': '',
       'form.latitude': picked.latitude,
@@ -5397,6 +5431,15 @@ console.log('onSportTap', name, card)
     if (this._multiTouch) return
     if (Date.now() - (this._lastLongPressAt || 0) < 1200) return
     this._lastLongPressAt = Date.now()
+    // 场馆详情页「我找搭子」锁定了场馆位置：长按地图不选点，也不弹添加菜单 / 表单
+    if (
+      this.data.showForm &&
+      this.data.form &&
+      this.data.form.locLockedToVenue &&
+      !this.data.form.fromMapPoint
+    ) {
+      return
+    }
     // 表单内长按地图直接更新位置 POI（长按地图点打开的表单，或未锁定场馆的邀请表单），不弹添加菜单
     if (
       this.data.showForm &&
@@ -5826,6 +5869,8 @@ console.log('onSportTap', name, card)
       route: null,
       polyline: [],
       menuPoint: null,
+      // 表单打开期间顶部说明与列表口径一致
+      hint: this._hintFor(this.data.cityName),
       form,
       supplementMode: !!opts.supplement
     }
@@ -6140,32 +6185,44 @@ console.log('onSportTap', name, card)
     this._stopRecording()
     this._stopMeetTimer()
     this._draft = null
-    // 关闭表单：只复位表单自身状态，地图上方标题 / 提示保持不变
     if (this._voiceTipTimer) {
       clearTimeout(this._voiceTipTimer)
       this._voiceTipTimer = null
     }
     this._formSnapshot = null
     this._adminFormSnapshot = null
-    this.setData({ showForm: false, showLocSheet: false, showPoiSheet: false, voiceTip: false, mediaReview: false })
     // 详情「补充资料」表单：取消后回到当前场馆详情
-    if (isSupplement) {
-      const venue = VENUES.concat(table.allVenues()).find((v) => v.id === form.supplementVenueId)
-      if (venue) {
-        this.openDetail(venue, true)
+    const supplementVenue = isSupplement
+      ? VENUES.concat(table.allVenues()).find((v) => v.id === form.supplementVenueId)
+      : null
+    // 从详情页「我找搭子」进来的表单：取消后返回父详情（地图不重绘，避免抖动）
+    const restoreParent = !supplementVenue && !!this._parentDetail
+    // 从列表页「+」进来的表单：取消后回到原列表；其余回到地图主界面
+    const backToList = fromList && !supplementVenue && !restoreParent
+    const patch = {
+      showForm: false,
+      showLocSheet: false,
+      showPoiSheet: false,
+      voiceTip: false,
+      mediaReview: false,
+      // 回到列表显示同城说明；回到地图主界面不保留任何提示
+      hint: backToList ? this._hintFor(this.data.cityName) : ''
+    }
+    if (backToList) patch.showList = true
+    // 详情分支由 openDetail / _restoreParentDetail 自己提交界面状态
+    if (supplementVenue || restoreParent) {
+      this.setData(patch)
+      if (supplementVenue) {
+        this.openDetail(supplementVenue, true)
         return
       }
-    }
-    // 从详情页「我找搭子」进来的表单：取消后返回父详情（地图不重绘，避免抖动）
-    if (this._restoreParentDetail(true)) return
-    // 从场馆列表页「+」进来的表单：取消后回到场馆列表页
-    if (fromList) {
-      this.setData({ showList: true })
-      this._syncMarkers()
+      this._restoreParentDetail(true)
       return
     }
+    // 列表 / 地图主界面：逻辑状态先行，标题提示与标记合并为一次 setData，避免二次重绘
+    Object.assign(this.data, patch)
     // 关闭表单后「附近搭子」要恢复场馆 + 搭子概览标记，其余分类移除表单选点图标
-    this._syncMarkers()
+    this._syncMarkers(patch)
   },
 
   /**
@@ -7014,7 +7071,8 @@ console.log('onSportTap', name, card)
       form: this._makeForm('buddy', '', point, null),
       showForm: false,
       selected: null,
-      showList: false
+      showList: false,
+      hint: ''
     })
     this._refreshList()
     wx.showToast({ title: '已取消搭子', icon: 'none' })

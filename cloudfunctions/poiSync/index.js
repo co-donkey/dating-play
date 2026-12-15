@@ -52,7 +52,7 @@ function normalizePoi(row, now, collection) {
   // 腾讯自己的类别另存 poiCategory，供地图详情展示。
   const recordCategory =
     String(row.recordCategory || '').trim() ||
-    (collection === 'free_records' ? 'free' : 'training')
+    (collection === 'freeTables' ? 'free' : 'training')
   return {
     id: String(row.id),
     name,
