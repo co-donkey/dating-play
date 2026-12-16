@@ -15,7 +15,26 @@ module.exports.locText = locText
 <view class="page">
 
   <!-- 欢迎封面：点头像 / 昵称 / 「进入」按钮进入（不再自动进入）；右上角导航菜单可切换用户/游客进入 -->
-  <view class="splash {{splashHide ? 'hide' : ''}}" wx:if="{{showSplash}}" bindtap="onSplashOutsideTap">
+  <view class="splash {{splashHide ? 'hide' : ''}} {{splashVideoSrc ? 'has-video' : ''}}" wx:if="{{showSplash}}" bindtap="onSplashOutsideTap">
+
+    <!-- 欢迎视频：启动第一时间下载并播放；已缓存本地则直接播放本地文件 -->
+    <video
+      wx:if="{{splashVideoSrc}}"
+      id="splashVideo"
+      class="splash-video"
+      src="{{splashVideoSrc}}"
+      autoplay="{{true}}"
+      loop="{{true}}"
+      muted="{{true}}"
+      controls="{{false}}"
+      show-center-play-btn="{{false}}"
+      show-play-btn="{{false}}"
+      show-fullscreen-btn="{{false}}"
+      show-mute-btn="{{false}}"
+      enable-progress-gesture="{{false}}"
+      object-fit="cover"
+      binderror="onSplashVideoError"
+    ></video>
 
     <!-- 右上角三横导航 -->
     <view class="splash-nav" catchtap="toggleSplashNav">
@@ -75,15 +94,9 @@ module.exports.locText = locText
     <view class="splash-glow glow-a"></view>
     <view class="splash-glow glow-b"></view>
 
-    <!-- 顶部城市选择条：默认北京，点按切换同城数据 -->
+    <!-- 顶部城市选择条：目前仅开通北京，点按弹出开通说明 -->
     <view class="splash-top">
-      <picker
-        class="city-picker"
-        mode="selector"
-        range="{{cityNames}}"
-        value="{{cityIndex}}"
-        bindchange="onCityPick"
-      >
+      <view class="city-picker" bindtap="onSplashCityTap">
         <view class="city-bar">
           <view class="city-pin"></view>
           <text class="city-name">{{splashCity || '北京'}}</text>
@@ -91,7 +104,7 @@ module.exports.locText = locText
           <view class="city-split"></view>
           <text class="city-hint"> 场地 · 时间 · 搭子</text>
         </view>
-      </picker>
+      </view>
     </view>
 
     <!-- 欢迎主体：动态海报 + 运动搭子卡片 -->
@@ -154,6 +167,21 @@ module.exports.locText = locText
             <view class="foot-avatar fa-3"></view>
           </view>
           <text class="foot-text">12,480 位搭子已在这里相遇</text>
+        </view>
+
+        <!-- 页脚联系方式：电话 / 微信 -->
+        <view class="splash-contact" aria-label="电话、微信：13691064828">
+          <image
+            class="contact-icon"
+            src="/assets/ic_perm_phone_msg_36pt_3x.png"
+            mode="aspectFit"
+          />
+          <image
+            class="contact-icon contact-icon-wechat"
+            src="/assets/WeChat44.png"
+            mode="aspectFit"
+          />
+          <text class="contact-text">：13691064828</text>
         </view>
       </view>
     </view>
@@ -346,14 +374,14 @@ module.exports.locText = locText
     <view class="list-head">
       <text class="list-head-title">{{activeLabel}}</text>
       <view class="list-head-right">
-        <!-- 场馆列表：标题行右侧搜索框（放大镜图标） -->
-        <view class="list-search" wx:if="{{activeTab !== 'buddy'}}">
+        <!-- 标题行右侧搜索框（放大镜图标）：场馆列表 / 附近搭子列表通用 -->
+        <view class="list-search">
           <text class="list-search-icon">⌕</text>
           <input
             class="list-search-input"
             value="{{listSearchText}}"
             bindinput="onListSearchInput"
-            placeholder="搜索场馆"
+            placeholder="{{activeTab === 'buddy' ? '搜索搭子' : '搜索场馆'}}"
             confirm-type="search"
           />
         </view>
@@ -374,7 +402,7 @@ module.exports.locText = locText
             <text class="bt-c2">距离</text>
             <text class="bt-c3">谁找搭子</text>
             <text class="bt-c4">约定时间</text>
-            <text class="bt-c5">详细信息</text>
+            <!-- <text class="bt-c5">详细信息</text> -->
             <!-- 管理员：表头第一行的「删除」，删除勾选的搭子 -->
             <text class="bt-c6 bt-head-del" wx:if="{{isAdmin}}" catchtap="onBtDeleteChecked">删除</text>
           </view>
@@ -400,7 +428,7 @@ module.exports.locText = locText
                 <text class="bt-remove" wx:if="{{b.mine}}" data-id="{{b.id}}" catchtap="onBtRemoveMine">不找了</text>
               </text>
               <text class="bt-c4">{{b.meetText}}</text>
-              <text class="bt-c5 bt-link" data-id="{{b.id}}" catchtap="onBtDetail">详细信息</text>
+              <text class="bt-c5 bt-link" style="color: #d11818;" data-id="{{b.id}}" catchtap="onBtDetail">联系搭子</text>
               <!-- 管理员：行末复选框，勾选后点表头「删除」批量删除 -->
               <view
                 class="bt-c6-cell"
@@ -414,7 +442,7 @@ module.exports.locText = locText
           </block>
         </view>
       </view>
-      <view class="bt-empty" wx:if="{{!buddySections.length}}">三个月内暂无搭子记录</view>
+      <view class="bt-empty" wx:if="{{!buddySections.length}}">{{listSearchText ? '未找到匹配的搭子' : '三个月内暂无搭子记录'}}</view>
       <view class="list-loading" wx:if="{{loadingMore}}">正在加载更多 · {{loadedCount}}/{{loadTarget}}</view>
       <view class="list-bottom-space"></view>
     </scroll-view>
@@ -704,9 +732,9 @@ module.exports.locText = locText
             <text wx:if="{{form.locLockedToVenue}}" class="loc-head-value">{{form.locDisplayName || form.locationText}}</text>
             <text wx:elif="{{form.locMode !== 'custom' && locIndex >= 0}}" class="loc-head-value">{{locOptions[locIndex].displayName || locOptions[locIndex].name}}</text>
             <text wx:elif="{{form.locMode === 'custom' && form.locationText}}" class="loc-head-value">{{form.locationText}}</text>
-            <text wx:else class="loc-head-value loc-head-ph">{{form.companion ? '请选择出发地点（地图选点）' : '请选择球场 / 场馆 / 地图选点'}}</text>
+            <text wx:else class="loc-head-value loc-head-ph">{{form.companion ? '请先在地图上选择出发地点' : '请选择球场 / 场馆 / 地图选点'}}</text>
           </view>
-          <text class="loc-help">选择碰面的地点类型，后续可在地图上精确定位。</text>
+          <!-- <text class="loc-help">选择碰面的地点类型，后续可在地图上精确定位。</text> -->
           <view class="loc-btn-row" wx:if="{{!form.locLockedToVenue}}">
             <view
               wx:if="{{!form.companion && activeSportName === '乒乓球'}}"
@@ -942,7 +970,7 @@ module.exports.locText = locText
             <text class="meta-label">过期时间</text>
             <text class="meta-value">{{selected.buddyInfo.expireAt}}</text>
           </view>
-          <view class="meta-row">
+          <view class="meta-row" wx:if="{{selected.buddyInfo.createdAt}}">
             <text class="meta-label">添加时间</text>
             <text class="meta-value">{{selected.buddyInfo.createdAt}}</text>
           </view>

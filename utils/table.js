@@ -312,6 +312,10 @@ function add(category, data) {
     // 搭子：约定时间（显示文本 + 时间戳）
     meetAt: data.meetAt || '',
     meetTs: Number(data.meetTs) || 0,
+    // 定制关键词搭子：发布的关键词、发布信息时的位置、选择的约定位置
+    keyword: String(data.keyword || ''),
+    publishLocation: data.publishLocation || null,
+    selectedLocation: data.selectedLocation || null,
     // 有效期（搭子：发布 2 小时后自动清除），0 表示长期有效
     expireAt: Number(data.expireAt) || 0
   }

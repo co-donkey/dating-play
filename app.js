@@ -120,12 +120,19 @@ App({
     // 初始化微信云开发（环境 ID 见 utils/cloud.js），并把本地数据同步到远端：
     // 推送本地新增的搭子 / 留言 / 媒体 → 拉取云端记录合并（远端微信服务器为数据主库）
     if (cloudSync.init()) {
-      // 首次启动优先下载解压 god.zip / hot.zip，再执行云端同步
-      zipData
-        .ensure()
-        .catch(() => {})
-        .then(() => cloudSync.syncAll())
-        .catch(() => {})
+      // 延后到首帧之后再异步下载解压 god.zip / hot.zip（热搭子生成已改为分批异步）并同步云端，
+      // 避免启动阶段同步占用主线程造成卡顿
+      setTimeout(() => {
+        zipData
+          .ensure()
+          .catch(() => {})
+          .then(() => {
+            setTimeout(() => {
+              cloudSync.syncAll().catch(() => {})
+            }, 0)
+          })
+          .catch(() => {})
+      }, 0)
     }
   },
   onHide() {

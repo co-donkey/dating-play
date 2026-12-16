@@ -91,6 +91,28 @@ let _ensurePromise = null
 // 静态搭子与场馆关联数据量可达数千条，超过 storage 单 key 1MB 限制，只保存在内存中，按需由 hot 原始数据重建
 let _buddies = null
 let _assoc = null
+let _rebuildPromise = null
+const _updatedListeners = []
+
+/** 让出主线程：把热搭子生成拆成多个小任务，避免启动 / 点击卡片进入时同步阻塞卡顿 */
+function yieldToMain() {
+  return new Promise((resolve) => setTimeout(resolve, 0))
+}
+
+/** 订阅热搭子异步生成完成事件（页面据此刷新列表 / 标记） */
+function onUpdated(cb) {
+  if (typeof cb === 'function' && _updatedListeners.indexOf(cb) < 0) _updatedListeners.push(cb)
+}
+
+function notifyUpdated() {
+  _updatedListeners.slice().forEach((cb) => {
+    try {
+      cb()
+    } catch (e) {
+      /* 忽略回调异常 */
+    }
+  })
+}
 
 function readStorage(key, fallback) {
   try {
@@ -497,7 +519,19 @@ function fetchBackupInfoFromCloud() {
 }
 
 /** 读取管理员备份后写入 sync_flags/backup 的文件信息（含 godFileID / root / hotFileID） */
+let _backupInfoPromise = null
 async function readBackupInfo() {
+  if (_backupInfoPromise) return _backupInfoPromise
+  const run = _readBackupInfo()
+  _backupInfoPromise = run
+  try {
+    return await run
+  } finally {
+    if (_backupInfoPromise === run) _backupInfoPromise = null
+  }
+}
+
+async function _readBackupInfo() {
   let info = null
   if (cloudReady()) {
     try {
@@ -730,103 +764,130 @@ function makeBuddyRow(cfg, row, idx, venueMap, base, now, venueByName) {
     createdAt: now,
     meetAt: formatTime(meet.ts),
     meetTs: meet.ts,
-    // hot 数据按来源天数生效，当天有效（避免约定时间过早被 2 小时规则隐藏）
-    expireAt: meet.end || meet.ts + BUDDY_TTL,
+    // 搭子过期时间：约定时间 + 2 小时
+    expireAt: meet.ts + BUDDY_TTL,
     fromHot: true,
     hotSource: source,
     loginNick: ''
   }
 }
 
-function rebuildBuddies(now) {
-  const base = new Date(now || Date.now())
-  base.setHours(0, 0, 0, 0)
-  const buddies = []
-  const assoc = {}
-  TABLES.forEach((cfg) => {
-    const venueRows = readArray(cfg.key)
-      .map((r) => normalizeVenueRow(cfg, r))
-      .filter(Boolean)
-    const venueMap = {}
-    const venueByName = {}
-    const addVenue = (v) => {
-      if (!v) return
-      venueMap[v.id] = v
-      venueMap[String(v.id).toLowerCase()] = v
-      if (v._id) {
-        venueMap[String(v._id)] = v
-        venueMap[String(v._id).toLowerCase()] = v
-      }
-      if (v.name) {
-        const n = String(v.name).trim()
-        if (!venueByName[n]) venueByName[n] = v
-        const nn = '~' + normName(n)
-        if (nn !== '~' && !venueByName[nn]) venueByName[nn] = v
-      }
-    }
-    venueRows.forEach(addVenue)
-    // 乒乓球场馆也可能来自云端同步记录（table_free / table_training）：一起作为 hot 搭子的场馆索引
-    const cloudKey = cfg.key === 'freeTables' ? 'table_free' : cfg.key === 'paidTables' ? 'table_training' : ''
-    if (cloudKey) {
-      readArray(cloudKey)
+/**
+ * 异步分批生成 hot 静态搭子：每处理一小批原始行让出主线程一帧，
+ * 避免欢迎页启动 / 点击运动卡片进入时同步生成数千条搭子造成卡顿
+ */
+function rebuildBuddiesAsync(now) {
+  if (_rebuildPromise) return _rebuildPromise
+  const HOT_CHUNK = 120
+  const run = (async () => {
+    const base = new Date(now || Date.now())
+    base.setHours(0, 0, 0, 0)
+    const buddies = []
+    const assoc = {}
+    for (let ti = 0; ti < TABLES.length; ti++) {
+      const cfg = TABLES[ti]
+      const venueRows = readArray(cfg.key)
         .map((r) => normalizeVenueRow(cfg, r))
         .filter(Boolean)
-        .forEach(addVenue)
-    }
-    const hotRows = readArray(cfg.hot)
-    let made = 0
-    const dropSamples = []
-    hotRows.forEach((row, idx) => {
-      const buddy = makeBuddyRow(cfg, row, idx, venueMap, base, now, venueByName)
-      if (!buddy) {
-        if (dropSamples.length < 2) dropSamples.push(rowKeysPreview(row))
-        return
+      const venueMap = {}
+      const venueByName = {}
+      const addVenue = (v) => {
+        if (!v) return
+        venueMap[v.id] = v
+        venueMap[String(v.id).toLowerCase()] = v
+        if (v._id) {
+          venueMap[String(v._id)] = v
+          venueMap[String(v._id).toLowerCase()] = v
+        }
+        if (v.name) {
+          const n = String(v.name).trim()
+          if (!venueByName[n]) venueByName[n] = v
+          const nn = '~' + normName(n)
+          if (nn !== '~' && !venueByName[nn]) venueByName[nn] = v
+        }
       }
-      made++
-      buddies.push(buddy)
-      const aid = buddy.locId
-      let a = assoc[aid]
-      if (!a) {
-        a = assoc[aid] = { hotBuddyCount: 0, hotBuddyIds: [], hotBuddies: [] }
+      venueRows.forEach(addVenue)
+      // 乒乓球场馆也可能来自云端同步记录（table_free / table_training）：一起作为 hot 搭子的场馆索引
+      const cloudKey = cfg.key === 'freeTables' ? 'table_free' : cfg.key === 'paidTables' ? 'table_training' : ''
+      if (cloudKey) {
+        readArray(cloudKey)
+          .map((r) => normalizeVenueRow(cfg, r))
+          .filter(Boolean)
+          .forEach(addVenue)
       }
-      a.hotBuddyCount++
-      a.hotBuddyIds.push(buddy.id)
-      a.hotBuddies.push({
-        id: buddy.id,
-        name: buddy.name,
-        gender: buddy.gender,
-        intro: buddy.subtitle,
-        meetAt: buddy.meetAt,
-        meetTs: buddy.meetTs
-      })
-    })
-    if (hotRows.length) {
-      console.log(
-        '[zipData] 静态搭子', cfg.key,
-        '原始', hotRows.length, '生成', made, '场馆索引', venueRows.length,
-        dropSamples.length ? '未生成样例字段：' + dropSamples.join(' | ') : ''
-      )
+      const hotRows = readArray(cfg.hot)
+      let made = 0
+      const dropSamples = []
+      for (let idx = 0; idx < hotRows.length; idx++) {
+        const row = hotRows[idx]
+        const buddy = makeBuddyRow(cfg, row, idx, venueMap, base, now, venueByName)
+        if (!buddy) {
+          if (dropSamples.length < 2) dropSamples.push(rowKeysPreview(row))
+        } else {
+          made++
+          buddies.push(buddy)
+          const aid = buddy.locId
+          let a = assoc[aid]
+          if (!a) {
+            a = assoc[aid] = { hotBuddyCount: 0, hotBuddyIds: [], hotBuddies: [] }
+          }
+          a.hotBuddyCount++
+          a.hotBuddyIds.push(buddy.id)
+          a.hotBuddies.push({
+            id: buddy.id,
+            name: buddy.name,
+            gender: buddy.gender,
+            intro: buddy.subtitle,
+            meetAt: buddy.meetAt,
+            meetTs: buddy.meetTs
+          })
+        }
+        if ((idx + 1) % HOT_CHUNK === 0) await yieldToMain()
+      }
+      if (hotRows.length) {
+        console.log(
+          '[zipData] 静态搭子', cfg.key,
+          '原始', hotRows.length, '生成', made, '场馆索引', venueRows.length,
+          dropSamples.length ? '未生成样例字段：' + dropSamples.join(' | ') : ''
+        )
+      }
+      // 每张表处理完也让出一帧，保证界面交互不被连续占用
+      await yieldToMain()
     }
-  })
-  _buddies = buddies
-  _assoc = assoc
-  _memo = null
-  // 生成结果只放内存：数千条搭子写入 storage 会超出单 key 1MB 限制而失败；
-  // 同时清理旧版本可能残留的 storage key 释放空间
-  try {
-    wx.removeStorageSync(BUDDIES_KEY)
-    wx.removeStorageSync(ASSOC_KEY)
-  } catch (e) {
-    /* 忽略清理失败 */
-  }
+    _buddies = buddies
+    _assoc = assoc
+    _memo = null
+    // 生成结果只放内存：数千条搭子写入 storage 会超出单 key 1MB 限制而失败；
+    // 同时清理旧版本可能残留的 storage key 释放空间
+    try {
+      wx.removeStorageSync(BUDDIES_KEY)
+      wx.removeStorageSync(ASSOC_KEY)
+    } catch (e) {
+      /* 忽略清理失败 */
+    }
+    notifyUpdated()
+  })()
+  _rebuildPromise = run
+  run.then(
+    () => {
+      if (_rebuildPromise === run) _rebuildPromise = null
+    },
+    () => {
+      if (_rebuildPromise === run) _rebuildPromise = null
+    }
+  )
+  return run
 }
 
 /* ---------------- 对外读取 ---------------- */
 
 function loadCache() {
   if (_memo) return _memo
-  // 内存中的静态搭子尚未生成（如页面早于 ensure 读取）：按 hot 原始数据即时重建
-  if (_buddies === null || _assoc === null) rebuildBuddies(Date.now())
+  // 内存中的静态搭子尚未生成（如页面早于 ensure 读取）：改为异步分批生成，
+  // 本次先返回当前可用数据（可能为空），生成完成后通过 onUpdated 通知页面刷新
+  if (_buddies === null || _assoc === null) {
+    rebuildBuddiesAsync(Date.now()).catch(() => {})
+  }
   const venues = {}
   const poiByCollection = {}
   TABLES.forEach((cfg) => {
@@ -1002,7 +1063,7 @@ function ensure() {
     }
 
     writeStorage(META_KEY, meta)
-    rebuildBuddies(Date.now())
+    await rebuildBuddiesAsync(Date.now())
     _memo = null
     const cache = loadCache()
     result.ok = true
@@ -1021,6 +1082,7 @@ function ensure() {
 /** 管理员上传 / 更新 zip 后清空元信息与缓存，下一次 ensure 重新下载 */
 function refresh() {
   _ensurePromise = null
+  _rebuildPromise = null
   _memo = null
   _buddies = null
   _assoc = null
@@ -1035,6 +1097,8 @@ module.exports = {
   ensure,
   invalidate,
   refresh,
+  onUpdated,
+  getBackupInfo: readBackupInfo,
   isReady: function () {
     const m = readStorage(META_KEY, {})
     return !!(m && (m.godAt || m.hotAt))

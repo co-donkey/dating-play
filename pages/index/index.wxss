@@ -1542,7 +1542,7 @@ page {
 .bt-c5 { width: 20%; }
 
 .bt-link {
-  color: #2563eb;
+  color: #db121c; 
   text-decoration: underline;
 }
 
@@ -2611,6 +2611,42 @@ page {
   opacity: 0;
 }
 
+/* 欢迎视频：铺满封面底层，播放时页面内容浮在上方；浅色遮罩保证文字 / 卡片可读 */
+.splash.has-video {
+  background: #0d1411;
+}
+
+.splash-video {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 0;
+  pointer-events: none;
+}
+
+.splash.has-video::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 1;
+  pointer-events: none;
+  background: linear-gradient(
+    180deg,
+    rgba(246, 247, 241, 0.32) 0%,
+    rgba(246, 247, 241, 0.62) 55%,
+    rgba(246, 247, 241, 0.88) 100%
+  );
+}
+
+.splash.has-video .splash-glow {
+  opacity: 0.4;
+}
+
 /* 背景光晕：纯装饰，不承载信息 */
 .splash-glow {
   position: absolute;
@@ -3161,6 +3197,33 @@ page {
   color: #5e6b65;
 }
 
+/* 页脚联系方式：电话 / 微信图标 + 号码 */
+.splash-contact {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 10rpx;
+  padding-bottom: 10rpx;
+  animation: riseIn 480ms 820ms ease both;
+}
+
+.contact-icon {
+  width: 30rpx;
+  height: 30rpx;
+  flex-shrink: 0;
+}
+
+.contact-icon-wechat {
+  margin-left: 12rpx;
+}
+
+.contact-text {
+  font-size: 22rpx;
+  font-weight: 600;
+  color: #3f4b46;
+  letter-spacing: 1rpx;
+}
+
 @keyframes riseIn {
   from {
     opacity: 0;
@@ -3208,6 +3271,7 @@ page {
   .sport-head,
   .sport-card,
   .splash-foot,
+  .splash-contact,
   .splash-glow {
     animation: none;
   }
