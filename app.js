@@ -3,6 +3,8 @@
 const cloudSync = require('./utils/cloud')
 /** 首次启动本地缓存：下载解压 god.zip / hot.zip 并生成场馆搭子数据 */
 const zipData = require('./utils/zipData')
+/** 云端城市列表：首次下载 83city.json 并缓存，后续启动直接使用本地缓存 */
+const cityCatalog = require('./utils/cityCatalog')
 
 /** 注册资料 / 本机用户列表缓存 key（与 pages/index、pages/register 保持一致） */
 const PROFILE_KEY = 'user_profile'
@@ -115,6 +117,8 @@ function clearExpiredGuests() {
 
 App({
   onLaunch() {
+    // 城市列表：已有本地缓存立即生效；没有则在云开发初始化后异步下载 83city.json
+    cityCatalog.applyCached()
     // 游客数据在退出后保留 2 小时：冷启动只清理超过保留期的游客
     clearExpiredGuests()
     // 初始化微信云开发（环境 ID 见 utils/cloud.js），并把本地数据同步到远端：
@@ -123,6 +127,15 @@ App({
       // 延后到首帧之后再异步下载解压 god.zip / hot.zip（热搭子生成已改为分批异步）并同步云端，
       // 避免启动阶段同步占用主线程造成卡顿
       setTimeout(() => {
+        // 首次启动下载云端城市列表（缓存存在时 ensure 会直接返回，不再下载）
+        cityCatalog.ensure().then((cities) => {
+          if (!cities || !cities.length) return
+          try {
+            const pages = getCurrentPages()
+            const page = pages && pages.length ? pages[pages.length - 1] : null
+            if (page && typeof page._refreshCityList === 'function') page._refreshCityList()
+          } catch (e) { /* 忽略 */ }
+        }).catch(() => {})
         zipData
           .ensure()
           .catch(() => {})

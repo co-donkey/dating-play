@@ -1,16 +1,44 @@
 /**
- * 欢迎页启动视频 welcome.mp4：
- * - 启动第一时间检查本地缓存（已保存到 USER_DATA_PATH/welcome.mp4），存在则直接播放；
- * - 本地没有时，从云端存储（backup/welcome.mp4 等候选路径）换取临时播放地址立即流式播放，
- *   同时在后台下载并保存到本地，供下次启动直接播放。
+ * 启动媒体：
+ * - welcome 视频：小程序启动时在最上层播放，播完自动关闭进入小程序；
+ * - cover 封面：原欢迎页背景视频/图片（支持图片或视频）；
+ * - cover 视频文件与 welcome 视频文件缺一时，自动用另一个替代；
+ * - 两者都没有时 welcome 不播放，cover 使用系统默认欢迎页。
+ *
+ * 本地缓存：
+ * - welcome 缓存到 USER_DATA_PATH/welcome.mp4
+ * - cover 缓存到 USER_DATA_PATH/cover.<ext>（图片或视频，元信息存 storage）
  */
 const zipData = require('./zipData')
 
-const LOCAL_NAME = 'welcome.mp4'
+const WELCOME_LOCAL_NAME = 'welcome.mp4'
 const BACKUP_INFO_KEY = 'god_hot_backup_info'
 const VIDEO_FILEID_KEY = 'welcome_video_fileid'
+const COVER_META_KEY = 'cover_media_meta'
 /** 云端存储里 welcome.mp4 的候选路径（按优先级） */
 const WELCOME_PATHS = ['backup/welcome.mp4', 'welcome.mp4', 'data/welcome.mp4', 'static/welcome.mp4']
+/** 按城市目录的候选路径（backup/<城市>/xxx） */
+function cityScopedPaths(city, names) {
+  const seg = String(city || '').trim()
+  if (!seg) return []
+  return names.map((n) => 'backup/' + seg + '/' + n)
+}
+/** 云端存储里 cover 的候选路径（视频 + 图片） */
+const COVER_PATHS = [
+  'backup/cover.mp4',
+  'backup/cover.mov',
+  'backup/cover.jpg',
+  'backup/cover.jpeg',
+  'backup/cover.png',
+  'backup/cover.webp',
+  'cover.mp4',
+  'cover.jpg',
+  'cover.png',
+  'data/cover.mp4',
+  'data/cover.jpg',
+  'static/cover.mp4',
+  'static/cover.jpg'
+]
 
 function readStorage(key, fallback) {
   try {
@@ -22,9 +50,57 @@ function readStorage(key, fallback) {
   }
 }
 
+function writeStorage(key, value) {
+  try {
+    wx.setStorageSync(key, value)
+  } catch (e) {
+    /* 忽略存储失败 */
+  }
+}
+
+function removeStorage(key) {
+  try {
+    wx.removeStorageSync(key)
+  } catch (e) {
+    /* 忽略存储失败 */
+  }
+}
+
+function userBase() {
+  return (wx.env && wx.env.USER_DATA_PATH ? wx.env.USER_DATA_PATH : '') || ''
+}
+
+function citySlug() {
+  try {
+    return String(currentCityName() || '').trim() || 'city'
+  } catch (e) {
+    return 'city'
+  }
+}
+
+function videoFileIdKey() {
+  return VIDEO_FILEID_KEY + '_' + citySlug()
+}
+
+function coverMetaKey() {
+  return COVER_META_KEY + '_' + citySlug()
+}
+
 function localPath() {
-  const base = (wx.env && wx.env.USER_DATA_PATH ? wx.env.USER_DATA_PATH : '') || ''
-  return base ? base + '/' + LOCAL_NAME : ''
+  const base = userBase()
+  return base ? base + '/welcome_' + citySlug() + '.mp4' : ''
+}
+
+function coverMeta() {
+  const m = readStorage(coverMetaKey(), null)
+  return m && typeof m === 'object' ? m : null
+}
+
+function coverLocalPath(meta) {
+  const m = meta || coverMeta()
+  if (!m || !m.ext) return ''
+  const base = userBase()
+  return base ? base + '/cover_' + citySlug() + '.' + String(m.ext).replace(/^\./, '') : ''
 }
 
 function fileExists(path) {
@@ -43,6 +119,15 @@ function fileExists(path) {
   }
 }
 
+function isVideoExt(ext) {
+  return /^(mp4|mov|m4v|avi|webm|mkv)$/i.test(String(ext || '').replace(/^\./, ''))
+}
+
+function extOf(path) {
+  const m = String(path || '').match(/\.([a-zA-Z0-9]+)(?:\?.*)?$/)
+  return m && m[1] ? m[1].toLowerCase() : ''
+}
+
 function filePrefixFromFileID(fileID) {
   const s = String(fileID || '')
   const start = s.indexOf('cloud://') === 0 ? 8 : 0
@@ -58,27 +143,61 @@ function buildCandidates(info) {
     if (s && out.indexOf(s) < 0) out.push(s)
   }
   // 上次成功解析到的 fileID 优先
-  add(readStorage(VIDEO_FILEID_KEY, ''))
+  add(readStorage(videoFileIdKey(), ''))
   if (info) {
     add(info.welcomeFileID)
     const root =
       info.root || filePrefixFromFileID(info.godFileID) || filePrefixFromFileID(info.hotFileID)
     if (root) {
       if (info.welcomeCloudPath) add(root + String(info.welcomeCloudPath).replace(/^\/+/, ''))
+      cityScopedPaths(currentCityName(), ['welcome.mp4']).forEach((p) => add(root + p))
       WELCOME_PATHS.forEach((p) => add(root + p))
     }
   }
   return out
 }
 
+/** 组装 cover 的云端 fileID 候选列表 */
+function buildCoverCandidates(info) {
+  const out = []
+  const add = (id) => {
+    const s = String(id || '').trim()
+    if (s && out.indexOf(s) < 0) out.push(s)
+  }
+  if (info) {
+    add(info.coverFileID)
+    const root =
+      info.root || filePrefixFromFileID(info.godFileID) || filePrefixFromFileID(info.hotFileID)
+    if (root) {
+      if (info.coverCloudPath) add(root + String(info.coverCloudPath).replace(/^\/+/, ''))
+      cityScopedPaths(currentCityName(), ['cover.mp4', 'cover.mov', 'cover.jpg', 'cover.jpeg', 'cover.png', 'cover.webp']).forEach((p) => add(root + p))
+      COVER_PATHS.forEach((p) => add(root + p))
+    }
+  }
+  return out
+}
+
+function currentCityName() {
+  try {
+    return String(wx.getStorageSync('start_city') || '').trim() || '北京'
+  } catch (e) {
+    return '北京'
+  }
+}
+
 async function getBackupInfo() {
+  const city = currentCityName()
   const cached = readStorage(BACKUP_INFO_KEY, null)
-  if (cached && (cached.root || cached.welcomeFileID || cached.godFileID || cached.hotFileID)) {
+  if (
+    cached &&
+    cached._city === city &&
+    (cached.root || cached.welcomeFileID || cached.godFileID || cached.hotFileID)
+  ) {
     return cached
   }
   if (zipData && zipData.getBackupInfo) {
     try {
-      return await zipData.getBackupInfo()
+      return await zipData.getBackupInfo(city)
     } catch (e) {
       /* 忽略：退回本地缓存 */
     }
@@ -86,57 +205,83 @@ async function getBackupInfo() {
   return cached
 }
 
-/** 一次性换取候选列表的临时播放地址，返回第一个可用的 fileID + HTTPS 地址 */
+/** 从候选 fileID 列表中换取第一个可用的临时播放地址 */
+function resolveFirstCandidate(candidates) {
+  if (!candidates || !candidates.length) return Promise.resolve(null)
+  return new Promise((resolve) => {
+    if (!wx.cloud || typeof wx.cloud.getTempFileURL !== 'function') {
+      resolve(null)
+      return
+    }
+    wx.cloud.getTempFileURL({
+      fileList: candidates,
+      success: (res) => {
+        const list = (res && res.fileList) || []
+        for (let i = 0; i < list.length; i++) {
+          const item = list[i] || {}
+          const url = item.tempFileURL
+          if (url && (item.status === 0 || item.status === undefined)) {
+            const fileID = item.fileID || candidates[i]
+            resolve({ fileID, url })
+            return
+          }
+        }
+        resolve(null)
+      },
+      fail: () => resolve(null)
+    })
+  })
+}
+
+/** 一次性换取 welcome 候选列表的临时播放地址，返回第一个可用的 fileID + HTTPS 地址 */
 function resolveRemoteVideo() {
   return getBackupInfo()
     .then((info) => {
-      // 备份信息里直接配置了 http(s) 地址：直接作为播放 / 下载源
       const directUrl = info && String(info.welcomeUrl || '').trim()
       if (directUrl && /^https?:\/\//i.test(directUrl)) {
-        return { fileID: '', url: directUrl }
+        return { fileID: '', url: directUrl, type: 'video' }
       }
-      const candidates = buildCandidates(info)
-      if (!candidates.length) return null
-      return new Promise((resolve) => {
-        if (!wx.cloud || typeof wx.cloud.getTempFileURL !== 'function') {
-          resolve(null)
-          return
-        }
-        wx.cloud.getTempFileURL({
-          fileList: candidates,
-          success: (res) => {
-            const list = (res && res.fileList) || []
-            for (let i = 0; i < list.length; i++) {
-              const item = list[i] || {}
-              const url = item.tempFileURL
-              if (url && (item.status === 0 || item.status === undefined)) {
-                const fileID = item.fileID || candidates[i]
-                try {
-                  wx.setStorageSync(VIDEO_FILEID_KEY, fileID)
-                } catch (e) {
-                  /* 忽略存储失败 */
-                }
-                resolve({ fileID, url })
-                return
-              }
-            }
-            resolve(null)
-          },
-          fail: () => resolve(null)
-        })
+      return resolveFirstCandidate(buildCandidates(info)).then((found) => {
+        if (!found) return null
+        writeStorage(videoFileIdKey(), found.fileID)
+        return { fileID: found.fileID, url: found.url, type: 'video' }
       })
     })
     .catch(() => null)
 }
 
-/** 把下载后的临时文件保存到本地持久路径（USER_DATA_PATH/welcome.mp4） */
-function saveToLocal(tempFilePath) {
+/** 解析 cover（图片或视频）的云端临时地址 */
+function resolveCoverRemote() {
+  return getBackupInfo()
+    .then((info) => {
+      const directUrl = info && String(info.coverUrl || '').trim()
+      if (directUrl && /^https?:\/\//i.test(directUrl)) {
+        const type = String((info && info.coverType) || '') === 'video' || isVideoExt(extOf(directUrl)) ? 'video' : 'image'
+        return { fileID: '', url: directUrl, type }
+      }
+      return resolveFirstCandidate(buildCoverCandidates(info)).then((found) => {
+        if (!found) return null
+        let type = String((info && info.coverType) || '').trim()
+        if (type !== 'video' && type !== 'image') {
+          const cloudPath = String((info && info.coverCloudPath) || '')
+          const ext = extOf(found.fileID) || extOf(cloudPath) || extOf(found.url)
+          type = isVideoExt(ext) ? 'video' : 'image'
+        }
+        return { fileID: found.fileID, url: found.url, type }
+      })
+    })
+    .catch(() => null)
+}
+
+/** 把临时文件保存到指定本地文件名（覆盖保存） */
+function saveTempToLocal(tempFilePath, targetName) {
   return new Promise((resolve) => {
-    const target = localPath()
-    if (!target || !tempFilePath) {
+    const base = userBase()
+    if (!base || !tempFilePath || !targetName) {
       resolve('')
       return
     }
+    const target = base + '/' + targetName
     try {
       const fs = wx.getFileSystemManager()
       if (!fs) {
@@ -176,8 +321,14 @@ function saveToLocal(tempFilePath) {
   })
 }
 
-/** 后台下载 welcome.mp4 并保存到本地（下次启动直接播放） */
-function downloadToLocal(fileID) {
+/** 把下载后的临时文件保存到本地持久路径（USER_DATA_PATH/welcome.mp4） */
+function saveToLocal(tempFilePath) {
+  const base = userBase()
+  const name = base ? 'welcome_' + citySlug() + '.mp4' : WELCOME_LOCAL_NAME
+  return saveTempToLocal(tempFilePath, name)
+}
+
+function downloadCloudFile(fileID) {
   return new Promise((resolve) => {
     if (!fileID || !wx.cloud || typeof wx.cloud.downloadFile !== 'function') {
       resolve('')
@@ -187,19 +338,14 @@ function downloadToLocal(fileID) {
       fileID,
       success: (res) => {
         const temp = res && (res.tempFilePath || res.tempFileURL)
-        if (!temp) {
-          resolve('')
-          return
-        }
-        saveToLocal(temp).then(resolve)
+        resolve(temp || '')
       },
       fail: () => resolve('')
     })
   })
 }
 
-/** 直接 URL 下载 welcome.mp4 并保存到本地 */
-function downloadUrlToLocal(url) {
+function downloadHttpFile(url) {
   return new Promise((resolve) => {
     if (!url || typeof wx.downloadFile !== 'function') {
       resolve('')
@@ -212,11 +358,136 @@ function downloadUrlToLocal(url) {
           resolve('')
           return
         }
-        saveToLocal(res.tempFilePath).then(resolve)
+        resolve(res.tempFilePath)
       },
       fail: () => resolve('')
     })
   })
+}
+
+/** 后台下载 welcome.mp4 并保存到本地（下次启动直接播放） */
+function downloadToLocal(fileID) {
+  return downloadCloudFile(fileID).then((temp) => (temp ? saveToLocal(temp) : ''))
+}
+
+/** 直接 URL 下载 welcome.mp4 并保存到本地 */
+function downloadUrlToLocal(url) {
+  return downloadHttpFile(url).then((temp) => (temp ? saveToLocal(temp) : ''))
+}
+
+/** 后台缓存媒体到本地：kind = 'welcome' | 'cover' */
+function cacheMedia(kind, media) {
+  if (!media || !media.url || media.local || media.substituted) return Promise.resolve('')
+  const fileID = media.fileID || ''
+  const url = media.url
+  const fetchTemp = fileID ? downloadCloudFile(fileID) : downloadHttpFile(url)
+  return fetchTemp.then(async (temp) => {
+    if (!temp) return ''
+    if (kind === 'cover') {
+      const ext = extOf(fileID) || extOf(media.cloudPath) || extOf(url) || (media.type === 'video' ? 'mp4' : 'jpg')
+      const saved = await saveTempToLocal(temp, 'cover_' + citySlug() + '.' + ext)
+      if (saved) {
+        writeStorage(coverMetaKey(), { type: media.type || (isVideoExt(ext) ? 'video' : 'image'), ext, fileID })
+      }
+      return saved
+    }
+    const saved = await saveToLocal(temp)
+    if (saved && fileID) writeStorage(videoFileIdKey(), fileID)
+    return saved
+  })
+}
+
+/** 启动时解析 cover / welcome：优先本地缓存，其次云端，并处理互相替代 */
+function resolveStartupMedia() {
+  const localCoverMeta = coverMeta()
+  const localCoverPath = coverLocalPath(localCoverMeta)
+  const coverLocal =
+    localCoverMeta && localCoverPath && fileExists(localCoverPath)
+      ? {
+          type: localCoverMeta.type || (isVideoExt(localCoverMeta.ext) ? 'video' : 'image'),
+          fileID: localCoverMeta.fileID || '',
+          url: localCoverPath,
+          local: true
+        }
+      : null
+  const welcomeLocalPath = localPath()
+  const welcomeLocal = fileExists(welcomeLocalPath)
+    ? {
+        type: 'video',
+        fileID: readStorage(videoFileIdKey(), ''),
+        url: welcomeLocalPath,
+        local: true
+      }
+    : null
+
+  return Promise.all([
+    coverLocal ? Promise.resolve(coverLocal) : resolveCoverRemote(),
+    welcomeLocal ? Promise.resolve(welcomeLocal) : resolveRemoteVideo()
+  ])
+    .then(([coverRemote, welcomeRemote]) => {
+      let cover = coverLocal || coverRemote || null
+      let welcome = welcomeLocal || welcomeRemote || null
+      // cover 视频与 welcome 视频缺一时用另一个替代
+      if (!cover && welcome) cover = Object.assign({}, welcome, { substituted: true })
+      if (!welcome && cover && cover.type === 'video') {
+        welcome = Object.assign({}, cover, { substituted: true })
+      }
+      return { cover: cover || null, welcome: welcome || null }
+    })
+    .catch(() => ({ cover: coverLocal || null, welcome: welcomeLocal || null }))
+}
+
+/** 解析欢迎页底部轮播 logo 的临时访问地址（按上传顺序） */
+function resolveLogos() {
+  return getBackupInfo()
+    .then(async (info) => {
+      if (!info) return []
+      const ids = []
+      const add = (id) => {
+        const s = String(id || '').trim()
+        if (s && ids.indexOf(s) < 0) ids.push(s)
+      }
+      if (Array.isArray(info.logoFileIDs)) info.logoFileIDs.forEach(add)
+      const root =
+        info.root || filePrefixFromFileID(info.godFileID) || filePrefixFromFileID(info.hotFileID)
+      if (root && Array.isArray(info.logoCloudPaths)) {
+        info.logoCloudPaths.forEach((p) => {
+          const s = String(p || '').replace(/^\/+/, '')
+          if (s) add(root + s)
+        })
+      }
+      if (!ids.length) return []
+      if (!wx.cloud || typeof wx.cloud.getTempFileURL !== 'function') return []
+      // 云存储 getTempFileURL 单次最多 50 个，按 50 分批换取，支持 logo 数量不受 9 张限制
+      const chunks = []
+      for (let i = 0; i < ids.length; i += 50) chunks.push(ids.slice(i, i + 50))
+      const urlMap = {}
+      for (let c = 0; c < chunks.length; c++) {
+        await new Promise((resolve) => {
+          wx.cloud.getTempFileURL({
+            fileList: chunks[c],
+            success: (res) => {
+              const list = (res && res.fileList) || []
+              list.forEach((item) => {
+                const f = item || {}
+                const url = f.tempFileURL
+                if (url && (f.status === 0 || f.status === undefined) && f.fileID) {
+                  urlMap[f.fileID] = url
+                }
+              })
+              resolve()
+            },
+            fail: () => resolve()
+          })
+        })
+      }
+      const urls = []
+      ids.forEach((id) => {
+        if (urlMap[id]) urls.push(urlMap[id])
+      })
+      return urls
+    })
+    .catch(() => [])
 }
 
 function removeLocal() {
@@ -231,19 +502,41 @@ function removeLocal() {
 }
 
 function clearCachedFileID() {
+  removeStorage(videoFileIdKey())
+}
+
+function removeCoverLocal() {
+  const target = coverLocalPath()
+  if (!target) return
   try {
-    wx.removeStorageSync(VIDEO_FILEID_KEY)
+    const fs = wx.getFileSystemManager()
+    if (fs && typeof fs.unlinkSync === 'function') fs.unlinkSync(target)
   } catch (e) {
-    /* 忽略存储失败 */
+    /* 文件不存在 / 删除失败忽略 */
   }
+}
+
+function clearCoverCache() {
+  removeStorage(coverMetaKey())
 }
 
 module.exports = {
   localPath,
   hasLocal: () => fileExists(localPath()),
+  coverLocalPath,
+  hasCoverLocal: () => {
+    const m = coverMeta()
+    return !!(m && fileExists(coverLocalPath(m)))
+  },
   resolveRemoteVideo,
+  resolveCoverRemote,
+  resolveStartupMedia,
+  resolveLogos,
+  cacheMedia,
   downloadToLocal,
   downloadUrlToLocal,
   removeLocal,
-  clearCachedFileID
+  clearCachedFileID,
+  removeCoverLocal,
+  clearCoverCache
 }

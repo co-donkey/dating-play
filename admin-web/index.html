@@ -46,7 +46,7 @@
     .login-card p { margin: 0 0 24px; color: var(--muted); font-size: 14px; }
     .field { margin-bottom: 16px; }
     .field label { display: block; margin-bottom: 8px; font-size: 13px; color: var(--muted); }
-    .field input, .field textarea, .toolbar input {
+    .field input, .field textarea, .toolbar input, .toolbar select {
       width: 100%;
       border: 1px solid var(--line);
       border-radius: 10px;
@@ -54,7 +54,7 @@
       outline: none;
       background: #fff;
     }
-    .field input:focus, .field textarea:focus, .toolbar input:focus {
+    .field input:focus, .field textarea:focus, .toolbar input:focus, .toolbar select:focus {
       border-color: var(--brand);
       box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
     }
@@ -104,6 +104,7 @@
       margin-bottom: 16px;
     }
     .toolbar input { max-width: 320px; }
+    .toolbar select { max-width: 180px; }
     .toolbar .spacer { flex: 1; }
     table { width: 100%; border-collapse: collapse; font-size: 13px; }
     th, td {
@@ -193,6 +194,7 @@
 
     <div class="card">
       <div class="toolbar">
+        <select id="city" onchange="onCityChange()" title="操作城市"></select>
         <input id="keyword" placeholder="搜索当前分类数据" oninput="reload()" />
         <span class="status" id="status"></span>
         <div class="spacer"></div>
@@ -230,6 +232,7 @@
   <script>
     const ENV = 'cloud1-d4g179qdffd9382ac'
     const TOKEN_KEY = 'admin_web_token'
+    const CITY_KEY = 'admin_web_city'
     const TABS = [
       { key: 'buddy', label: '搭子数据', cols: ['name', 'id', 'meetAtText', 'address', 'locId'] },
       { key: 'free', label: '球场数据', cols: ['name', 'id', 'venueCode', 'address', 'createdAtText'] },
@@ -242,6 +245,8 @@
 
     let app = null
     let token = localStorage.getItem(TOKEN_KEY) || ''
+    let cities = []
+    let currentCity = localStorage.getItem(CITY_KEY) || ''
     let current = TABS[0].key
     let page = 1
     let pageSize = 50
@@ -287,6 +292,9 @@
 
     async function callAction(data) {
       if (data.action !== 'login') data.token = token
+      if (data.action !== 'login' && data.action !== 'check' && data.action !== 'cities' && data.city === undefined && currentCity) {
+        data.city = currentCity
+      }
       let res
       try {
         if (typeof app.callFunction === 'function') {
@@ -311,11 +319,29 @@
         const res = await callAction({ action: 'login', password: pwd })
         token = res.token
         localStorage.setItem(TOKEN_KEY, token)
+        applyCities(res.cities)
         showApp()
         reload()
       } catch (e) {
         toast(e.message || '登录失败')
       }
+    }
+
+    function applyCities(list) {
+      cities = Array.isArray(list) ? list.filter(Boolean) : []
+      const sel = document.getElementById('city')
+      sel.innerHTML = cities.map((c) => '<option value="' + html(c) + '">' + html(c) + '</option>').join('')
+      if (cities.length && cities.indexOf(currentCity) < 0) currentCity = cities[0]
+      if (!cities.length) currentCity = ''
+      sel.value = currentCity
+      sel.style.display = cities.length ? '' : 'none'
+    }
+
+    function onCityChange() {
+      currentCity = document.getElementById('city').value || ''
+      if (currentCity) localStorage.setItem(CITY_KEY, currentCity)
+      page = 1
+      reload()
     }
 
     function doLogout() {
@@ -326,7 +352,8 @@
     }
 
     async function verify() {
-      await callAction({ action: 'check' })
+      const res = await callAction({ action: 'check' })
+      applyCities(res.cities)
       showApp()
       reload()
     }

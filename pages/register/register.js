@@ -306,6 +306,10 @@ Page({
     }
     if (!Array.isArray(list)) list = []
     const idx = list.findIndex((u) => u && u.nickname === nickname)
+    // 保留首次注册时间：已有用户沿用原 createdAt，新注册写入当前时间
+    if (!profile.createdAt) {
+      profile.createdAt = (idx >= 0 && list[idx] && list[idx].createdAt) || Date.now()
+    }
     if (this.data.rememberMe) {
       // 记住我：加入 / 更新本机用户列表，欢迎页可切换用户
       if (idx >= 0) list[idx] = profile

@@ -8,31 +8,99 @@
  */
 const { metersBetween } = require('../utils/geo')
 
-const CITY = {
-  name: '北京',
-  latitude: 39.9042,
-  longitude: 116.4074
+/**
+ * 城市索引表（data/city.json）：83 个城市，code 为三位数序号（001~083），
+ * 城市相关云端集合名 = 原集合名 + code，如 fit001 / paidTables001。
+ */
+const CITY_INDEX = require('./city.json')
+
+const DEFAULT_CITY_NAME = '北京'
+const DEFAULT_CITY_CODE = '001'
+
+function padCode(v) {
+  const s = String(v == null ? '' : v).trim()
+  if (/^\d{1,3}$/.test(s)) return ('000' + s).slice(-3)
+  return ''
 }
 
-/**
- * 城市中心点：用于判断“同城”（小程序无逆地理编码，按最近城市中心匹配）
- * 条目未写 city 字段时，默认归属 CITY.name
- */
-const CITIES = [
-  { name: '成都', latitude: 30.6572, longitude: 104.0658 },
-  { name: '德阳', latitude: 31.1289, longitude: 104.3979 },
-  { name: '绵阳', latitude: 31.4675, longitude: 104.6796 },
-  { name: '眉山', latitude: 30.0483, longitude: 103.8318 },
-  { name: '乐山', latitude: 29.5521, longitude: 103.7656 },
-  { name: '资阳', latitude: 30.1289, longitude: 104.6278 },
-  { name: '遂宁', latitude: 30.5328, longitude: 105.5929 },
-  { name: '内江', latitude: 29.5802, longitude: 105.0584 },
-  { name: '重庆', latitude: 29.563, longitude: 106.5516 },
-  { name: '北京', latitude: 39.9042, longitude: 116.4074 }
-]
+/** 城市中心点：用于判断“同城”（按最近城市中心匹配） */
+const CITIES = CITY_INDEX.map((c) => ({
+  code: padCode(c.code) || '000',
+  name: String(c.name || '').trim(),
+  latitude: Number(c.latitude),
+  longitude: Number(c.longitude)
+})).filter((c) => c.name && isFinite(c.latitude) && isFinite(c.longitude))
+
+const CITY = Object.assign(
+  { code: DEFAULT_CITY_CODE, name: DEFAULT_CITY_NAME, latitude: 39.9042, longitude: 116.4074 },
+  CITIES.find((c) => c.name === DEFAULT_CITY_NAME) || {}
+)
+
+/** 城市名称列表（与 CITIES 同步，云端 city.json 下载后原地更新） */
+const CITY_NAMES = CITIES.map((c) => c.name)
+
+/** 按城市名取三位序号；未知城市回退默认城市（北京 001） */
+function cityCode(name) {
+  const key = String(name == null ? '' : name).trim() || DEFAULT_CITY_NAME
+  const hit = CITIES.find((c) => c.name === key)
+  return hit && hit.code ? hit.code : DEFAULT_CITY_CODE
+}
+
+/** 城市相关云端集合名：base + 三位城市序号，如 fit + 001 → fit001 */
+function cityTable(base, city) {
+  return String(base || '') + cityCode(city)
+}
+
+/** 按序号查城市对象 */
+function cityByCode(code) {
+  const want = padCode(code)
+  if (!want) return null
+  return CITIES.find((c) => c.code === want) || null
+}
 
 /** 距最近城市中心超过该距离，视为未识别城市 */
 const CITY_RADIUS = 80000
+
+/** 用云端城市列表替换内置列表（保证默认城市北京仍在列表中，code 缺省按顺序 001 起补） */
+function setCities(list) {
+  if (!Array.isArray(list) || !list.length) return
+  const normalized = []
+  const usedCodes = {}
+  list.forEach((item, idx) => {
+    if (!item) return
+    const name = String(item.name || '').trim()
+    const lat = Number(item.latitude)
+    const lng = Number(item.longitude)
+    if (!name || !isFinite(lat) || !isFinite(lng)) return
+    if (lat < 3 || lat > 60 || lng < 70 || lng > 140) return
+    if (normalized.some((c) => c.name === name)) return
+    let code = padCode(item.code)
+    if (!code || usedCodes[code]) code = padCode(normalized.length + 1)
+    usedCodes[code] = true
+    normalized.push({ code, name, latitude: lat, longitude: lng })
+  })
+  if (!normalized.length) return
+  if (!normalized.some((c) => c.name === CITY.name)) {
+    let code = CITY.code || DEFAULT_CITY_CODE
+    if (usedCodes[code]) {
+      let n = normalized.length + 1
+      while (usedCodes[padCode(n)]) n++
+      code = padCode(n)
+    }
+    normalized.push({ code, name: CITY.name, latitude: CITY.latitude, longitude: CITY.longitude })
+  }
+  // 不使用展开运算符，避免小程序 SWC 编译生成缺失的 @swc/runtime 辅助模块
+  CITIES.length = 0
+  for (let i = 0; i < normalized.length; i++) CITIES.push(normalized[i])
+  CITY_NAMES.length = 0
+  for (let i = 0; i < CITIES.length; i++) CITY_NAMES.push(CITIES[i].name)
+  const base = CITIES.find((c) => c.name === CITY.name)
+  if (base) {
+    CITY.latitude = base.latitude
+    CITY.longitude = base.longitude
+    CITY.code = base.code
+  }
+}
 
 /** 按坐标匹配最近的城市，未命中返回 null */
 function matchCity(point) {
@@ -422,6 +490,12 @@ const VENUES = [
 module.exports = {
   CITY,
   CITIES,
+  CITY_NAMES,
+  CITY_INDEX,
+  cityCode,
+  cityTable,
+  cityByCode,
+  setCities,
   matchCity,
   VENUES,
   TABS: [

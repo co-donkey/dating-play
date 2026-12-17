@@ -2,23 +2,26 @@
  * 微信云开发数据层：把本地搭子信息 / 留言 / 上传的音视频等保存到远端微信云服务器
  *
  * 云数据库集合（数据表）：
+ *   城市相关表一律按 data/city.json 的三位城市序号分表：集合名 = 基础表名 + 城市序号，
+ *   如 freeTables + 北京(001) → freeTables001、messages + 上海(002) → messages002。
  *   freeTables     —— 免费球场（free）运行时新增记录（场地条件压缩为 12 位 venueCode）
- *   training_records —— 运动场馆（training）运行时新增记录（同上）
+ *   training_records / paidTables —— 运动场馆（training）运行时新增记录（同上）
  *   buddy_records    —— 搭子（buddy）运行时新增记录
  *   messages         —— 搭子留言（_id = 留言 id）
  *   venue_supplements —— 用户在详情页提交的场馆描述 / 音视频补充表单（status = pending / approved / rejected）
  *   venue_details     —— 管理员审核后写入的正式场馆描述 / 音视频覆盖（_id = 场馆 id）
- *   sync_flags       —— 多客户端同步标志：doc 'db' = { rev: 自增版本号, at: 最近更改时间 }
+ *   sync_flags       —— 全局表，多客户端同步标志：doc 'db' = { rev: 自增版本号, at: 最近更改时间 }
  *                        （权限需设为「所有用户可读写」，仅存一个数字，多端据此感知云端有更改）
- *   admin_config     —— 后端管理员配置：
+ *   admin_config     —— 全局表，后端管理员配置：
  *                        doc 'password' = { value: '123' }（管理员密码，缺省 123）
  *                        doc 'openids'  = { list: [...] }（已登录过云端的管理员 openid）
+ *   user             —— 全局表，用户账号 / 登录文档（doc 上带 city 字段）
  * 云存储：头像 / 语音 / 视频 / 照片等媒体文件（fileID 可直接用于 image / video / audio 组件）
  *
- * 集合权限（云开发控制台手动设置）：
- *   freeTables / paidTables / buddy_records / messages：「所有用户可读，仅创建者可写」
+ * 集合权限（云开发控制台手动设置，每个城市分表都要配置）：
+ *   freeTables<code> / paidTables<code> / buddy_records<code> / messages<code>：「所有用户可读，仅创建者可写」
  *   —— 本人可读写 / 标记无效自己的记录，别人的记录只能读；admin_config 仅由云函数（服务端）读写。
- *   venue_supplements / venue_details：「所有用户可读写」（提交补充 / 跨端同步审核结果）。
+ *   venue_supplements<code> / venue_details<code>：「所有用户可读写」（提交补充 / 跨端同步审核结果）。
  *
  * 无效数据（历史数据）策略：
  *   普通用户的删除 / 不找了 / 数据过期 → 云端只打 isHistory 标记（保留数据，不硬删除）；
@@ -37,9 +40,19 @@
 /** 云开发环境 ID：在「云开发控制台 - 设置 - 环境设置」查看，替换成自己的环境 ID */
 const CLOUD_ENV = 'cloud1-d4g179qdffd9382ac'
 
+/** 当前使用者所在城市（启动定位后写入 start_city），所有云端读写默认按它归属 */
+function currentCityName() {
+  try {
+    return String(wx.getStorageSync('start_city') || '').trim() || '北京'
+  } catch (e) {
+    return '北京'
+  }
+}
+
 /** 表格模块：云端合并直接写表 storage 后调用 invalidateCache() 失效 allVenues 缓存 */
 const tableMod = require('./table')
 const { encodeVenueCode, decodeVenueCode, venueCodeFields } = tableMod
+const { cityTable } = require('../data/venues')
 /** 场馆描述 / 音视频补充数据（正式覆盖 + 待审核表单） */
 const venueInfo = require('./venueInfo')
 
@@ -79,9 +92,9 @@ function recordCategory(row) {
   return m ? m[1] : 'buddy'
 }
 
-/** 分类对应的云端集合 */
-function recordCollection(category) {
-  return RECORD_COLLECTIONS[category] || COL_BUDDY
+/** 分类对应的云端集合（按城市序号分表：freeTables001 / paidTables001 / buddy_records001） */
+function recordCollection(category, city) {
+  return cityTable(RECORD_COLLECTIONS[category] || COL_BUDDY, city || currentCityName())
 }
 
 /** 留言本地缓存 key（与 pages/index/index.js 的 MSG_KEY 一致） */
@@ -95,8 +108,8 @@ const PENDING_INVALIDS = 'cloud_pending_invalids'
 const PENDING_MSG_INVALIDS = 'cloud_pending_msg_invalids'
 /** 地址已按最近 POI 回填过的云端记录（避免每次同步重复逆地理编码） */
 const ADDR_BACKFILL_KEY = 'cloud_addr_backfilled'
-/** 腾讯位置服务 Key（逆地理编码补全省略地址用） */
-const LBS_KEY = 'TJXBZ-ST6L4-KYMUE-FFHEL-KDIXS-KWFSD'
+/** 腾讯位置服务 Key（逆地理编码补全省略地址用，统一在 utils/lbsConfig.js 配置） */
+const { LBS_KEY } = require('./lbsConfig')
 
 /**
  * 数据库更改标志位（dirty flag）：
@@ -108,6 +121,8 @@ const DIRTY_KEY = 'cloud_db_dirty'
 const LAST_REV_KEY = 'cloud_last_rev'
 /** 首次同步标志：默认 1 = 需要全量同步云端并缓存；成功后写 0 */
 const FIRST_SYNC_KEY = 'cloud_first_sync'
+/** 上次全量同步所在城市：切换城市后需重新全量拉取该城市的分表 */
+const LAST_CITY_KEY = 'cloud_sync_city'
 /** 单次增量变化 id 上限：超过则回退全量同步，避免 sync_flags 文档过大 / 拉取并发过高 */
 const SYNC_CHANGE_LIMIT = 120
 /** 本地标脏后延迟合并推送的等待时间（同一波保存只产生一次云端写入） */
@@ -430,11 +445,18 @@ function db() {
   return wx.cloud.database()
 }
 
+/** 是否为小程序本地文件路径（用户目录 / 临时目录，虽以 http(s):// 开头但不是网络地址） */
+function isLocalFilePath(path) {
+  return /^(wxfile:\/\/|https?:\/\/(usr|tmp)\/)/i.test(String(path || ''))
+}
+
 /** 单个媒体文件上传到云存储，返回 fileID（失败返回原路径）。
  * 上传前先查本地缓存（本地路径 → fileID），同一文件不重复上传 */
 function uploadMedia(path) {
   return new Promise((resolve) => {
-    if (!path || /^cloud:\/\//.test(path) || /^http/.test(path) || !ready()) {
+    const p = String(path || '')
+    // cloud:// 已是云存储；真正的网络地址无需上传；本地路径（wxfile:// / http://usr / http://tmp）必须上传
+    if (!p || /^cloud:\/\//.test(p) || (!isLocalFilePath(p) && /^https?:\/\//.test(p)) || !ready()) {
       resolve(path)
       return
     }
@@ -490,7 +512,8 @@ async function pushSupplement(s) {
   if (!ready() || !s || !s.id) return false
   try {
     const data = await uploadVenueInfoMedia(s)
-    await db().collection(COL_VENUE_SUPPLEMENTS).doc(s.id).set({ data })
+    data.city = String(s.city || '').trim() || currentCityName()
+    await db().collection(cityTable(COL_VENUE_SUPPLEMENTS, data.city)).doc(s.id).set({ data })
     return true
   } catch (e) {
     return false
@@ -505,7 +528,8 @@ async function pushVenueDetail(id) {
   try {
     const data = await uploadVenueInfoMedia(d)
     data.venueId = id
-    await db().collection(COL_VENUE_DETAILS).doc(id).set({ data })
+    data.city = String(d.city || '').trim() || currentCityName()
+    await db().collection(cityTable(COL_VENUE_DETAILS, data.city)).doc(id).set({ data })
     return true
   } catch (e) {
     return false
@@ -516,12 +540,31 @@ async function pushVenueDetail(id) {
 /** 拉取云端场馆补充表单 / 正式覆盖，失败返回 null（不能当作云端为空） */
 async function pullVenueInfo() {
   if (!ready()) return null
+  const city = currentCityName()
   const [supplements, details] = await Promise.all([
-    pullAll(COL_VENUE_SUPPLEMENTS),
-    pullAll(COL_VENUE_DETAILS)
+    pullAll(cityTable(COL_VENUE_SUPPLEMENTS, city)),
+    pullAll(cityTable(COL_VENUE_DETAILS, city))
   ])
   if (!supplements || !details) return null
   return { supplements, details }
+}
+
+/** 管理员审核删除：把该条待审核数据从云端集合与本地待审核文件中彻底删除
+ * （未通过审核的数据不会进入客户端同步的正式数据表，其他客户端本就没有该条数据，无需通知其他客户端） */
+async function deleteSupplement(id) {
+  if (!id) return { ok: false }
+  let cloudOk = false
+  if (ready()) {
+    try {
+      await db().collection(cityTable(COL_VENUE_SUPPLEMENTS, currentCityName())).doc(id).remove()
+      cloudOk = true
+    } catch (e) {
+      // 文档本就不存在也视为删除成功
+      if (isDocNotFound(e)) cloudOk = true
+    }
+  }
+  venueInfo.removeSupplement(id)
+  return { ok: cloudOk }
 }
 
 /** 场馆补充数据推送失败：回退同步标记，下次重试 */
@@ -538,6 +581,7 @@ async function pushRecord(row) {
   if (!ready() || !row || !row.id) return false
   try {
     const data = await uploadRowMedia(row)
+    data.city = String(row.city || '').trim() || currentCityName()
     if (row.category !== 'buddy') {
       const code = encodeVenueCode(row)
       data.venueCode = code
@@ -554,7 +598,7 @@ async function pushRecord(row) {
       })
     }
     data.cloudSynced = true
-    const col = recordCollection(recordCategory(row))
+    const col = recordCollection(recordCategory(row), data.city)
     await db().collection(col).doc(row.id).set({ data })
     // 同步过程内部不再 markDirty / 抬远端 rev（避免同步自身触发下一轮同步形成循环）；
     // 其他端的通知由 syncAll 成功后统一 bump 一次
@@ -613,11 +657,12 @@ async function pullAll(collectionName) {
  * 三张记录表分别拉取。 */
 async function pullRecords() {
   if (!ready()) return null
-  const cols = [COL_FREE, COL_TRAINING, COL_BUDDY]
+  const city = currentCityName()
+  const cols = [cityTable(COL_FREE, city), cityTable(COL_TRAINING, city), cityTable(COL_BUDDY, city)]
   const categoryByCol = {}
-  categoryByCol[COL_FREE] = 'free'
-  categoryByCol[COL_TRAINING] = 'training'
-  categoryByCol[COL_BUDDY] = 'buddy'
+  categoryByCol[cols[0]] = 'free'
+  categoryByCol[cols[1]] = 'training'
+  categoryByCol[cols[2]] = 'buddy'
   const all = []
   const seen = {}
   const counts = {}
@@ -639,9 +684,9 @@ async function pullRecords() {
 }
 
 /** 标记云端记录无效（历史数据保留，不删除；创建者有写权限） */
-async function invalidateRecord(id, category) {
+async function invalidateRecord(id, category, city) {
   if (!ready() || !id) return false
-  const col = recordCollection(category || recordCategory({ id }))
+  const col = recordCollection(category || recordCategory({ id }), city)
   try {
     await db().collection(col).doc(id).update({ data: { isHistory: true, invalidAt: Date.now() } })
     // 同步过程内部不再 markDirty / 抬远端 rev（理由同 pushRecord）
@@ -653,9 +698,9 @@ async function invalidateRecord(id, category) {
 
 /** 检查云端单条记录是否有效：存在、未标记历史（isHistory）、未过期（expireAt）。
  * 返回 true = 有效（或无法判定，不阻断操作）；false = 云端已删除 / 标记历史 / 已过期 */
-async function checkRecordValid(id, category) {
+async function checkRecordValid(id, category, city) {
   if (!ready() || !id) return true
-  const col = recordCollection(category || recordCategory({ id }))
+  const col = recordCollection(category || recordCategory({ id }), city)
   try {
     const res = await db().collection(col).doc(id).get()
     const d = res && res.data
@@ -813,12 +858,14 @@ async function userLogin(profile, location) {
           data: {
             type: 'login',
             nickname: nick,
+            city: String(profile.city || '').trim() || currentCityName(),
             avatar: profile.avatar || '',
             gender: profile.gender || '',
             intro: profile.intro || '',
             guest: !!profile.guest,
             createdAt: loginAt,
             updatedAt: loginAt,
+            firstLoginAt: loginAt,
             lastLoginLatitude: loginLat,
             lastLoginLongitude: loginLng,
             lastLoginAt: loginAt,
@@ -838,6 +885,10 @@ async function userLogin(profile, location) {
       .update({
         data: {
           updatedAt: loginAt,
+          city: String(profile.city || '').trim() || currentCityName(),
+          firstLoginAt: exists && sessions.length
+            ? (Number(sessions[0] && sessions[0].loginAt) || loginAt)
+            : loginAt,
           lastIp: ip,
           lastLoginLatitude: loginLat,
           lastLoginLongitude: loginLng,
@@ -896,8 +947,9 @@ async function pushMsg(msg) {
   if (!ready() || !msg || !msg.id) return false
   try {
     const data = await uploadRowMedia(msg)
+    data.city = String(msg.city || '').trim() || currentCityName()
     data.cloudSynced = true
-    await db().collection('messages').doc(msg.id).set({ data })
+    await db().collection(cityTable('messages', data.city)).doc(msg.id).set({ data })
     // 同步过程内部不再 markDirty / 抬远端 rev（理由同 pushRecord）
     return true
   } catch (e) {
@@ -908,15 +960,15 @@ async function pushMsg(msg) {
 /** 拉取云端全部留言；失败返回 null（与记录一致，避免误判远端为空） */
 async function pullMsgs() {
   if (!ready()) return null
-  return pullAll('messages')
+  return pullAll(cityTable('messages', currentCityName()))
 }
 
 /** 标记云端留言无效（历史数据保留，不删除） */
-async function invalidateMsg(id) {
+async function invalidateMsg(id, city) {
   if (!ready() || !id) return false
   try {
     await db()
-      .collection('messages')
+      .collection(cityTable('messages', city || currentCityName()))
       .doc(id)
       .update({ data: { isHistory: true, invalidAt: Date.now() } })
     // 同步过程内部不再 markDirty / 抬远端 rev（理由同 pushRecord）
@@ -927,11 +979,11 @@ async function invalidateMsg(id) {
 }
 
 /** 按搭子记录 id 批量标记关联留言无效（仅创建者自己的留言有权限） */
-async function invalidateMsgsByBuddy(buddyId) {
+async function invalidateMsgsByBuddy(buddyId, city) {
   if (!ready() || !buddyId) return false
   try {
     await db()
-      .collection('messages')
+      .collection(cityTable('messages', city || currentCityName()))
       .where({ buddyId })
       .update({ data: { isHistory: true, invalidAt: Date.now() } })
     markDirty()
@@ -1025,7 +1077,7 @@ async function backfillRemoteAddresses(remote) {
         doc.address = address
         let updated = false
         try {
-          await db().collection(recordCollection(doc.category)).doc(doc.id).update({
+          await db().collection(recordCollection(doc.category, doc.city)).doc(doc.id).update({
             data: { address, updatedAt: Date.now() }
           })
           updated = true
@@ -1055,20 +1107,21 @@ async function backfillRemoteAddresses(remote) {
 
 /** 本地删除记录：加入待标记无效队列，下次同步时在云端打 isHistory 标记
  * 队列项带 category，确保本地行已删除后仍能定位到对应的云端集合；兼容旧版纯 id 队列项 */
-function markRecordInvalid(id, category) {
+function markRecordInvalid(id, category, city) {
   if (!id) return
   const cat = category || recordCategory({ id })
   const list = readStorage(PENDING_INVALIDS, []) || []
   const exists = list.some((x) => (typeof x === 'string' ? x : x && x.id) === id)
-  if (!exists) list.push({ id, category: cat })
+  if (!exists) list.push({ id, category: cat, city: city || currentCityName() })
   writeStorage(PENDING_INVALIDS, list)
   markDirty()
 }
 
-function markMsgInvalid(id) {
+function markMsgInvalid(id, city) {
   if (!id) return
   const list = readStorage(PENDING_MSG_INVALIDS, []) || []
-  if (list.indexOf(id) < 0) list.push(id)
+  const exists = list.some((x) => (typeof x === 'string' ? x : x && x.id) === id)
+  if (!exists) list.push({ id, city: city || currentCityName() })
   writeStorage(PENDING_MSG_INVALIDS, list)
   markDirty()
 }
@@ -1130,7 +1183,9 @@ async function waitForSync() {
 async function syncAll(options) {
   const out = emptySyncOut()
   if (!ready()) return out
-  const full = !!(options && options.forceFull) || firstSyncNeeded()
+  const syncCity = currentCityName()
+  const cityChanged = String(readStorage(LAST_CITY_KEY, '') || '') !== syncCity
+  const full = !!(options && options.forceFull) || firstSyncNeeded() || cityChanged
   if (!(await waitForSync())) return out
   if (_pushTimer) {
     clearTimeout(_pushTimer)
@@ -1184,6 +1239,7 @@ async function syncAll(options) {
     } else {
       const keptDirty = !clearDirtyIfUnchanged(startedAt)
       if (!keptDirty && full && out.fullyPulled === true) markFirstSyncDone()
+      if (full && out.fullyPulled === true) writeStorage(LAST_CITY_KEY, syncCity)
       _failStreak = 0
       _retryNotBefore = 0
     }
@@ -1334,7 +1390,8 @@ async function pushLocalChanges(out, hints) {
     for (const item of invIds) {
       const id = typeof item === 'string' ? item : item && item.id
       const cat = typeof item === 'string' ? recordCategory({ id }) : item && item.category
-      if (await invalidateRecord(id, cat)) {
+      const city = typeof item === 'string' ? '' : (item && item.city) || ''
+      if (await invalidateRecord(id, cat, city)) {
         out.invalidated++
         addChange(changes, 'removedRecords', { id, category: cat || '' })
       } else rest.push(item)
@@ -1344,11 +1401,13 @@ async function pushLocalChanges(out, hints) {
   const invMsgIds = readStorage(PENDING_MSG_INVALIDS, [])
   if (invMsgIds.length) {
     const restMsgs = []
-    for (const id of invMsgIds) {
-      if (await invalidateMsg(id)) {
+    for (const item of invMsgIds) {
+      const id = typeof item === 'string' ? item : item && item.id
+      const city = typeof item === 'string' ? '' : (item && item.city) || ''
+      if (await invalidateMsg(id, city)) {
         out.invalidated++
         addChange(changes, 'removedMessages', id)
-      } else restMsgs.push(id)
+      } else restMsgs.push(item)
     }
     writeStorage(PENDING_MSG_INVALIDS, restMsgs)
   }
@@ -1876,11 +1935,12 @@ function mergeRemoteVenueInfo(suppDocs, detailDocs, removedSupp, removedDetail, 
 /** 按 sync_flags.changes 拉取变化文档并更新本地 storage；任一关键 id 网络失败则不推进 rev，下轮重试 */
 async function applyRemoteChanges(changes, rev, out) {
   const tableRows = tableRowsSnapshot()
+  const city = currentCityName()
   const [records, msgs, supps, details] = await Promise.all([
     fetchRecordDocs(changes.records, tableRows),
-    fetchDocsByIds('messages', changes.messages),
-    fetchDocsByIds(COL_VENUE_SUPPLEMENTS, changes.supplements),
-    fetchDocsByIds(COL_VENUE_DETAILS, changes.details, (d, id) => Object.assign({}, d, { id }))
+    fetchDocsByIds(cityTable('messages', city), changes.messages),
+    fetchDocsByIds(cityTable(COL_VENUE_SUPPLEMENTS, city), changes.supplements),
+    fetchDocsByIds(cityTable(COL_VENUE_DETAILS, city), changes.details, (d, id) => Object.assign({}, d, { id }))
   ])
   if (records.failed || msgs.failed || supps.failed || details.failed) return false
 
@@ -1918,10 +1978,10 @@ async function applyRemoteChanges(changes, rev, out) {
 /* ---------------- 后端管理（仅 admin） ---------------- */
 
 /**
- * 管理员登录云端：校验密码（缺省 123），通过后把当前用户 openid
- * 记入 admin_config.openids 名单 —— 之后即可执行后端管理操作
+ * 管理员登录云端：校验密码（超级管理员缺省 123；普通管理员使用添加时设置的初始密码），
+ * 通过后把当前用户 openid 记入 admin_config.openids 名单 —— 之后即可执行后端管理操作
  */
-function adminLogin(password) {
+function adminLogin(password, name) {
   return new Promise((resolve) => {
     if (!ready()) {
       resolve({ ok: false, msg: '云开发未配置' })
@@ -1929,7 +1989,7 @@ function adminLogin(password) {
     }
     wx.cloud.callFunction({
       name: 'admin',
-      data: { action: 'login', password },
+      data: { action: 'login', password, name: name || '' },
       success: (res) => resolve(res.result || { ok: false }),
       fail: (e) => {
         const err = (e && (e.errMsg || e.message)) || '未知错误'
@@ -1939,9 +1999,20 @@ function adminLogin(password) {
   })
 }
 
-/** 修改云端管理员密码 */
+/** 修改云端管理员密码（超级管理员密码） */
 function adminSetPassword(password) {
   return callAdmin('setPassword', { password })
+}
+
+/** 超级管理员：添加普通管理员账号（名称 + 初始密码 + 授权城市列表）到云端 */
+function adminAddAccount(name, password, cities) {
+  const list = Array.isArray(cities) ? cities : [String(cities || '').trim()].filter(Boolean)
+  return callAdmin('addAdminAccount', { name, password, cities: list, city: list[0] || '' })
+}
+
+/** 超级管理员：标记删除普通管理员账号（云端同步） */
+function adminDeleteAccount(name) {
+  return callAdmin('deleteAdminAccount', { name: String(name || '').trim() })
 }
 
 /** 管理员把云端任意球场 / 场馆 / 搭子记录标记为历史数据（不删除）
@@ -1977,6 +2048,28 @@ function adminHistoryStats() {
   return callAdmin('historyStats', {})
 }
 
+/**
+ * 管理员每日统计报表：云端按用户数据逐日统计，追加写入 dating.log 并同步云端存储。
+ * 每日最多记录一次；多日未记录时自动补齐缺失日期。不触发本地标脏 / 全量同步。
+ */
+function dailyStatsReport() {
+  return new Promise((resolve) => {
+    if (!ready()) {
+      resolve({ ok: false, msg: '云开发未配置' })
+      return
+    }
+    wx.cloud.callFunction({
+      name: 'admin',
+      data: { action: 'dailyStatsReport', city: currentCityName() },
+      success: (res) => resolve((res && res.result) || { ok: false }),
+      fail: (e) => {
+        const err = (e && (e.errMsg || e.message)) || '未知错误'
+        resolve({ ok: false, msg: '云函数调用失败：' + err })
+      }
+    })
+  })
+}
+
 /** 管理员按分类一键删除历史数据：cat = free | training | buddy | message | all */
 function adminDeleteHistory(cat) {
   return callAdmin('deleteHistory', { cat })
@@ -1987,9 +2080,9 @@ function adminImportVenueRecords(records) {
   return callAdmin('importVenueRecords', { records })
 }
 
-/** 管理员一键备份：导出各数据表有效数据为 god.zip 并保存到云端，返回 fileID / cloudPath */
-function createBackup() {
-  return callAdmin('createBackup')
+/** 管理员数据备份：按所选分类导出 JSON 到云端 backup/，返回 fileID 与统计 */
+function exportDataBackup(payload) {
+  return callAdmin('exportDataBackup', payload)
 }
 
 /** 管理员登记上传到云端存储的 god.zip / hot.zip 文件信息（sync_flags/backup） */
@@ -2008,11 +2101,6 @@ function setBackupInfo(info) {
   })
 }
 
-/** 同 createBackup（god.zip 导出），保留独立动作名兼容旧调用 */
-function createGodBackup() {
-  return callAdmin('createGodBackup')
-}
-
 const ADMIN_DATA_ACTIONS = {
   updateVenueAddress: true,
   updateVenueRecord: true,
@@ -2020,6 +2108,7 @@ const ADMIN_DATA_ACTIONS = {
   markMsgInvalid: true,
   markMsgsInvalidByBuddy: true,
   markUserInvalidByNick: true,
+  deleteUserByNick: true,
   markExpired: true,
   deleteHistory: true,
   importVenueRecords: true
@@ -2033,7 +2122,7 @@ function callAdmin(action, data) {
     }
     wx.cloud.callFunction({
       name: 'admin',
-      data: Object.assign({ action }, data || {}),
+      data: Object.assign({ action, city: currentCityName() }, data || {}),
       success: (res) => {
         const result = res.result || { ok: false }
         // 管理端直接写云端：本地标脏并强制下一次全量拉回，兼容云函数未写 sync_flags 的情况
@@ -2079,6 +2168,35 @@ function userAccountId(nick) {
   return 'uacc-' + encodeURIComponent(String(nick || '').trim())
 }
 
+/** 管理员查看用户数据详情：按昵称拉取云端账号文档（联系方式等）与登录文档（登录次数等） */
+async function fetchUserDetail(nick) {
+  const n = String(nick || '').trim()
+  if (!ready() || !n) return { ok: false, account: null, login: null }
+  const out = { ok: true, account: null, login: null }
+  const city = currentCityName()
+  try {
+    const res = await db().collection('user').doc(userAccountId(n)).get()
+    const d = (res && res.data) || null
+    if (d && d.city && String(d.city).trim() !== city) {
+      return { ok: false, msg: '该用户不属于当前城市', account: null, login: null }
+    }
+    out.account = d
+  } catch (e) {
+    if (!isDocNotFound(e)) out.ok = false
+  }
+  try {
+    const res = await db().collection('user').doc(userSessionDocId(n)).get()
+    const d = (res && res.data) || null
+    if (d && d.city && String(d.city).trim() !== city) {
+      return { ok: false, msg: '该用户不属于当前城市', account: null, login: null }
+    }
+    out.login = d
+  } catch (e) {
+    if (!isDocNotFound(e)) out.ok = false
+  }
+  return out
+}
+
 /** 管理端新增 / 更新用户：以昵称为文档 id 写入 user 集合（type = 'account'） */
 async function pushUserAccount(profile) {
   if (!ready() || !profile || !profile.nickname) return false
@@ -2091,6 +2209,7 @@ async function pushUserAccount(profile) {
         data: {
           type: 'account',
           nickname: nick,
+          city: String(profile.city || '').trim() || currentCityName(),
           avatar: profile.avatar || '',
           gender: profile.gender || '',
           intro: profile.intro || '',
@@ -2118,12 +2237,17 @@ async function refreshUsers(localUsers) {
     return false
   }
   const base = Array.isArray(localUsers) ? localUsers.filter((u) => u && u.nickname) : []
+  const city = currentCityName()
+  const inCity = (d) => {
+    const c = String((d && d.city) || '').trim()
+    return c ? c === city : city === '北京'
+  }
   // 1) 本地有、云端没有的账号 → 补写云端
   try {
     const res = await db().collection('user').where({ type: 'account' }).limit(1000).get()
     const cloudMap = {}
     ;(res.data || []).forEach((d) => {
-      cloudMap[d.nickname] = d
+      if (inCity(d)) cloudMap[d.nickname] = d
     })
     for (const u of base) {
       const d = cloudMap[u.nickname]
@@ -2137,7 +2261,7 @@ async function refreshUsers(localUsers) {
     // 2) 以云端为准重建本地列表：云端非历史账号 + 本地与云端资料合并
     const merged = []
     ;(res.data || []).forEach((d) => {
-      if (d.isHistory === true) return
+      if (d.isHistory === true || !inCity(d)) return
       const local = base.find((u) => u.nickname === d.nickname) || {}
       merged.push({
         nickname: d.nickname,
@@ -2158,6 +2282,14 @@ async function refreshUsers(localUsers) {
 async function adminMarkUserInvalidByNick(nick) {
   if (!ready() || !nick) return { ok: false, msg: '云端不可用或缺少昵称' }
   const result = await callAdmin('markUserInvalidByNick', { nick: String(nick).trim() })
+  if (result.ok) markDirty()
+  return result
+}
+
+/** 管理端彻底删除用户（云端）：从 user 集合删除该用户文档，并删除该用户发布的记录与留言 */
+async function adminDeleteUserByNick(nick) {
+  if (!ready() || !nick) return { ok: false, msg: '云端不可用或缺少昵称' }
+  const result = await callAdmin('deleteUserByNick', { nick: String(nick).trim() })
   if (result.ok) markDirty()
   return result
 }
@@ -2195,7 +2327,7 @@ function callPoiSync(action, data) {
     }
     wx.cloud.callFunction({
       name: 'poiSync',
-      data: Object.assign({ action }, data || {}),
+      data: Object.assign({ action, city: currentCityName() }, data || {}),
       success: (res) => resolve(res.result || { ok: false }),
       fail: (e) => {
         const err = (e && (e.errMsg || e.message)) || '未知错误'
@@ -2205,28 +2337,33 @@ function callPoiSync(action, data) {
   })
 }
 
-/** 读取指定关键词集合的云端 POI（地图优先展示的数据源） */
-function listPois(collection) {
-  return callPoiSync('list', { collection })
+/** 读取指定关键词集合的云端 POI（地图优先展示的数据源，云函数按城市序号分表） */
+function listPois(collection, city) {
+  return callPoiSync('list', { collection, city: city || currentCityName() })
 }
 
 /** 比对本次登录位置/时间与云端更新时间地点戳，决定是否要联网搜索 */
-function checkPoiSync(collection, location) {
+function checkPoiSync(collection, location, city) {
   const loc = location || {}
   return callPoiSync('check', {
     collection,
+    city: city || currentCityName(),
     latitude: Number(loc.latitude) || 0,
     longitude: Number(loc.longitude) || 0
   })
 }
 
 /** 按 30 公里 / 3 个月规则批量同步腾讯 POI 到云端；自动分批，每批 100 条 */
-async function upsertPois(collection, records) {
+async function upsertPois(collection, records, city) {
   const list = Array.isArray(records) ? records : []
   if (!list.length) return { ok: false, msg: '没有可同步的数据' }
   const total = { ok: true, created: 0, updated: 0, skipped: 0, failed: 0, msg: '' }
   for (let i = 0; i < list.length; i += 100) {
-    const res = await callPoiSync('upsert', { collection, records: list.slice(i, i + 100) })
+    const res = await callPoiSync('upsert', {
+      collection,
+      city: city || currentCityName(),
+      records: list.slice(i, i + 100)
+    })
     if (!res || !res.ok) {
       total.ok = false
       total.msg = (res && res.msg) || '同步失败'
@@ -2252,6 +2389,8 @@ module.exports = {
   clearDirty,
   onSynced,
   pushRecord,
+  deleteSupplement,
+  fetchUserDetail,
   updateVenueAddress,
   updateVenueRecord,
   invalidateRecord,
@@ -2262,21 +2401,24 @@ module.exports = {
   markMsgInvalid,
   adminLogin,
   adminSetPassword,
+  adminAddAccount,
+  adminDeleteAccount,
   adminMarkVenueInvalid,
   adminMarkBuddyInvalid,
   adminMarkMsgsInvalidByBuddy,
   adminMarkMsgInvalid,
   adminMarkUserInvalidByNick,
+  adminDeleteUserByNick,
   markDeregister,
   pushUserAccount,
   refreshUsers,
   adminMarkExpired,
   adminHistoryStats,
+  dailyStatsReport,
   adminDeleteHistory,
   adminImportVenueRecords,
-  createBackup,
+  exportDataBackup,
   setBackupInfo,
-  createGodBackup,
   listPois,
   checkPoiSync,
   upsertPois,

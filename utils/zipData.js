@@ -23,6 +23,8 @@ const META_KEY = 'god_hot_zip_meta'
 const BUDDIES_KEY = 'hot_buddies'
 const ASSOC_KEY = 'hot_venue_assoc'
 const BACKUP_INFO_KEY = 'god_hot_backup_info'
+/** 已关闭的热场搭子种类（storage：string[]） */
+const HOT_DISABLED_KEY = 'hot_buddy_disabled'
 const BUDDY_TTL = 2 * 60 * 60 * 1000
 
 /** 场馆表配置：key=god.zip 中的表名 / hot=hot.zip 中对应的文件名 / sport=生成的搭子所属运动 */
@@ -92,7 +94,52 @@ let _ensurePromise = null
 let _buddies = null
 let _assoc = null
 let _rebuildPromise = null
+let _rebuildGen = 0
 const _updatedListeners = []
+
+/** 热场搭子种类列表（按 TABLES 中的运动种类去重） */
+function getHotBuddyTypes() {
+  const out = []
+  TABLES.forEach((t) => {
+    const name = String(t.sport || '').trim()
+    if (name && out.indexOf(name) < 0) out.push(name)
+  })
+  return out
+}
+
+/** 读取已关闭的热场搭子种类 */
+function getHotDisabled() {
+  const v = readStorage(HOT_DISABLED_KEY, [])
+  if (!Array.isArray(v)) return []
+  return v.map((s) => String(s || '').trim()).filter(Boolean)
+}
+
+/** 指定运动种类是否已关闭热场数据 */
+function isHotTypeDisabled(sport) {
+  const key = String(sport || '').trim().toLowerCase()
+  if (!key) return false
+  return getHotDisabled().some((s) => String(s || '').trim().toLowerCase() === key)
+}
+
+/**
+ * 设置关闭的热场搭子种类：写入 storage 并重建静态搭子缓存。
+ * 关闭的种类对应的 hotbuddy 不参与列表显示与数量统计。
+ */
+function setHotDisabled(list) {
+  const next = []
+  ;(Array.isArray(list) ? list : []).forEach((s) => {
+    const name = String(s || '').trim()
+    if (name && next.indexOf(name) < 0) next.push(name)
+  })
+  const prev = getHotDisabled()
+  if (prev.length === next.length && prev.every((s, i) => s === next[i])) return
+  writeStorage(HOT_DISABLED_KEY, next)
+  _buddies = null
+  _assoc = null
+  _memo = null
+  _rebuildPromise = null
+  rebuildBuddiesAsync(Date.now()).catch(() => {})
+}
 
 /** 让出主线程：把热搭子生成拆成多个小任务，避免启动 / 点击卡片进入时同步阻塞卡顿 */
 function yieldToMain() {
@@ -485,24 +532,57 @@ function cloudReady() {
   return !!(wx.cloud && typeof wx.cloud.downloadFile === 'function' && typeof wx.cloud.database === 'function')
 }
 
+/** 当前城市（用于按城市读取启动视频 / 封面 / 轮播 logo） */
+function currentCityName() {
+  try {
+    return String(wx.getStorageSync('start_city') || '').trim() || '北京'
+  } catch (e) {
+    return '北京'
+  }
+}
+
+/** 备份信息云函数结果缓存：同一城市在 TTL 内不重复请求 admin/getBackupInfo */
+const CLOUD_INFO_TTL = 60 * 1000
+let _cloudInfoCache = null // { city, at, info }
+let _cloudInfoPromise = null // { city, promise }
+
 /** 云函数读取备份信息：绕开 sync_flags 读权限 / 文档缺失，并探测手动上传的 god.zip / hot.zip */
-function fetchBackupInfoFromCloud() {
-  return new Promise((resolve) => {
+function fetchBackupInfoFromCloud(city) {
+  const cityName = city || currentCityName()
+  if (
+    _cloudInfoCache &&
+    _cloudInfoCache.city === cityName &&
+    Date.now() - _cloudInfoCache.at < CLOUD_INFO_TTL
+  ) {
+    return Promise.resolve(_cloudInfoCache.info)
+  }
+  if (_cloudInfoPromise && _cloudInfoPromise.city === cityName) {
+    return _cloudInfoPromise.promise
+  }
+  const promise = new Promise((resolve) => {
     if (!wx.cloud || typeof wx.cloud.callFunction !== 'function') {
       resolve(null)
       return
     }
     wx.cloud.callFunction({
       name: 'admin',
-      data: { action: 'getBackupInfo' },
+      data: { action: 'getBackupInfo', city: cityName },
       success: (res) => {
         const r = res && res.result
         console.log('[zipData] getBackupInfo 返回', r)
         if (r && r.ok && (r.godFileID || r.hotFileID || r.root)) {
           const info = {
+            _city: cityName,
             godFileID: r.godFileID || '',
             hotFileID: r.hotFileID || '',
-            root: r.root || ''
+            root: r.root || '',
+            welcomeFileID: r.welcomeFileID || '',
+            welcomeCloudPath: r.welcomeCloudPath || '',
+            coverFileID: r.coverFileID || '',
+            coverCloudPath: r.coverCloudPath || '',
+            coverType: r.coverType || '',
+            logoFileIDs: Array.isArray(r.logoFileIDs) ? r.logoFileIDs : [],
+            logoCloudPaths: Array.isArray(r.logoCloudPaths) ? r.logoCloudPaths : []
           }
           writeStorage(BACKUP_INFO_KEY, info)
           resolve(info)
@@ -515,7 +595,34 @@ function fetchBackupInfoFromCloud() {
         resolve(null)
       }
     })
+  }).then((info) => {
+    _cloudInfoCache = { city: cityName, at: Date.now(), info }
+    if (_cloudInfoPromise && _cloudInfoPromise.promise === promise) _cloudInfoPromise = null
+    return info
   })
+  _cloudInfoPromise = { city: cityName, promise }
+  return promise
+}
+
+/** 从备份信息中提取云存储根路径（root 优先，其次从 fileID 前缀推导） */
+function rootOfInfo(info) {
+  if (!info) return ''
+  const direct = String(info.root || '').trim()
+  if (direct) return direct.replace(/\/+$/, '')
+  return String(
+    filePrefixFromFileID(info.godFileID || info.hotFileID || info.welcomeFileID || info.coverFileID) || ''
+  ).replace(/\/+$/, '')
+}
+
+/** 读取云存储根路径：优先本地缓存，其次共享 readBackupInfo / getBackupInfo 的请求去重 */
+async function getCloudRoot() {
+  const cachedRoot = rootOfInfo(readStorage(BACKUP_INFO_KEY, null))
+  if (cachedRoot) return cachedRoot
+  const info = await readBackupInfo().catch(() => null)
+  const root = rootOfInfo(info)
+  if (root) return root
+  const remote = await fetchBackupInfoFromCloud(currentCityName()).catch(() => null)
+  return rootOfInfo(remote) || rootOfInfo(readStorage(BACKUP_INFO_KEY, null))
 }
 
 /** 读取管理员备份后写入 sync_flags/backup 的文件信息（含 godFileID / root / hotFileID） */
@@ -532,6 +639,7 @@ async function readBackupInfo() {
 }
 
 async function _readBackupInfo() {
+  const city = currentCityName()
   let info = null
   if (cloudReady()) {
     try {
@@ -545,16 +653,44 @@ async function _readBackupInfo() {
       /* 文档不存在或权限不足：走云函数 / 本地缓存 */
     }
   }
+  // 按城市覆盖启动视频 / 封面 / 轮播 logo
+  if (info && info.cities && info.cities[city]) {
+    const c = info.cities[city]
+    if (c.godFileID) {
+      info.godFileID = c.godFileID
+      info.godCloudPath = c.godCloudPath || ''
+    }
+    if (c.hotFileID) {
+      info.hotFileID = c.hotFileID
+      info.hotCloudPath = c.hotCloudPath || ''
+    }
+    if (c.welcomeFileID) {
+      info.welcomeFileID = c.welcomeFileID
+      info.welcomeCloudPath = c.welcomeCloudPath || ''
+    }
+    if (c.coverFileID) {
+      info.coverFileID = c.coverFileID
+      info.coverCloudPath = c.coverCloudPath || ''
+      info.coverType = c.coverType || ''
+    }
+    if (Array.isArray(c.logoFileIDs)) {
+      info.logoFileIDs = c.logoFileIDs
+      info.logoCloudPaths = Array.isArray(c.logoCloudPaths) ? c.logoCloudPaths : []
+    }
+  }
   // 云端文档缺失，或还没有 god / hot 的 fileID（例如 zip 是手动上传到云端存储的）→ 云函数探测
   if (!info || !info.godFileID || !info.hotFileID) {
-    const remote = await fetchBackupInfoFromCloud()
+    const remote = await fetchBackupInfoFromCloud(city)
     if (remote) info = Object.assign({}, info || {}, remote)
   }
   if (info && (info.godFileID || info.hotFileID || info.root)) {
+    info._city = city
     writeStorage(BACKUP_INFO_KEY, info)
     return info
   }
-  return readStorage(BACKUP_INFO_KEY, null)
+  const cached = readStorage(BACKUP_INFO_KEY, null)
+  if (cached && (!cached._city || cached._city === city)) return cached
+  return cached
 }
 
 function filePrefixFromFileID(fileID) {
@@ -562,6 +698,14 @@ function filePrefixFromFileID(fileID) {
   const start = s.indexOf('cloud://') === 0 ? 8 : 0
   const slash = s.indexOf('/', start)
   return slash > 0 ? s.slice(0, slash + 1) : ''
+}
+
+/** 合并本地缓存的备份信息（上传 cover / welcome / logo 后立即生效） */
+function mergeBackupInfo(patch) {
+  if (!patch || typeof patch !== 'object') return
+  _cloudInfoCache = null
+  const cur = readStorage(BACKUP_INFO_KEY, {}) || {}
+  writeStorage(BACKUP_INFO_KEY, Object.assign({}, cur, patch))
 }
 
 function buildFileCandidates(info, kind) {
@@ -581,6 +725,10 @@ function buildFileCandidates(info, kind) {
   if (root) {
     const cloudPath = info && (kind === 'god' ? info.godCloudPath : info.hotCloudPath)
     if (cloudPath) add(root + String(cloudPath).replace(/^\/+/, ''))
+    const name = kind === 'god' ? 'god.zip' : 'hot.zip'
+    const city = currentCityName()
+    const citySeg = city
+    add(root + 'backup/' + citySeg + '/' + name)
     const paths = kind === 'god' ? ['backup/god.zip', 'god.zip'] : ['backup/hot.zip', 'hot.zip']
     paths.forEach((p) => add(root + p))
   }
@@ -693,18 +841,34 @@ function rowKeysPreview(row) {
   return Object.keys(row).slice(0, 16).join(',')
 }
 
-function makeBuddyRow(cfg, row, idx, venueMap, base, now, venueByName) {
+/** hot 行序号（优先显式序号字段，其次按数组顺序 1-based） */
+function hotOrderOf(row, idx) {
+  const raw = row && typeof row === 'object'
+    ? pickField(row, ['序号', '序号 ', 'index', 'Index', 'no', 'No', 'num', 'seq', 'order'])
+    : ''
+  const n = Number(raw)
+  if (isFinite(n) && n > 0) return Math.floor(n)
+  return idx + 1
+}
+
+function makeBuddyRow(cfg, row, idx, venueMap, base, now, venueByName, forcedVenue) {
   if (!row || typeof row !== 'object') return null
-  // 场馆 id 优先取明确的场馆字段（hot 行自身可能也带 id 字段，不能先取 id）
-  let venueId = String(pickField(row, VENUE_ID_KEYS)).trim()
-  let venue = venueId ? venueMap[venueId] || venueMap[venueId.toLowerCase()] : null
-  // 场馆 id 未命中时按场馆名称匹配（精确 → 归一化）
-  const venueNameRaw = String(pickField(row, VENUE_NAME_KEYS) || '').trim()
-  if (!venue && venueByName && venueNameRaw) {
-    venue = venueByName[venueNameRaw] || venueByName['~' + normName(venueNameRaw)] || null
-    if (venue) venueId = venue.id
+  // 场馆匹配：优先使用按 hot 序号指定的场馆；未指定时沿用 id / 名称匹配
+  let venue = forcedVenue || null
+  let venueId = venue ? String(venue.id || '').trim() : ''
+  if (!venue) {
+    // 场馆 id 优先取明确的场馆字段（hot 行自身可能也带 id 字段，不能先取 id）
+    venueId = String(pickField(row, VENUE_ID_KEYS)).trim()
+    venue = venueId ? venueMap[venueId] || venueMap[venueId.toLowerCase()] : null
+    // 场馆 id 未命中时按场馆名称匹配（精确 → 归一化）
+    const venueNameRaw = String(pickField(row, VENUE_NAME_KEYS) || '').trim()
+    if (!venue && venueByName && venueNameRaw) {
+      venue = venueByName[venueNameRaw] || venueByName['~' + normName(venueNameRaw)] || null
+      if (venue) venueId = venue.id
+    }
   }
   if (!venue) {
+    const venueNameRaw = String(pickField(row, VENUE_NAME_KEYS) || '').trim()
     // 行内自带经纬度时允许脱离场馆表单独生成搭子
     const loc = row.location && typeof row.location === 'object' ? row.location : {}
     const rLat = numOf(row.latitude != null ? row.latitude : (row.lat != null ? row.lat : loc.lat))
@@ -778,6 +942,7 @@ function makeBuddyRow(cfg, row, idx, venueMap, base, now, venueByName) {
  */
 function rebuildBuddiesAsync(now) {
   if (_rebuildPromise) return _rebuildPromise
+  const gen = ++_rebuildGen
   const HOT_CHUNK = 120
   const run = (async () => {
     const base = new Date(now || Date.now())
@@ -809,20 +974,31 @@ function rebuildBuddiesAsync(now) {
       venueRows.forEach(addVenue)
       // 乒乓球场馆也可能来自云端同步记录（table_free / table_training）：一起作为 hot 搭子的场馆索引
       const cloudKey = cfg.key === 'freeTables' ? 'table_free' : cfg.key === 'paidTables' ? 'table_training' : ''
+      let cloudVenues = []
       if (cloudKey) {
-        readArray(cloudKey)
+        cloudVenues = readArray(cloudKey)
           .map((r) => normalizeVenueRow(cfg, r))
           .filter(Boolean)
-          .forEach(addVenue)
+        cloudVenues.forEach(addVenue)
       }
+      // 按 hot 数据序号顺序匹配场馆：序号 1 → 第 1 个场馆，超出场馆数量则从头循环；
+      // 场馆数量多于 hot 数据时，多出的场馆不参与匹配。
+      const orderedVenues = venueRows.length ? venueRows : cloudVenues
       const hotRows = readArray(cfg.hot)
       let made = 0
       const dropSamples = []
       for (let idx = 0; idx < hotRows.length; idx++) {
         const row = hotRows[idx]
-        const buddy = makeBuddyRow(cfg, row, idx, venueMap, base, now, venueByName)
+        let forcedVenue = null
+        if (orderedVenues.length) {
+          const order = hotOrderOf(row, idx)
+          forcedVenue = orderedVenues[(order - 1) % orderedVenues.length]
+        }
+        const buddy = makeBuddyRow(cfg, row, idx, venueMap, base, now, venueByName, forcedVenue)
         if (!buddy) {
           if (dropSamples.length < 2) dropSamples.push(rowKeysPreview(row))
+        } else if (isHotTypeDisabled(buddy.sport || cfg.sport)) {
+          // 管理员关闭的热场搭子种类：不生成，不参与显示与计数
         } else {
           made++
           buddies.push(buddy)
@@ -854,6 +1030,8 @@ function rebuildBuddiesAsync(now) {
       // 每张表处理完也让出一帧，保证界面交互不被连续占用
       await yieldToMain()
     }
+    // 生成期间已被新的设置变更触发重建：丢弃本次结果
+    if (gen !== _rebuildGen) return
     _buddies = buddies
     _assoc = assoc
     _memo = null
@@ -1086,6 +1264,7 @@ function refresh() {
   _memo = null
   _buddies = null
   _assoc = null
+  _cloudInfoCache = null
   try {
     wx.removeStorageSync(META_KEY)
   } catch (e) {
@@ -1099,6 +1278,8 @@ module.exports = {
   refresh,
   onUpdated,
   getBackupInfo: readBackupInfo,
+  getCloudRoot,
+  mergeBackupInfo,
   isReady: function () {
     const m = readStorage(META_KEY, {})
     return !!(m && (m.godAt || m.hotAt))
@@ -1110,6 +1291,9 @@ module.exports = {
   getGodRows,
   getHotRows,
   getMeta,
+  getHotBuddyTypes,
+  getHotDisabled,
+  setHotDisabled,
   TABLES,
   STORAGE_KEYS: {
     META_KEY,

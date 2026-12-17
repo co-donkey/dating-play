@@ -2,12 +2,12 @@
  * 通用同城 POI 搜索工具（复用原「撸铁 → 健身馆」逻辑）。
  * 只负责腾讯位置服务检索与字段整理；云数据库读写由 cloudSync / poiSync 云函数完成。
  */
-const LBS_KEY = 'TJXBZ-ST6L4-KYMUE-FFHEL-KDIXS-KWFSD'
+const { LBS_KEY } = require('./lbsConfig')
 const SEARCH_URL = 'https://apis.map.qq.com/ws/place/v1/search'
 const STATUS_MESSAGES = {
   120: '位置服务 Key 每秒请求量已达上限，请稍后再试',
   121: '每日调用量达上限：请在腾讯位置服务控制台「配额管理→账户额度」给 Key 分配额度',
-  190: '位置服务 Key 无效，请检查 utils/poi.js 的 LBS_KEY',
+  190: '位置服务 Key 无效，请检查 utils/lbsConfig.js 的 LBS_KEY',
   199: '位置服务 Key 未开启 WebserviceAPI，请在腾讯位置服务控制台开启'
 }
 const PAGE_SIZE = 20

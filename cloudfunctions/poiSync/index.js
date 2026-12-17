@@ -11,6 +11,8 @@ const _ = db.command
 
 const COLLECTIONS = [
   'training_records',
+  'paidTables',
+  'freeTables',
   'badminton',
   'swim',
   'fit',
@@ -24,6 +26,7 @@ const META_COLLECTION = 'poi_meta'
 const MAX_UPSERT = 100
 const MAX_DISTANCE_KM = 30
 const THREE_MONTHS_MS = 90 * 24 * 60 * 60 * 1000
+const { normalizeCity, cityTable } = require('./cityTable')
 
 function safeCollection(name) {
   return COLLECTIONS.indexOf(String(name || '')) >= 0 ? String(name) : ''
@@ -42,7 +45,7 @@ function haversineKm(lat1, lng1, lat2, lng2) {
   return 2 * R * Math.asin(Math.sqrt(s))
 }
 
-function normalizePoi(row, now, collection) {
+function normalizePoi(row, now, baseCollection, city) {
   if (!row || !row.id) return null
   const name = String(row.name || '').trim()
   const lat = Number(row.latitude)
@@ -50,9 +53,10 @@ function normalizePoi(row, now, collection) {
   if (!name || !isFinite(lat) || !isFinite(lng)) return null
   // category 必须是小程序记录分类，否则 _buildList 会按 category 过滤掉；
   // 腾讯自己的类别另存 poiCategory，供地图详情展示。
+  // baseCollection 是不带城市序号的基础集合名（如 freeTables），城市序号只体现在实际分表名上。
   const recordCategory =
     String(row.recordCategory || '').trim() ||
-    (collection === 'freeTables' ? 'free' : 'training')
+    (baseCollection === 'freeTables' ? 'free' : 'training')
   return {
     id: String(row.id),
     name,
@@ -62,9 +66,10 @@ function normalizePoi(row, now, collection) {
     phone: String(row.phone || '').trim(),
     businessHours: String(row.businessHours || '').trim(),
     category: recordCategory,
+    city: normalizeCity(city || row.city),
     poiCategory: String(row.category || '').trim(),
     keyword: String(row.keyword || '').trim(),
-    collection: String(collection || '').trim(),
+    collection: String(baseCollection || '').trim(),
     fetchLat: Number(row.fetchLat) || 0,
     fetchLng: Number(row.fetchLng) || 0,
     fetchedAt: Number(row.fetchedAt) || now,
@@ -77,10 +82,11 @@ function normalizePoi(row, now, collection) {
 async function listPois(collection) {
   const out = []
   const PAGE = 100
+  const where = { isHistory: _.neq(true) }
   for (let skip = 0; ; skip += PAGE) {
     const res = await db
       .collection(collection)
-      .where({ isHistory: _.neq(true) })
+      .where(where)
       .skip(skip)
       .limit(PAGE)
       .get()
@@ -97,9 +103,11 @@ async function listPois(collection) {
  */
 async function checkNeedSync(collection, lat, lng) {
   const now = Date.now()
+  // 集合已按城市序号分表，meta 文档 id 直接用集合名（如 fit001）
+  const metaDoc = collection
   let meta = null
   try {
-    const res = await db.collection(META_COLLECTION).doc(collection).get()
+    const res = await db.collection(META_COLLECTION).doc(metaDoc).get()
     meta = (res && res.data) || null
   } catch (e) {
     meta = null
@@ -130,8 +138,26 @@ async function checkNeedSync(collection, lat, lng) {
   }
 }
 
+/** 抬 sync_flags 版本号（scope = full），通知所有客户端全量同步拉取新 POI 到本地表 */
+async function bumpSyncRev() {
+  const base = { at: Date.now(), scope: 'full', changes: null }
+  try {
+    await db.collection('sync_flags').doc('db').update({
+      data: Object.assign({ rev: _.inc(1) }, base)
+    })
+  } catch (e) {
+    try {
+      await db.collection('sync_flags').doc('db').set({
+        data: Object.assign({ rev: 1 }, base)
+      })
+    } catch (e2) {
+      /* 抬版本失败不影响 POI 更新结果 */
+    }
+  }
+}
+
 /** 批量写入 POI，并更新该集合的「更新时间地点戳」 */
-async function upsertPois(collection, records) {
+async function upsertPois(collection, base, records, city) {
   const now = Date.now()
   const result = { created: 0, updated: 0, skipped: 0, failed: 0 }
   const col = db.collection(collection)
@@ -140,7 +166,7 @@ async function upsertPois(collection, records) {
     const chunk = records.slice(i, i + 10)
     await Promise.all(
       chunk.map(async (raw) => {
-        const poi = normalizePoi(raw, now, collection)
+        const poi = normalizePoi(raw, now, base, city)
         if (!poi) {
           result.failed++
           return
@@ -173,6 +199,7 @@ async function upsertPois(collection, records) {
     await db.collection(META_COLLECTION).doc(collection).set({
       data: {
         collection,
+        city: normalizeCity(city),
         latitude: Number(first.fetchLat) || 0,
         longitude: Number(first.fetchLng) || 0,
         fetchedAt: now,
@@ -183,13 +210,18 @@ async function upsertPois(collection, records) {
   } catch (e) {
     result.failed++
   }
+  if (result.created + result.updated > 0) await bumpSyncRev()
   return result
 }
 
 exports.main = async (event) => {
   const action = String((event && event.action) || '')
-  const collection = safeCollection(event && event.collection)
-  if (!collection) return { ok: false, msg: '不支持的集合：' + String((event && event.collection) || '') }
+  console.log('event', event,' ss',action)
+  const base = safeCollection(event && event.collection)
+  if (!base) return { ok: false, msg: '不支持的集合：' + String((event && event.collection) || '') }
+  const city = normalizeCity(event && event.city)
+  // 城市相关集合名 = 原集合名 + 三位城市序号，如 fit + 上海(002) → fit002
+  const collection = cityTable(base, city)
   try {
     if (action === 'list') {
       return { ok: true, list: await listPois(collection) }
@@ -208,7 +240,7 @@ exports.main = async (event) => {
       if (records.length > MAX_UPSERT) {
         return { ok: false, msg: '单次最多更新 ' + MAX_UPSERT + ' 条，请分批同步' }
       }
-      return Object.assign({ ok: true }, await upsertPois(collection, records))
+      return Object.assign({ ok: true }, await upsertPois(collection, base, records, city))
     }
     return { ok: false, msg: '未知操作：' + action }
   } catch (e) {
