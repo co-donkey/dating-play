@@ -3,7 +3,7 @@
 const cloudSync = require('./utils/cloud')
 /** 首次启动本地缓存：下载解压 god.zip / hot.zip 并生成场馆搭子数据 */
 const zipData = require('./utils/zipData')
-/** 云端城市列表：首次下载 83city.json 并缓存，后续启动直接使用本地缓存 */
+/** 云端城市列表：首次下载 city.json 并缓存，后续启动直接使用本地缓存 */
 const cityCatalog = require('./utils/cityCatalog')
 
 /** 注册资料 / 本机用户列表缓存 key（与 pages/index、pages/register 保持一致） */
@@ -117,7 +117,7 @@ function clearExpiredGuests() {
 
 App({
   onLaunch() {
-    // 城市列表：已有本地缓存立即生效；没有则在云开发初始化后异步下载 83city.json
+    // 城市列表：已有本地缓存立即生效；没有则在云开发初始化后异步下载 city.json
     cityCatalog.applyCached()
     // 游客数据在退出后保留 2 小时：冷启动只清理超过保留期的游客
     clearExpiredGuests()

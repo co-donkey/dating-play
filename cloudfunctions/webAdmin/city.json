@@ -1,85 +1,500 @@
 [
-  { "code": "001", "name": "北京", "latitude": 39.9042, "longitude": 116.4074 },
-  { "code": "002", "name": "上海", "latitude": 31.2304, "longitude": 121.4737 },
-  { "code": "003", "name": "广州", "latitude": 23.1291, "longitude": 113.2644 },
-  { "code": "004", "name": "深圳", "latitude": 22.5431, "longitude": 114.0579 },
-  { "code": "005", "name": "成都", "latitude": 30.6572, "longitude": 104.0658 },
-  { "code": "006", "name": "重庆", "latitude": 29.563, "longitude": 106.5516 },
-  { "code": "007", "name": "天津", "latitude": 39.3434, "longitude": 117.3616 },
-  { "code": "008", "name": "杭州", "latitude": 30.2741, "longitude": 120.1551 },
-  { "code": "009", "name": "南京", "latitude": 32.0603, "longitude": 118.7969 },
-  { "code": "010", "name": "武汉", "latitude": 30.5928, "longitude": 114.3055 },
-  { "code": "011", "name": "西安", "latitude": 34.3416, "longitude": 108.9398 },
-  { "code": "012", "name": "苏州", "latitude": 31.2989, "longitude": 120.5853 },
-  { "code": "013", "name": "郑州", "latitude": 34.7466, "longitude": 113.6254 },
-  { "code": "014", "name": "长沙", "latitude": 28.2282, "longitude": 112.9388 },
-  { "code": "015", "name": "东莞", "latitude": 23.0207, "longitude": 113.7518 },
-  { "code": "016", "name": "沈阳", "latitude": 41.8057, "longitude": 123.4315 },
-  { "code": "017", "name": "青岛", "latitude": 36.0671, "longitude": 120.3826 },
-  { "code": "018", "name": "合肥", "latitude": 31.8206, "longitude": 117.2272 },
-  { "code": "019", "name": "佛山", "latitude": 23.0215, "longitude": 113.1214 },
-  { "code": "020", "name": "宁波", "latitude": 29.8683, "longitude": 121.544 },
-  { "code": "021", "name": "昆明", "latitude": 25.0389, "longitude": 102.7183 },
-  { "code": "022", "name": "福州", "latitude": 26.0745, "longitude": 119.2965 },
-  { "code": "023", "name": "无锡", "latitude": 31.4912, "longitude": 120.3119 },
-  { "code": "024", "name": "厦门", "latitude": 24.4798, "longitude": 118.0894 },
-  { "code": "025", "name": "济南", "latitude": 36.6512, "longitude": 117.1201 },
-  { "code": "026", "name": "大连", "latitude": 38.914, "longitude": 121.6147 },
-  { "code": "027", "name": "哈尔滨", "latitude": 45.8038, "longitude": 126.5349 },
-  { "code": "028", "name": "长春", "latitude": 43.8171, "longitude": 125.3235 },
-  { "code": "029", "name": "石家庄", "latitude": 38.0428, "longitude": 114.5149 },
-  { "code": "030", "name": "南宁", "latitude": 22.817, "longitude": 108.3665 },
-  { "code": "031", "name": "太原", "latitude": 37.8706, "longitude": 112.5489 },
-  { "code": "032", "name": "贵阳", "latitude": 26.647, "longitude": 106.6302 },
-  { "code": "033", "name": "南昌", "latitude": 28.682, "longitude": 115.8579 },
-  { "code": "034", "name": "金华", "latitude": 29.0791, "longitude": 119.6474 },
-  { "code": "035", "name": "常州", "latitude": 31.8112, "longitude": 119.9741 },
-  { "code": "036", "name": "泉州", "latitude": 24.8741, "longitude": 118.6757 },
-  { "code": "037", "name": "温州", "latitude": 27.9938, "longitude": 120.6994 },
-  { "code": "038", "name": "嘉兴", "latitude": 30.7522, "longitude": 120.7555 },
-  { "code": "039", "name": "南通", "latitude": 31.9802, "longitude": 120.8943 },
-  { "code": "040", "name": "徐州", "latitude": 34.2044, "longitude": 117.2858 },
-  { "code": "041", "name": "保定", "latitude": 38.874, "longitude": 115.4646 },
-  { "code": "042", "name": "珠海", "latitude": 22.2707, "longitude": 113.5767 },
-  { "code": "043", "name": "惠州", "latitude": 23.1115, "longitude": 114.4152 },
-  { "code": "044", "name": "中山", "latitude": 22.5176, "longitude": 113.3928 },
-  { "code": "045", "name": "江门", "latitude": 22.5787, "longitude": 113.0819 },
-  { "code": "046", "name": "汕头", "latitude": 23.3541, "longitude": 116.6819 },
-  { "code": "047", "name": "湛江", "latitude": 21.2707, "longitude": 110.3594 },
-  { "code": "048", "name": "桂林", "latitude": 25.2736, "longitude": 110.29 },
-  { "code": "049", "name": "海口", "latitude": 20.044, "longitude": 110.1999 },
-  { "code": "050", "name": "三亚", "latitude": 18.2528, "longitude": 109.5119 },
-  { "code": "051", "name": "兰州", "latitude": 36.0611, "longitude": 103.8343 },
-  { "code": "052", "name": "银川", "latitude": 38.4872, "longitude": 106.2309 },
-  { "code": "053", "name": "西宁", "latitude": 36.6171, "longitude": 101.7782 },
-  { "code": "054", "name": "乌鲁木齐", "latitude": 43.8256, "longitude": 87.6168 },
-  { "code": "055", "name": "呼和浩特", "latitude": 40.8424, "longitude": 111.749 },
-  { "code": "056", "name": "拉萨", "latitude": 29.652, "longitude": 91.1721 },
-  { "code": "057", "name": "烟台", "latitude": 37.4638, "longitude": 121.4479 },
-  { "code": "058", "name": "潍坊", "latitude": 36.7069, "longitude": 119.1618 },
-  { "code": "059", "name": "淄博", "latitude": 36.8131, "longitude": 118.0548 },
-  { "code": "060", "name": "济宁", "latitude": 35.4149, "longitude": 116.5871 },
-  { "code": "061", "name": "临沂", "latitude": 35.1047, "longitude": 118.3564 },
-  { "code": "062", "name": "洛阳", "latitude": 34.6197, "longitude": 112.454 },
-  { "code": "063", "name": "开封", "latitude": 34.7972, "longitude": 114.3074 },
-  { "code": "064", "name": "南阳", "latitude": 32.9908, "longitude": 112.5283 },
-  { "code": "065", "name": "襄阳", "latitude": 32.0089, "longitude": 112.1224 },
-  { "code": "066", "name": "宜昌", "latitude": 30.692, "longitude": 111.2865 },
-  { "code": "067", "name": "株洲", "latitude": 27.8274, "longitude": 113.1338 },
-  { "code": "068", "name": "湘潭", "latitude": 27.8297, "longitude": 112.944 },
-  { "code": "069", "name": "衡阳", "latitude": 26.8938, "longitude": 112.5719 },
-  { "code": "070", "name": "岳阳", "latitude": 29.3571, "longitude": 113.1289 },
-  { "code": "071", "name": "赣州", "latitude": 25.8311, "longitude": 114.935 },
-  { "code": "072", "name": "九江", "latitude": 29.7051, "longitude": 116.0019 },
-  { "code": "073", "name": "芜湖", "latitude": 31.3529, "longitude": 118.4331 },
-  { "code": "074", "name": "扬州", "latitude": 32.3942, "longitude": 119.4129 },
-  { "code": "075", "name": "盐城", "latitude": 33.3474, "longitude": 120.1618 },
-  { "code": "076", "name": "台州", "latitude": 28.6564, "longitude": 121.4207 },
-  { "code": "077", "name": "德阳", "latitude": 31.1289, "longitude": 104.3979 },
-  { "code": "078", "name": "绵阳", "latitude": 31.4675, "longitude": 104.6796 },
-  { "code": "079", "name": "眉山", "latitude": 30.0483, "longitude": 103.8318 },
-  { "code": "080", "name": "乐山", "latitude": 29.5521, "longitude": 103.7656 },
-  { "code": "081", "name": "资阳", "latitude": 30.1289, "longitude": 104.6278 },
-  { "code": "082", "name": "遂宁", "latitude": 30.5328, "longitude": 105.5929 },
-  { "code": "083", "name": "内江", "latitude": 29.5802, "longitude": 105.0584 }
+  {
+    "code": "001",
+    "name": "北京",
+    "latitude": 39.9042,
+    "longitude": 116.4074
+  },
+  {
+    "code": "002",
+    "name": "上海",
+    "latitude": 31.237247,
+    "longitude": 121.491586
+  },
+  {
+    "code": "003",
+    "name": "广州",
+    "latitude": 23.13526,
+    "longitude": 113.273426
+  },
+  {
+    "code": "004",
+    "name": "深圳",
+    "latitude": 22.554485,
+    "longitude": 114.137432
+  },
+  {
+    "code": "005",
+    "name": "天津",
+    "latitude": 39.12339,
+    "longitude": 117.221467
+  },
+  {
+    "code": "006",
+    "name": "重庆",
+    "latitude": 29.55909,
+    "longitude": 106.57544
+  },
+  {
+    "code": "007",
+    "name": "石家庄",
+    "latitude": 38.043256,
+    "longitude": 114.545612
+  },
+  {
+    "code": "008",
+    "name": "太原",
+    "latitude": 37.869532,
+    "longitude": 112.569385
+  },
+  {
+    "code": "009",
+    "name": "呼和浩特",
+    "latitude": 40.758059,
+    "longitude": 111.681575
+  },
+  {
+    "code": "010",
+    "name": "沈阳",
+    "latitude": 41.802274,
+    "longitude": 123.465461
+  },
+  {
+    "code": "011",
+    "name": "长春",
+    "latitude": 43.869873,
+    "longitude": 125.35661
+  },
+  {
+    "code": "012",
+    "name": "哈尔滨",
+    "latitude": 45.761844,
+    "longitude": 126.623432
+  },
+  {
+    "code": "013",
+    "name": "南京",
+    "latitude": 32.045139,
+    "longitude": 118.800407
+  },
+  {
+    "code": "014",
+    "name": "杭州",
+    "latitude": 30.248398,
+    "longitude": 120.175579
+  },
+  {
+    "code": "015",
+    "name": "合肥",
+    "latitude": 31.884887,
+    "longitude": 117.271459
+  },
+  {
+    "code": "016",
+    "name": "福州",
+    "latitude": 26.088114,
+    "longitude": 119.310492
+  },
+  {
+    "code": "017",
+    "name": "南昌",
+    "latitude": 28.691259,
+    "longitude": 115.905466
+  },
+  {
+    "code": "018",
+    "name": "济南",
+    "latitude": 36.672163,
+    "longitude": 117.082567
+  },
+  {
+    "code": "019",
+    "name": "郑州",
+    "latitude": 34.731045,
+    "longitude": 113.64641
+  },
+  {
+    "code": "020",
+    "name": "武汉",
+    "latitude": 30.607282,
+    "longitude": 114.277506
+  },
+  {
+    "code": "021",
+    "name": "长沙",
+    "latitude": 28.118211,
+    "longitude": 112.996592
+  },
+  {
+    "code": "022",
+    "name": "南宁",
+    "latitude": 22.860291,
+    "longitude": 108.375445
+  },
+  {
+    "code": "023",
+    "name": "海口",
+    "latitude": 20.036321,
+    "longitude": 110.335541
+  },
+  {
+    "code": "024",
+    "name": "成都",
+    "latitude": 30.661904,
+    "longitude": 104.089562
+  },
+  {
+    "code": "025",
+    "name": "贵阳",
+    "latitude": 26.610381,
+    "longitude": 106.730535
+  },
+  {
+    "code": "026",
+    "name": "昆明",
+    "latitude": 25.049835,
+    "longitude": 102.713423
+  },
+  {
+    "code": "027",
+    "name": "拉萨",
+    "latitude": 29.658331,
+    "longitude": 91.1451
+  },
+  {
+    "code": "028",
+    "name": "西安",
+    "latitude": 34.236474,
+    "longitude": 108.940498
+  },
+  {
+    "code": "029",
+    "name": "兰州",
+    "latitude": 36.063181,
+    "longitude": 103.831475
+  },
+  {
+    "code": "030",
+    "name": "西宁",
+    "latitude": 36.6288,
+    "longitude": 101.790484
+  },
+  {
+    "code": "031",
+    "name": "银川",
+    "latitude": 38.479579,
+    "longitude": 106.295494
+  },
+  {
+    "code": "032",
+    "name": "乌鲁木齐",
+    "latitude": 43.800271,
+    "longitude": 87.638408
+  },
+  {
+    "code": "033",
+    "name": "苏州",
+    "latitude": 31.341831,
+    "longitude": 120.623455
+  },
+  {
+    "code": "034",
+    "name": "无锡",
+    "latitude": 31.571645,
+    "longitude": 120.3096
+  },
+  {
+    "code": "035",
+    "name": "常州",
+    "latitude": 31.78557,
+    "longitude": 119.980463
+  },
+  {
+    "code": "036",
+    "name": "南通",
+    "latitude": 32.015923,
+    "longitude": 120.86342
+  },
+  {
+    "code": "037",
+    "name": "徐州",
+    "latitude": 34.259087,
+    "longitude": 117.258424
+  },
+  {
+    "code": "038",
+    "name": "扬州",
+    "latitude": 32.400661,
+    "longitude": 119.438505
+  },
+  {
+    "code": "039",
+    "name": "盐城",
+    "latitude": 33.395893,
+    "longitude": 120.204578
+  },
+  {
+    "code": "040",
+    "name": "泰州",
+    "latitude": 32.496732,
+    "longitude": 119.925525
+  },
+  {
+    "code": "041",
+    "name": "宁波",
+    "latitude": 29.865721,
+    "longitude": 121.557403
+  },
+  {
+    "code": "042",
+    "name": "温州",
+    "latitude": 28.020352,
+    "longitude": 120.661586
+  },
+  {
+    "code": "043",
+    "name": "绍兴",
+    "latitude": 29.99531,
+    "longitude": 120.588437
+  },
+  {
+    "code": "044",
+    "name": "嘉兴",
+    "latitude": 30.751547,
+    "longitude": 120.78961
+  },
+  {
+    "code": "045",
+    "name": "金华",
+    "latitude": 29.091775,
+    "longitude": 119.578593
+  },
+  {
+    "code": "046",
+    "name": "台州",
+    "latitude": 28.679258,
+    "longitude": 121.449408
+  },
+  {
+    "code": "047",
+    "name": "青岛",
+    "latitude": 36.081466,
+    "longitude": 120.418585
+  },
+  {
+    "code": "048",
+    "name": "烟台",
+    "latitude": 37.546313,
+    "longitude": 121.40654
+  },
+  {
+    "code": "049",
+    "name": "潍坊",
+    "latitude": 36.732854,
+    "longitude": 119.031429
+  },
+  {
+    "code": "050",
+    "name": "淄博",
+    "latitude": 36.811942,
+    "longitude": 118.024591
+  },
+  {
+    "code": "051",
+    "name": "临沂",
+    "latitude": 35.05734,
+    "longitude": 118.3545
+  },
+  {
+    "code": "052",
+    "name": "大连",
+    "latitude": 38.924511,
+    "longitude": 121.651547
+  },
+  {
+    "code": "053",
+    "name": "厦门",
+    "latitude": 24.451948,
+    "longitude": 118.088408
+  },
+  {
+    "code": "054",
+    "name": "泉州",
+    "latitude": 24.913354,
+    "longitude": 118.593481
+  },
+  {
+    "code": "055",
+    "name": "佛山",
+    "latitude": 23.015374,
+    "longitude": 113.129505
+  },
+  {
+    "code": "056",
+    "name": "东莞",
+    "latitude": 23.027308,
+    "longitude": 113.75842
+  },
+  {
+    "code": "057",
+    "name": "惠州",
+    "latitude": 23.089726,
+    "longitude": 114.38949
+  },
+  {
+    "code": "058",
+    "name": "珠海",
+    "latitude": 22.273004,
+    "longitude": 113.550472
+  },
+  {
+    "code": "059",
+    "name": "中山",
+    "latitude": 22.522315,
+    "longitude": 113.399422
+  },
+  {
+    "code": "060",
+    "name": "唐山",
+    "latitude": 39.631043,
+    "longitude": 118.160607
+  },
+  {
+    "code": "061",
+    "name": "保定",
+    "latitude": 38.860676,
+    "longitude": 115.535488
+  },
+  {
+    "code": "062",
+    "name": "邯郸",
+    "latitude": 36.642673,
+    "longitude": 114.499433
+  },
+  {
+    "code": "063",
+    "name": "沧州",
+    "latitude": 38.316523,
+    "longitude": 116.838612
+  },
+  {
+    "code": "064",
+    "name": "洛阳",
+    "latitude": 34.689601,
+    "longitude": 112.476504
+  },
+  {
+    "code": "065",
+    "name": "南阳",
+    "latitude": 33.00987,
+    "longitude": 112.546454
+  },
+  {
+    "code": "066",
+    "name": "襄阳",
+    "latitude": 32.016175,
+    "longitude": 112.140572
+  },
+  {
+    "code": "067",
+    "name": "宜昌",
+    "latitude": 30.716749,
+    "longitude": 111.29256
+  },
+  {
+    "code": "068",
+    "name": "鄂尔多斯",
+    "latitude": 39.827987,
+    "longitude": 109.96956
+  },
+  {
+    "code": "069",
+    "name": "榆林",
+    "latitude": 38.28242,
+    "longitude": 109.727559
+  },
+  {
+    "code": "070",
+    "name": "赣州",
+    "latitude": 25.823747,
+    "longitude": 114.927551
+  },
+  {
+    "code": "071",
+    "name": "遵义",
+    "latitude": 27.65087,
+    "longitude": 106.900497
+  },
+  {
+    "code": "072",
+    "name": "周口",
+    "latitude": 33.652997,
+    "longitude": 114.657602
+  },
+  {
+    "code": "073",
+    "name": "菏泽",
+    "latitude": 35.257018,
+    "longitude": 115.423443
+  },
+  {
+    "code": "074",
+    "name": "济宁",
+    "latitude": 35.493731,
+    "longitude": 116.55447
+  },
+  {
+    "code": "075",
+    "name": "阜阳",
+    "latitude": 32.889625,
+    "longitude": 115.813411
+  },
+  {
+    "code": "076",
+    "name": "商丘",
+    "latitude": 34.449471,
+    "longitude": 115.620602
+  },
+  {
+    "code": "077",
+    "name": "湛江",
+    "latitude": 21.272135,
+    "longitude": 110.372533
+  },
+  {
+    "code": "078",
+    "name": "柳州",
+    "latitude": 24.321314,
+    "longitude": 109.417482
+  },
+  {
+    "code": "079",
+    "name": "大同",
+    "latitude": 40.081998,
+    "longitude": 113.304425
+  },
+  {
+    "code": "080",
+    "name": "包头",
+    "latitude": 40.582228,
+    "longitude": 110.050395
+  },
+  {
+    "code": "081",
+    "name": "毕节",
+    "latitude": 27.304095,
+    "longitude": 105.311581
+  },
+  {
+    "code": "082",
+    "name": "驻马店",
+    "latitude": 32.97952,
+    "longitude": 114.000387
+  },
+  {
+    "code": "083",
+    "name": "邢台",
+    "latitude": 37.07375,
+    "longitude": 114.513471
+  }
 ]

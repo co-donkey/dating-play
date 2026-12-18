@@ -1,11 +1,31 @@
 /**
- * 云端城市列表：固定读取云存储 backup/83city.json。
+ * 云端城市列表：读取云存储 backup/ 目录下的 city.json（按目录文件名检索，city 不区分大小写）。
  * 首次启动下载到本地缓存并解析；之后启动直接用缓存，不再下载。
  */
 const CACHE_KEY = 'cloud_city_catalog_city_v6'
-/** 云端城市索引表（含 code 三位序号 / 城市名 / 经纬度）；兼容旧文件名 83city.json */
-const CLOUD_PATH = 'backup/city.json'
-const CLOUD_PATH_LEGACY = 'backup/83city.json'
+
+/** 获取云存储 backup/ 目录下的文件列表（Key） */
+function listBackupFiles() {
+  return new Promise((resolve) => {
+    wx.cloud.callFunction({
+      name: 'admin',
+      data: { action: 'listBackupFiles' },
+      success: (res) => {
+        const r = (res && res.result) || {}
+        resolve(Array.isArray(r.files) ? r.files : [])
+      },
+      fail: (err) => {
+        console.error('[cityCatalog] 获取 backup 目录文件列表失败', err)
+        resolve([])
+      }
+    })
+  })
+}
+
+/** 取路径中的文件名 */
+function baseName(p) {
+  return String(p || '').replace(/\\/g, '/').split('/').pop()
+}
 
 function readCache() {
   try {
@@ -78,23 +98,19 @@ function downloadText(fileID) {
       success: (res) => {
         const path = res && res.tempFilePath
         if (!path) {
-          console.error('[cityCatalog] 下载成功但无本地路径', res)
           resolve('')
           return
         }
         try {
           const text = String(wx.getFileSystemManager().readFileSync(path, 'utf8') || '')
-          console.log('[cityCatalog] 83city.json 已读取到本地', path, '长度', text.length)
+          console.log('[cityCatalog] 城市列表已读取到本地', fileID, '长度', text.length)
           resolve(text)
         } catch (e) {
-          console.error('[cityCatalog] 读取本地 83city.json 失败', e)
+          console.error('[cityCatalog] 读取本地城市列表失败', e)
           resolve('')
         }
       },
-      fail: (err) => {
-        console.error('[cityCatalog] 下载 backup/83city.json 失败', err)
-        resolve('')
-      }
+      fail: () => resolve('')
     })
   })
 }
@@ -115,66 +131,27 @@ function padCode(v) {
   return ''
 }
 
-/** 解析单条城市数据：支持对象 / 数组 / location / center 等常见写法，含三位序号 code */
+/** 解析单条城市数据：{ code, name, latitude, longitude } */
 function parseCityItem(item) {
-  if (!item) return null
-  if (Array.isArray(item) && item.length >= 3) {
-    const name = String(item[0] || '').trim()
-    const a = num(item[1])
-    const b = num(item[2])
-    const code = item.length >= 4 ? padCode(item[3]) : ''
-    if (name && validCoord(a, b)) return { code, name, latitude: a, longitude: b }
-    if (name && validCoord(b, a)) return { code, name, latitude: b, longitude: a }
-    return null
-  }
-  if (typeof item !== 'object') return null
-  const name = String(
-    item.name || item.city || item.cityName || item.city_name ||
-    item.title || item.areaName || item.NAME ||
-    item['城市'] || item['城市名称'] || item['名称'] || item['城市名'] || ''
-  ).trim()
-  if (!name) return null
-  const code = padCode(
-    item.code !== undefined ? item.code :
-    (item.index !== undefined ? item.index :
-    (item.no !== undefined ? item.no : item.id))
-  )
-  let lat = num(item.lat !== undefined ? item.lat : item.latitude)
-  let lng = num(item.lng !== undefined ? item.lng : (item.lon !== undefined ? item.lon : item.longitude))
-  if (!validCoord(lat, lng)) {
-    const loc = item.location || item.position || item.point || item.center
-    if (Array.isArray(loc) && loc.length >= 2) {
-      lat = num(loc[0])
-      lng = num(loc[1])
-    } else if (loc && typeof loc === 'object') {
-      lat = num(loc.lat !== undefined ? loc.lat : loc.latitude)
-      lng = num(loc.lng !== undefined ? loc.lng : (loc.lon !== undefined ? loc.lon : loc.longitude))
-    }
-  }
-  if (validCoord(lng, lat) && !validCoord(lat, lng)) {
-    const t = lat
-    lat = lng
-    lng = t
-  }
-  if (!validCoord(lat, lng)) return null
-  return { code, name, latitude: lat, longitude: lng }
+  if (!item || typeof item !== 'object') return null
+  const name = String(item.name == null ? '' : item.name).trim()
+  const lat = num(item.latitude)
+  const lng = num(item.longitude)
+  if (!name || !validCoord(lat, lng)) return null
+  return { code: padCode(item.code), name, latitude: lat, longitude: lng }
 }
 
 /** 解析城市索引 JSON 文本 */
 function parseCityJson(text) {
-  let raw = null
+  let list = null
   try {
-    raw = JSON.parse(String(text || '').replace(/^\uFEFF/, ''))
+    list = JSON.parse(String(text || '').replace(/^\uFEFF/, ''))
   } catch (e) {
     console.error('[cityCatalog] city.json 不是合法 JSON', e)
     return []
   }
-  let list = raw
-  if (!Array.isArray(list) && raw && typeof raw === 'object') {
-    list = raw.cities || raw.cityList || raw.citys || raw.list || raw.items || raw.data || raw.rows || []
-  }
   if (!Array.isArray(list)) {
-    console.error('[cityCatalog] city.json 未找到城市数组', raw)
+    console.error('[cityCatalog] city.json 不是城市数组', list)
     return []
   }
   const out = []
@@ -194,18 +171,26 @@ function parseCityJson(text) {
   return out
 }
 
-/** 首次启动：读取 backup/city.json（兼容 backup/83city.json）到本地并解析缓存；有缓存则不再下载 */
+/** 首次启动：检索 backup/ 目录下的 city.json（city 不区分大小写）并下载解析缓存；有缓存则不再下载 */
 async function ensure() {
   const cached = readCache()
   if (cached) {
     applyCities(cached)
     return cached
   }
+  const files = await listBackupFiles()
+  const key = files.find((p) => /^city\.json$/i.test(baseName(p)))
+  if (!key) {
+    console.error('[cityCatalog] 未找到云端 backup/city.json')
+    return null
+  }
   const root = await getCloudRoot()
   if (!root) return null
-  let text = await downloadText(root + '/' + CLOUD_PATH)
-  if (!text) text = await downloadText(root + '/' + CLOUD_PATH_LEGACY)
-  if (!text) return null
+  const text = await downloadText(root + '/' + String(key).replace(/^\/+/, ''))
+  if (!text) {
+    console.error('[cityCatalog] 下载云端 ' + key + ' 失败')
+    return null
+  }
   const cities = parseCityJson(text)
   if (!cities.length) return null
   writeCache(cities)

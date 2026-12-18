@@ -98,6 +98,40 @@ function needCity() {
   return { ok: false, needCity: true, cities: allCityNames(), msg: '请选择要操作的城市' }
 }
 
+/** 需要按城市分表的全部基础集合名 */
+const CITY_TABLE_BASES = [
+  'freeTables',
+  'paidTables',
+  'buddy_records',
+  'messages',
+  'venue_supplements',
+  'venue_details',
+  'KTV',
+  'bar',
+  'swim',
+  'badminton',
+  'fit',
+  'health',
+  'park',
+  'training_records',
+  'custom'
+]
+
+/** 服务端创建集合（客户端 SDK 无此能力）：已存在返回 exists，失败返回失败原因 */
+async function ensureCollection(name) {
+  try {
+    await db.createCollection(name)
+    return 'created'
+  } catch (e) {
+    try {
+      await db.collection(name).limit(1).get()
+      return 'exists'
+    } catch (err) {
+      return 'failed:' + ((e && (e.message || e.errMsg || e.errCode)) || '创建失败')
+    }
+  }
+}
+
 /** 集合名：base 为业务表名，城市相关表按城市序号分表 */
 function colName(base, city) {
   return GLOBAL_COLLECTIONS[base] ? base : cityTable(base, city)
@@ -381,6 +415,7 @@ exports.main = async (event) => {
 
   // 城市相关操作：超管必须先在 city.json 城市列表中选定一个城市，不再遍历全部分表
   const CITY_ACTIONS = {
+    initCityCollections: true,
     list: true,
     update: true,
     remove: true,
@@ -390,6 +425,47 @@ exports.main = async (event) => {
   }
   if (CITY_ACTIONS[action] && auth.super && !isKnownCity(event.city)) {
     return needCity()
+  }
+
+  if (action === 'initCityCollections') {
+    // 超管按所选城市初始化全部城市分表（集合已存在时跳过）
+    if (!auth.super) return fail('仅超级管理员可初始化城市分表')
+    const city = normalizeCity(event.city)
+    if (!isKnownCity(city)) return needCity()
+    const created = []
+    const exists = []
+    const failed = []
+    // POI 类多表已合并到 poi<code>，去重后每城市 7 张分表
+    const cols = []
+    const seenCol = {}
+    CITY_TABLE_BASES.forEach((base) => {
+      const col = cityTable(base, city)
+      if (col && !seenCol[col]) {
+        seenCol[col] = true
+        cols.push(col)
+      }
+    })
+    for (let i = 0; i < cols.length; i += 5) {
+      const chunk = cols.slice(i, i + 5)
+      const results = await Promise.all(chunk.map(async (col) => {
+        return { col, result: await ensureCollection(col) }
+      }))
+      results.forEach((r) => {
+        if (r.result === 'created') created.push(r.col)
+        else if (r.result === 'exists') exists.push(r.col)
+        else failed.push({ col: r.col, msg: r.result.replace(/^failed:/, '') })
+      })
+    }
+    return {
+      ok: failed.length === 0,
+      city,
+      created,
+      exists,
+      failed,
+      msg:
+        city + ' 分表初始化完成：新建 ' + created.length +
+        ' 个、已存在 ' + exists.length + ' 个、失败 ' + failed.length + ' 个'
+    }
   }
 
   if (action === 'list') {

@@ -1,6 +1,6 @@
 /**
  * 城市索引与集合名映射（与小程序 data/city.json 保持一致，云函数目录内自带一份 city.json）。
- * 城市相关集合名 = 原集合名 + 三位城市序号，如 fit + 001 → fit001。
+ * 城市相关集合名统一为「基础表名 + 三位城市序号」，如 freeTables + 001 → freeTables001、fit001。
  */
 const CITY_LIST = require('./city.json')
 const DEFAULT_CITY = '北京'
@@ -23,9 +23,28 @@ function cityCode(city) {
   return hit ? (padCode(hit.code) || DEFAULT_CITY_CODE) : DEFAULT_CITY_CODE
 }
 
-/** 城市相关集合名：base + 三位序号 */
+/** 三位序号 → 城市名（未知序号返回空字符串） */
+function cityNameOfCode(value) {
+  const code = padCode(value)
+  if (!code) return ''
+  const hit = CITY_LIST.find((c) => c && padCode(c.code) === code)
+  return hit ? String(hit.name || '').trim() : ''
+}
+
+/**
+ * POI 类集合：多个运动 POI 合并到每城市一张 poi 表（行内 collection 字段区分），
+ * 避免 83 城市 × 15 张分表超过云数据库 800 个集合的配额上限。
+ */
+const POI_BASES = ['KTV', 'bar', 'swim', 'badminton', 'fit', 'health', 'park', 'training_records', 'custom']
+
+function isPoiBase(base) {
+  return POI_BASES.indexOf(String(base || '')) >= 0
+}
+
+/** 城市相关集合名：基础表名 + 三位序号；POI 类统一为 poi + 三位序号（如 poi001） */
 function cityTable(base, city) {
-  return String(base || '') + cityCode(city)
+  const b = String(base || '')
+  return (isPoiBase(b) ? 'poi' : b) + cityCode(city)
 }
 
 /** 全部城市名（按 city.json 顺序） */
@@ -71,6 +90,9 @@ module.exports = {
   normalizeCities,
   isKnownCity,
   cityCode,
+  cityNameOfCode,
+  POI_BASES,
+  isPoiBase,
   cityTable,
   allCityNames,
   cityCodesFor

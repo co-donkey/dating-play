@@ -185,6 +185,7 @@
         <div class="env">环境：cloud1-d4g179qdffd9382ac</div>
       </div>
       <div>
+        <button class="btn ghost" onclick="doInitCityTables()">初始化当前城市分表</button>
         <button class="btn ghost" onclick="doBackup()">一键备份并下载</button>
         <button class="btn ghost" onclick="doLogout()">退出</button>
       </div>
@@ -495,6 +496,17 @@
         reload()
       } catch (e) {
         toast(e.message || 'JSON 格式错误')
+      }
+    }
+
+    async function doInitCityTables() {
+      try {
+        if (!currentCity) throw new Error('请先选择城市')
+        toast('正在初始化 ' + currentCity + ' 的城市分表…')
+        const res = await callAction({ action: 'initCityCollections' })
+        toast(res.msg || '初始化完成')
+      } catch (e) {
+        toast(e.message || '初始化失败')
       }
     }
 

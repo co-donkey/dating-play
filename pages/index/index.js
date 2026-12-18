@@ -1,4 +1,4 @@
-const { CITY, CITIES, CITY_NAMES, VENUES, TABS, matchCity } = require('../../data/venues')
+const { CITY, CITIES, CITY_NAMES, VENUES, TABS, matchCity, cityCode } = require('../../data/venues')
 const { metersBetween, estimateTexts, directionText } = require('../../utils/geo')
 const table = require('../../utils/table')
 /** 场馆描述 / 音视频：管理员直接覆盖 + 普通用户待审核补充（与添加表单 form 隔离） */
@@ -270,7 +270,7 @@ function isBuddySport(name) {
   return String(name || '').trim() === '乒乓球'
 }
 
-/** 顶部城市选择条：城市顺序沿用数据层（云端 83city.json 下载后会原地更新），默认北京 */
+/** 顶部城市选择条：城市顺序沿用数据层（云端 city.json 下载后会原地更新），默认北京 */
 const DEFAULT_CITY_INDEX = Math.max(0, CITY_NAMES.indexOf(CITY.name))
 
 /** 分类 → 标记类型（免费 free / 收费 paid） */
@@ -683,7 +683,10 @@ Page({
         table.invalidateCache()
         // 延后一帧再执行云端同步，避免与点击卡片进入同一帧抢占主线程
         return new Promise((resolve) => setTimeout(resolve, 0)).then(() =>
-          cloudSync.syncAll().catch(() => {})
+          cloudSync
+            .syncGodCityBuddies()
+            .catch(() => ({}))
+            .then(() => cloudSync.syncAll().catch(() => {}))
         )
       })
       .catch(() => {})
@@ -4658,6 +4661,50 @@ console.log('onSportTap', name, card)
   /** 设置子页：返回后台管理菜单 */
   onAdminSettingsBack() {
     this.setData({ showAdminSettings: false, showHistory: false, showAdminSwitches: false, showSuperAdmin: false, showAdminCityList: false })
+  },
+
+  /** 超级管理员：一键清空数据表（当前为测试：只删除一个集合，成功后退出菜单） */
+  async onResetCityCollections() {
+    if (!this._adminIsSuper()) {
+      wx.showToast({ title: '仅超级管理员可操作', icon: 'none' })
+      return
+    }
+    const target = 'KTV001'
+    const confirm = await new Promise((resolve) => {
+      wx.showModal({
+        title: '删除测试',
+        content: '将只删除集合 ' + target + '，成功后退出菜单。确定继续？',
+        confirmText: '删除',
+        confirmColor: '#dc2626',
+        success: (r) => resolve(!!(r && r.confirm)),
+        fail: () => resolve(false)
+      })
+    })
+    if (!confirm) return
+    wx.showLoading({ title: '删除中...', mask: true })
+    let res = null
+    try {
+      res = await cloudSync.resetCityCollections({ step: 'deleteOne', name: target })
+    } catch (e) {
+      res = { ok: false, msg: (e && (e.message || e.errMsg)) || '异常' }
+    }
+    wx.hideLoading()
+    if (res && res.ok) {
+      // 删除成功：退出一键清除菜单（关闭管理面板）
+      this.setData({
+        showSuperAdmin: false,
+        showAdminSettings: false,
+        showHistory: false,
+        showAdminSwitches: false
+      })
+      wx.showToast({ title: (res && res.msg) || '删除成功', icon: 'success' })
+    } else {
+      wx.showModal({
+        title: '删除失败',
+        content: (res && res.msg) || '删除失败',
+        showCancel: false
+      })
+    }
   },
 
   /** 超级管理员入口：仅超级管理员账号登录后可见 */

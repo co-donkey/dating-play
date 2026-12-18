@@ -2,15 +2,15 @@
  * 云函数 admin：后端管理入口（仅管理员可用）
  *
  * 数据表（集合）：
- *   城市相关表一律按城市索引表 city.json 的三位序号分表：集合名 = 原表名 + 三位城市序号
+ *   城市相关表一律按城市索引表 city.json 的三位序号分表：集合名 = 基础表名 + 三位城市序号
  *   如 freeTables + 北京(001) → freeTables001、fit + 上海(002) → fit002。
- *   freeTables      —— 免费球场（free）记录（按城市分表）
- *   paidTables      —— 运动场馆（training）记录（按城市分表）
+ *   freeTables      —— 免费球场（free）记录（按城市分表，如 freeTables001）
+ *   paidTables      —— 运动场馆（training）记录（按城市分表，如 paidTables001）
  *   buddy_records   —— 搭子（buddy）记录（按城市分表）
  *   messages        —— 搭子留言（按城市分表）
  *   venue_supplements / venue_details —— 场馆补充 / 正式覆盖（按城市分表）
  *   KTV / bar / swim / badminton / fit / health / park / training_records / custom
- *                   —— 各运动 POI 集合（按城市分表，KTV 兼容 KTV<code>/ktv<code>）
+ *                   —— 各运动 POI：合并到每城市一张 poi<code> 表（行内 collection 字段区分，节省集合配额）
  *   全局表（不加城市序号）：user（账号与登录）、admin_config（密码 / 管理员账号 / openids）、
  *   admin_auth（管理员登录绑定的城市权限）、sync_flags（同步标志与备份信息）、poi_meta（POI 同步时间地点戳）
  *
@@ -49,7 +49,11 @@ const DEFAULT_PWD = '123'
 const {
   CITY_LIST,
   DEFAULT_CITY,
+  padCode,
   cityCode,
+  cityNameOfCode,
+  POI_BASES,
+  isPoiBase,
   cityTable,
   normalizeCity,
   normalizeCities,
@@ -67,6 +71,24 @@ const COL_USERS = 'user'
 const COL_SUPPLEMENTS = 'venue_supplements'
 const COL_DETAILS = 'venue_details'
 const COL_SYNC_FLAGS = 'sync_flags'
+/** 需要按城市分表的全部基础集合名（供初始化城市分表使用） */
+const CITY_TABLE_BASES = [
+  COL_FREE,
+  COL_TRAINING,
+  COL_BUDDY,
+  COL_MSGS,
+  COL_SUPPLEMENTS,
+  COL_DETAILS,
+  'KTV',
+  'bar',
+  'swim',
+  'badminton',
+  'fit',
+  'health',
+  'park',
+  'training_records',
+  'custom'
+]
 /** 每日统计日志：云端文件名 / admin_config 配置文档 id */
 const DATING_LOG_NAME = 'dating.log'
 const DATING_LOG_DOC = 'dating_log'
@@ -204,6 +226,76 @@ function colOf(base, city) {
 function recordCol(category, city) {
   const base = category === 'free' ? COL_FREE : category === 'training' ? COL_TRAINING : COL_BUDDY
   return cityTable(base, city)
+}
+
+/** 懒加载管理端 SDK（@cloudbase/manager-node 2.x）：用于删除集合 / 列出云存储目录 */
+function getManagerApp() {
+  const mod = require('@cloudbase/manager-node')
+  const CloudBase = mod && mod.default ? mod.default : mod
+  const envId = cloud.getWXContext().ENV || process.env.TENCENTCLOUD_TCB_ENVID || process.env.TCB_ENV || ''
+  const options = { envId }
+  if (process.env.TENCENTCLOUD_SECRETID && process.env.TENCENTCLOUD_SECRETKEY) {
+    options.secretId = process.env.TENCENTCLOUD_SECRETID
+    options.secretKey = process.env.TENCENTCLOUD_SECRETKEY
+    if (process.env.TENCENTCLOUD_SESSIONTOKEN) options.token = process.env.TENCENTCLOUD_SESSIONTOKEN
+  }
+  return new CloudBase(options)
+}
+
+/** 服务端创建集合（客户端 SDK 无此能力）：已存在返回 exists，失败返回失败原因 */
+async function ensureCollection(name) {
+  try {
+    await db.createCollection(name)
+    return 'created'
+  } catch (e) {
+    // createCollection 对已存在集合会报错：再用一次读探测确认是否真的已存在
+    try {
+      await db.collection(name).limit(1).get()
+      return 'exists'
+    } catch (err) {
+      return 'failed:' + ((e && (e.message || e.errMsg || e.errCode)) || '创建失败')
+    }
+  }
+}
+
+/**
+ * 删除集合：wx-server-sdk 的 db 没有 deleteCollection，改用管理端 SDK 真正删除集合
+ * （否则只清空文档、集合仍占用配额）。复用调用方传入的 app，避免重复初始化。
+ * 集合不存在返回 missing，删除失败返回 failed 原因。
+ */
+async function dropCollection(app, name) {
+  try {
+    const res = await app.database.deleteCollection(name)
+    if (res && res.Exists === false) return 'missing'
+    return 'deleted'
+  } catch (e) {
+    // 删除接口报错：探测集合是否还存在，不存在则视为 missing
+    try {
+      await db.collection(name).limit(1).get()
+      return 'failed:' + String((e && (e.message || e.errMsg)) || e || '删除失败')
+    } catch (err) {
+      return 'missing'
+    }
+  }
+}
+
+/** 列出当前环境全部集合名（分页拉取） */
+async function listExistingCollections(app) {
+  const names = []
+  const limit = 100
+  let offset = 0
+  for (let guard = 0; guard < 100; guard++) {
+    const res = await app.database.listCollections({ MgoOffset: offset, MgoLimit: limit })
+    const cols = (res && Array.isArray(res.Collections)) ? res.Collections : []
+    cols.forEach((c) => {
+      const n = c && c.CollectionName
+      if (n) names.push(String(n))
+    })
+    const total = (res && res.Pager && Number(res.Pager.Total)) || 0
+    offset += cols.length
+    if (!cols.length || (total && offset >= total)) break
+  }
+  return names
 }
 
 /** 按昵称查询全局 user 表中的文档（按管理员城市范围过滤，最多 100 条） */
@@ -406,48 +498,28 @@ async function fetchAllByCities(base, cities) {
     if (!col || seen[col]) continue
     seen[col] = true
     const rows = await fetchAllSafe(col)
-    for (const row of rows) out.push(row)
-  }
-  return out
-}
-
-/** 读取多个城市分表：基础集合名按候选顺序尝试（兼容 KTV<code> / ktv<code> 大小写） */
-async function fetchAllByCitiesAny(bases, cities) {
-  const out = []
-  const seen = {}
-  for (const city of (Array.isArray(cities) ? cities : [])) {
-    const suffix = cityCode(city)
-    for (const base of (Array.isArray(bases) ? bases : [])) {
-      const col = base + suffix
-      if (!col || seen[col]) continue
-      try {
-        const rows = await fetchAll(col)
-        seen[col] = true
-        for (const row of rows) out.push(row)
-        break
-      } catch (e) {
-        /* 尝试下一个候选集合名 */
-      }
+    for (const row of rows) {
+      if (isPoiBase(base) && String((row && row.collection) || '') !== base) continue
+      out.push(row)
     }
   }
   return out
 }
 
 /**
- * god.zip 导出清单：逻辑名称 → 云端基础集合候选名（实际读取时按城市序号拼后缀，如 fit → fit001）。
- * 注意：POI 云函数写入的 KTV 集合为大写，这里兼容 KTV<code> / ktv<code> 两种命名；bar 重复项只导出一次。
+ * god.zip 导出清单：逻辑名称 → 云端基础集合名（实际读取时按城市序号拼后缀，如 fit → fit001）。
  */
 const GOD_BACKUP_COLLECTIONS = [
-  { name: 'freeTables', candidates: ['freeTables'] },
-  { name: 'paidTables', candidates: ['paidTables'] },
-  { name: 'ktv', candidates: ['KTV', 'ktv'] },
-  { name: 'bar', candidates: ['bar'] },
-  { name: 'swim', candidates: ['swim'] },
-  { name: 'badminton', candidates: ['badminton'] },
-  { name: 'fit', candidates: ['fit'] },
-  { name: 'health', candidates: ['health'] },
-  { name: 'park', candidates: ['park'] },
-  { name: 'buddy_records', candidates: ['buddy_records'] }
+  { name: 'freeTables', base: 'freeTables' },
+  { name: 'paidTables', base: 'paidTables' },
+  { name: 'ktv', base: 'KTV' },
+  { name: 'bar', base: 'bar' },
+  { name: 'swim', base: 'swim' },
+  { name: 'badminton', base: 'badminton' },
+  { name: 'fit', base: 'fit' },
+  { name: 'health', base: 'health' },
+  { name: 'park', base: 'park' },
+  { name: 'buddy_records', base: 'buddy_records' }
 ]
 
 /** 有效数据判定：与小程序端一致（未标记历史、未过期） */
@@ -480,21 +552,18 @@ async function buildGodBackup(auth, requestedCity) {
     let readAny = false
     let lastErr = null
     for (const city of cities) {
-      const suffix = cityCode(city)
-      let got = null
-      for (const base of item.candidates) {
-        const col = base + suffix
-        try {
-          got = await fetchAll(col)
-          used.push(col)
-          break
-        } catch (e) {
-          lastErr = e
+      const col = cityTable(item.base, city)
+      try {
+        const got = await fetchAll(col)
+        used.push(col)
+        readAny = true
+        for (const row of got) {
+          if (isPoiBase(item.base) && String((row && row.collection) || '') !== item.base) continue
+          rows.push(row)
         }
+      } catch (e) {
+        lastErr = e
       }
-      if (got === null) continue
-      readAny = true
-      for (const row of got) rows.push(row)
     }
     if (!readAny) {
       return {
@@ -1167,6 +1236,23 @@ async function getBackupStorageInfo(city) {
   return Object.assign({ ok: true }, out)
 }
 
+/**
+ * 列出云存储 backup/ 目录下的文件（Key 列表），供小程序检索 city.json
+ * （只按文件名匹配，city 不区分大小写）。
+ */
+async function listBackupFiles() {
+  try {
+    const app = getManagerApp()
+    const list = await app.storage.listDirectoryFiles('backup')
+    const files = (Array.isArray(list) ? list : [])
+      .map((item) => String((item && item.Key) || ''))
+      .filter(Boolean)
+    return { ok: true, files }
+  } catch (e) {
+    return { ok: false, files: [], msg: String((e && e.message) || e) }
+  }
+}
+
 /* ---------------- 数据备份（按所选分类导出 JSON 到云端存储） ---------------- */
 
 const DATA_BACKUP_SPORT_LABELS = {
@@ -1282,8 +1368,7 @@ async function buildDataBackup(event, auth) {
         counts['免费球场'] = rows.length
       } else if (key.indexOf('sport:') === 0) {
         const col = key.slice(6)
-        const bases = col === 'KTV' ? ['KTV', 'ktv'] : [col]
-        const rows = filterByCity(auth, await fetchAllByCitiesAny(bases, cities))
+        const rows = filterByCity(auth, await fetchAllByCities(col, cities))
         payload.data[col] = rows
         counts[DATA_BACKUP_SPORT_LABELS[col] || col] = rows.length
       } else if (key === 'buddies') {
@@ -1360,6 +1445,11 @@ async function handle(event) {
   // 备份 zip 信息（god.zip / hot.zip 的 fileID）：所有用户首次启动都需要读取
   if (action === 'getBackupInfo') {
     return await getBackupStorageInfo(event.city)
+  }
+
+  // backup/ 目录文件列表：供小程序检索 city.json（所有用户首次启动都需要读取）
+  if (action === 'listBackupFiles') {
+    return await listBackupFiles()
   }
 
   // 管理员登录：密码校验通过后，把 openid 与「可管理城市 / 超管」绑定（服务端权限域）
@@ -1452,6 +1542,49 @@ async function handle(event) {
     }
   }
 
+  // 客户端从 god.zip 生成的 hotbuddy 同步到云端搭子分表（任意已初始化云开发的客户端可调用）
+  if (action === 'syncHotBuddies') {
+    const city = normalizeCity(event.city)
+    if (!isKnownCity(city)) return { ok: false, msg: '城市无效' }
+    const rows = Array.isArray(event.rows) ? event.rows.slice(0, 100) : []
+    if (!rows.length) return { ok: true, synced: 0, failed: 0 }
+    const allowed = [
+      'id', 'name', 'gender', 'avatar', 'subtitle', 'desc', 'sport', 'locId', 'address',
+      'latitude', 'longitude', 'meetAt', 'meetTs', 'expireAt', 'fromHot', 'hotSource',
+      'createdAt', 'price', 'images', 'voice', 'voiceDuration', 'video', 'videoThumb', 'loginNick'
+    ]
+    const col = cityTable(COL_BUDDY, city)
+    let synced = 0
+    let failed = 0
+    for (let i = 0; i < rows.length; i += 10) {
+      const chunk = rows.slice(i, i + 10)
+      await Promise.all(chunk.map(async (raw) => {
+        const id = String((raw && raw.id) || '').trim()
+        const lat = Number(raw && raw.latitude)
+        const lng = Number(raw && raw.longitude)
+        if (!id || !isFinite(lat) || !isFinite(lng)) {
+          failed++
+          return
+        }
+        const data = { category: 'buddy', city, cloudSynced: true, updatedAt: Date.now() }
+        allowed.forEach((key) => {
+          if (raw[key] !== undefined) data[key] = raw[key]
+        })
+        data.id = id
+        data.latitude = lat
+        data.longitude = lng
+        data.fromHot = true
+        try {
+          await db.collection(col).doc(id).set({ data })
+          synced++
+        } catch (e) {
+          failed++
+        }
+      }))
+    }
+    return { ok: true, city, synced, failed }
+  }
+
   // 其余操作：以登录时绑定的 openid → 城市 / 超管为准，服务端强制隔离
   const auth = await getAdminAuth(OPENID)
   if (!auth) {
@@ -1463,6 +1596,7 @@ async function handle(event) {
   }
   // 城市相关操作：超管必须先在 city.json 城市列表中选定一个城市，不再遍历全部分表
   const CITY_ACTIONS = {
+    initCityCollections: true,
     createBackup: true,
     createGodBackup: true,
     updateVenueRecord: true,
@@ -1587,6 +1721,204 @@ async function handle(event) {
         welcomeFileID: resultEntry.welcomeFileID || '',
         coverFileID: resultEntry.coverFileID || '',
         logoFileIDs: resultEntry.logoFileIDs || []
+      }
+    }
+    case 'resetCityCollections': {
+      // 超管一键清空数据表：严格两阶段，客户端按城市分批调用
+      //   step = 'delete'：只删除旧分表并校验删干净（有残留继续删），绝不建表
+      //   step = 'create'：只创建新空表（客户端确保 delete 阶段全部完成后才调用）
+      if (!auth.super) return { ok: false, msg: '仅超级管理员可清空数据表' }
+      const step = String(event.step || 'delete')
+      // 测试模式：只删除一个指定集合，校验是否真的删除成功
+      if (step === 'deleteOne') {
+        const name = String(event.name || '').trim()
+        if (!name) return { ok: false, msg: '缺少要删除的集合名' }
+        try {
+          const app = getManagerApp()
+          const result = await dropCollection(app, name)
+          let stillExists = false
+          try {
+            const existing = await listExistingCollections(app)
+            stillExists = existing.indexOf(name) >= 0
+          } catch (e2) {
+            return {
+              ok: false,
+              name,
+              msg: '删除 ' + name + ' 返回 ' + result + '，但校验失败：' +
+                String((e2 && (e2.message || e2.errMsg)) || e2)
+            }
+          }
+          return {
+            ok: !stillExists,
+            name,
+            deletedCount: result === 'deleted' ? 1 : 0,
+            result,
+            msg: stillExists
+              ? '删除 ' + name + ' 失败：' + result
+              : (result === 'missing' ? name + ' 本来就不存在' : '删除 ' + name + ' 成功')
+          }
+        } catch (e) {
+          return { ok: false, name, msg: '删除 ' + name + ' 异常：' + String((e && (e.message || e.errMsg)) || e) }
+        }
+      }
+      const codes = (Array.isArray(event.codes) ? event.codes : [])
+        .map((c) => padCode(c))
+        .filter(Boolean)
+      if (!codes.length) return { ok: false, msg: '缺少要重建的城市代码列表' }
+      if (codes.length > 3) return { ok: false, msg: '单次最多处理 3 个城市，请分批调用' }
+      const targets = []
+      const dropTargets = []
+      const seenTarget = {}
+      const seenDrop = {}
+      const addTarget = (name) => {
+        if (!name || seenTarget[name]) return
+        seenTarget[name] = true
+        targets.push(name)
+      }
+      const addDrop = (name) => {
+        if (!name || seenDrop[name]) return
+        seenDrop[name] = true
+        dropTargets.push(name)
+      }
+      // 旧的无后缀数据表（freeTables / messages / KTV 等）：仅首批传 dropLegacy 时删除
+      if (event.dropLegacy === true) {
+        CITY_TABLE_BASES.forEach((base) => addDrop(base))
+      }
+      codes.forEach((code) => {
+        const city = cityNameOfCode(code)
+        if (!city) return
+        // POI 类多表已合并到 poi<code>，去重后每城市 7 张分表
+        CITY_TABLE_BASES.forEach((base) => {
+          const col = cityTable(base, city)
+          addTarget(col)
+          addDrop(col)
+        })
+        // 只删不建：旧版每类运动单独分表的 POI 集合（如 fit001 / KTV001）
+        POI_BASES.forEach((base) => addDrop(base + padCode(code)))
+        addDrop('ktv' + padCode(code))
+      })
+      if (!targets.length) return { ok: false, msg: '城市代码无效' }
+
+      if (step === 'create') {
+        // 阶段二：严格顺序逐个创建空表（不并发）
+        const created = []
+        const exists = []
+        const failed = []
+        for (let i = 0; i < targets.length; i++) {
+          const col = targets[i]
+          const result = await ensureCollection(col)
+          if (result === 'created') created.push(col)
+          else if (result === 'exists') exists.push(col)
+          else failed.push({ name: col, msg: String(result).replace(/^failed:/, '') })
+        }
+        if (created.length) await touchSyncFlags()
+        return {
+          ok: failed.length === 0,
+          codes,
+          step,
+          createdCount: created.length,
+          existsCount: exists.length,
+          failed,
+          msg: '城市 ' + codes.join(',') + ' 建表：新建 ' + created.length + ' 个、已存在 ' + exists.length +
+            ' 个、失败 ' + failed.length + ' 个' +
+            (failed.length ? '（' + failed[0].name + '：' + failed[0].msg + '）' : '')
+        }
+      }
+
+      // 阶段一：删除旧表并校验删干净；仍有残留则继续删。
+      // 同一阶段内复用同一个管理端实例并发删除（云函数默认 3 秒超时，逐张串行会超时）
+      const app = getManagerApp()
+      const deleted = []
+      let pending = dropTargets.slice()
+      let lastErr = ''
+      for (let attempt = 0; attempt < 4 && pending.length; attempt++) {
+        const size = 20
+        for (let i = 0; i < pending.length; i += size) {
+          const chunk = pending.slice(i, i + size)
+          const results = await Promise.all(chunk.map(async (name) => ({
+            name,
+            result: await dropCollection(app, name)
+          })))
+          results.forEach((r) => {
+            if (r.result === 'deleted') {
+              if (deleted.indexOf(r.name) < 0) deleted.push(r.name)
+            } else if (r.result === 'missing') {
+              /* 本来就不存在 */
+            } else {
+              lastErr = r.name + '：' + String(r.result).replace(/^failed:/, '')
+            }
+          })
+        }
+        let existing = null
+        try {
+          existing = await listExistingCollections(app)
+          if (!existing.length) {
+            existing = null
+            lastErr = lastErr || '获取集合列表为空，无法确认删除结果'
+          }
+        } catch (e) {
+          lastErr = lastErr || ('获取集合列表失败：' + String((e && (e.message || e.errMsg)) || e))
+        }
+        if (existing) {
+          const existSet = {}
+          existing.forEach((n) => { existSet[n] = true })
+          pending = dropTargets.filter((n) => existSet[n])
+        }
+      }
+      const remaining = pending.slice()
+      return {
+        ok: remaining.length === 0,
+        codes,
+        step: 'delete',
+        deletedCount: deleted.length,
+        remaining,
+        msg: '城市 ' + codes.join(',') + ' 删表：删除 ' + deleted.length + ' 个' +
+          (remaining.length
+            ? '、仍有残留 ' + remaining.length + ' 个（' + remaining.slice(0, 5).join(',') + '）'
+            : '、已删干净') +
+          (remaining.length && lastErr ? '；' + lastErr : '')
+      }
+    }
+    case 'initCityCollections': {
+      // 超管按所选城市初始化全部城市分表（集合已存在时跳过）
+      if (!auth.super) return { ok: false, msg: '仅超级管理员可初始化城市分表' }
+      const city = normalizeCity(event.city)
+      if (!isKnownCity(city)) return needCityResult()
+      const created = []
+      const exists = []
+      const failed = []
+      // POI 类多表已合并到 poi<code>，去重后每城市 7 张分表
+      const cols = []
+      const seenCol = {}
+      CITY_TABLE_BASES.forEach((base) => {
+        const col = cityTable(base, city)
+        if (col && !seenCol[col]) {
+          seenCol[col] = true
+          cols.push(col)
+        }
+      })
+      // 每批 5 个并发创建，避免触发云数据库限流或云函数超时
+      for (let i = 0; i < cols.length; i += 5) {
+        const chunk = cols.slice(i, i + 5)
+        const results = await Promise.all(chunk.map(async (col) => {
+          return { col, result: await ensureCollection(col) }
+        }))
+        results.forEach((r) => {
+          if (r.result === 'created') created.push(r.col)
+          else if (r.result === 'exists') exists.push(r.col)
+          else failed.push({ col: r.col, msg: r.result.replace(/^failed:/, '') })
+        })
+      }
+      return {
+        ok: failed.length === 0,
+        city,
+        code: cityCode(city),
+        created,
+        exists,
+        failed,
+        msg:
+          city + '(' + cityCode(city) + ') 分表初始化完成：新建 ' + created.length +
+          ' 个、已存在 ' + exists.length + ' 个、失败 ' + failed.length + ' 个'
       }
     }
     case 'createBackup':

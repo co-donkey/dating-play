@@ -26,7 +26,7 @@ const META_COLLECTION = 'poi_meta'
 const MAX_UPSERT = 100
 const MAX_DISTANCE_KM = 30
 const THREE_MONTHS_MS = 90 * 24 * 60 * 60 * 1000
-const { normalizeCity, cityTable } = require('./cityTable')
+const { normalizeCity, cityCode, isPoiBase, cityTable } = require('./cityTable')
 
 function safeCollection(name) {
   return COLLECTIONS.indexOf(String(name || '')) >= 0 ? String(name) : ''
@@ -53,7 +53,8 @@ function normalizePoi(row, now, baseCollection, city) {
   if (!name || !isFinite(lat) || !isFinite(lng)) return null
   // category 必须是小程序记录分类，否则 _buildList 会按 category 过滤掉；
   // 腾讯自己的类别另存 poiCategory，供地图详情展示。
-  // baseCollection 是不带城市序号的基础集合名（如 freeTables），城市序号只体现在实际分表名上。
+  // baseCollection 是不带城市序号的基础集合名（如 freeTables / paidTables），
+  // 城市序号只体现在实际分表名上（freeTables001 / paidTables001）。
   const recordCategory =
     String(row.recordCategory || '').trim() ||
     (baseCollection === 'freeTables' ? 'free' : 'training')
@@ -79,10 +80,12 @@ function normalizePoi(row, now, baseCollection, city) {
   }
 }
 
-async function listPois(collection) {
+async function listPois(collection, base) {
   const out = []
   const PAGE = 100
   const where = { isHistory: _.neq(true) }
+  // POI 类合并到 poi<code> 一张表：按行内 collection 字段区分运动类别
+  if (isPoiBase(base)) where.collection = base
   for (let skip = 0; ; skip += PAGE) {
     const res = await db
       .collection(collection)
@@ -101,10 +104,8 @@ async function listPois(collection) {
  * 全局更新闸门：只有「距上次更新地点超过 30km」或「距上次更新时间超过 3 个月」
  * 才需要重新调用腾讯位置服务。避免每次进入地图都发网络请求。
  */
-async function checkNeedSync(collection, lat, lng) {
+async function checkNeedSync(collection, base, metaDoc, lat, lng) {
   const now = Date.now()
-  // 集合已按城市序号分表，meta 文档 id 直接用集合名（如 fit001）
-  const metaDoc = collection
   let meta = null
   try {
     const res = await db.collection(META_COLLECTION).doc(metaDoc).get()
@@ -115,7 +116,9 @@ async function checkNeedSync(collection, lat, lng) {
   // 即便时间地点戳有效，集合为空也必须重新拉取，避免 meta 存在但 POI 数据缺失
   let total = 0
   try {
-    const counted = await db.collection(collection).where({ isHistory: _.neq(true) }).count()
+    const where = { isHistory: _.neq(true) }
+    if (isPoiBase(base)) where.collection = base
+    const counted = await db.collection(collection).where(where).count()
     total = (counted && counted.total) || 0
   } catch (e) {
     total = 0
@@ -157,7 +160,7 @@ async function bumpSyncRev() {
 }
 
 /** 批量写入 POI，并更新该集合的「更新时间地点戳」 */
-async function upsertPois(collection, base, records, city) {
+async function upsertPois(collection, base, metaDoc, records, city) {
   const now = Date.now()
   const result = { created: 0, updated: 0, skipped: 0, failed: 0 }
   const col = db.collection(collection)
@@ -196,9 +199,10 @@ async function upsertPois(collection, base, records, city) {
   }
   // 写入全局更新时间地点戳：下一次进入只需比对这一条，不再逐条判断
   try {
-    await db.collection(META_COLLECTION).doc(collection).set({
+    await db.collection(META_COLLECTION).doc(metaDoc).set({
       data: {
         collection,
+        base,
         city: normalizeCity(city),
         latitude: Number(first.fetchLat) || 0,
         longitude: Number(first.fetchLng) || 0,
@@ -220,15 +224,19 @@ exports.main = async (event) => {
   const base = safeCollection(event && event.collection)
   if (!base) return { ok: false, msg: '不支持的集合：' + String((event && event.collection) || '') }
   const city = normalizeCity(event && event.city)
-  // 城市相关集合名 = 原集合名 + 三位城市序号，如 fit + 上海(002) → fit002
+  // 城市相关集合名 = 原集合名 + 三位城市序号；POI 类统一并到 poi + 三位城市序号（如 fit002 → poi002）
   const collection = cityTable(base, city)
+  // poi_meta 文档 id 仍用「基础表名 + 城市序号」（如 fit002），各类 POI 的更新地点戳互不干扰
+  const metaDoc = base + cityCode(city)
   try {
     if (action === 'list') {
-      return { ok: true, list: await listPois(collection) }
+      return { ok: true, list: await listPois(collection, base) }
     }
     if (action === 'check') {
       const check = await checkNeedSync(
         collection,
+        base,
+        metaDoc,
         Number(event.latitude) || 0,
         Number(event.longitude) || 0
       )
@@ -240,7 +248,7 @@ exports.main = async (event) => {
       if (records.length > MAX_UPSERT) {
         return { ok: false, msg: '单次最多更新 ' + MAX_UPSERT + ' 条，请分批同步' }
       }
-      return Object.assign({ ok: true }, await upsertPois(collection, base, records, city))
+      return Object.assign({ ok: true }, await upsertPois(collection, base, metaDoc, records, city))
     }
     return { ok: false, msg: '未知操作：' + action }
   } catch (e) {

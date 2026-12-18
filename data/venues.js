@@ -9,10 +9,10 @@
 const { metersBetween } = require('../utils/geo')
 
 /**
- * 城市索引表（data/city.json）：83 个城市，code 为三位数序号（001~083），
- * 城市相关云端集合名 = 原集合名 + code，如 fit001 / paidTables001。
+ * 城市索引表（data/city.json，小程序端使用同内容的 data/city.js）：83 个城市，code 为三位数序号（001~083），
+ * 城市相关云端集合名 = 基础表名 + code，如 fit001 / freeTables001 / paidTables001。
  */
-const CITY_INDEX = require('./city.json')
+const CITY_INDEX = require('./city.js')
 
 const DEFAULT_CITY_NAME = '北京'
 const DEFAULT_CITY_CODE = '001'
@@ -46,7 +46,7 @@ function cityCode(name) {
   return hit && hit.code ? hit.code : DEFAULT_CITY_CODE
 }
 
-/** 城市相关云端集合名：base + 三位城市序号，如 fit + 001 → fit001 */
+/** 城市相关云端集合名：基础表名 + 三位城市序号，如 freeTables + 001 → freeTables001、fit + 001 → fit001 */
 function cityTable(base, city) {
   return String(base || '') + cityCode(city)
 }

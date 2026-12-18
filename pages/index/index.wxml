@@ -2154,6 +2154,10 @@ module.exports.locText = locText
               <text>密码管理</text>
               <text class="admin-menu-arrow">›</text>
             </view>
+            <view class="admin-menu-item admin-menu-danger" wx:if="{{isSuperAdmin}}" bindtap="onResetCityCollections">
+              <text>一键清空数据表</text>
+              <text class="admin-menu-arrow">›</text>
+            </view>
           </view>
           <view class="admin-menu-group">
             <view class="admin-menu-item" wx:if="{{isSuperAdmin}}" bindtap="onSuperAdminOpen">

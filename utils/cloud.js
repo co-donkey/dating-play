@@ -3,9 +3,9 @@
  *
  * 云数据库集合（数据表）：
  *   城市相关表一律按 data/city.json 的三位城市序号分表：集合名 = 基础表名 + 城市序号，
- *   如 freeTables + 北京(001) → freeTables001、messages + 上海(002) → messages002。
+ *   如 freeTables + 北京(001) → freeTables001、paidTables + 北京(001) → paidTables001。
  *   freeTables     —— 免费球场（free）运行时新增记录（场地条件压缩为 12 位 venueCode）
- *   training_records / paidTables —— 运动场馆（training）运行时新增记录（同上）
+ *   paidTables     —— 运动场馆（training）运行时新增记录（同上）
  *   buddy_records    —— 搭子（buddy）运行时新增记录
  *   messages         —— 搭子留言（_id = 留言 id）
  *   venue_supplements —— 用户在详情页提交的场馆描述 / 音视频补充表单（status = pending / approved / rejected）
@@ -49,12 +49,26 @@ function currentCityName() {
   }
 }
 
+/** 超级管理员登录标记（storage）：该客户端不因服务器端数据为空删除本地 storage */
+const SUPER_ADMIN_SESSION_KEY = 'super_admin_session'
+
+/** 是否超级管理员登录的客户端 */
+function isSuperAdminClient() {
+  try {
+    return !!wx.getStorageSync(SUPER_ADMIN_SESSION_KEY)
+  } catch (e) {
+    return false
+  }
+}
+
 /** 表格模块：云端合并直接写表 storage 后调用 invalidateCache() 失效 allVenues 缓存 */
 const tableMod = require('./table')
 const { encodeVenueCode, decodeVenueCode, venueCodeFields } = tableMod
 const { cityTable } = require('../data/venues')
 /** 场馆描述 / 音视频补充数据（正式覆盖 + 待审核表单） */
 const venueInfo = require('./venueInfo')
+/** god.zip 城市匹配文件生成的 hotbuddy（同步到云端搭子分表） */
+const zipDataMod = require('./zipData')
 
 /** 三张数据表的本地缓存 key（与 data/table-*.js 的 storageKey 一致） */
 const TABLE_KEYS = ['table_free', 'table_training', 'table_buddy']
@@ -1444,13 +1458,15 @@ async function doSyncAll(out) {
   const dirtyKeys = {}
 
   // 4a. 跨端删除同步：本地已同步的行，远端已标记历史或已物理删除 → 本地移除
+  //     超级管理员客户端：服务器端数据为空（如刚清空重建分表）时不因远端缺失删除本地 storage
+  const keepLocalOnMissing = isSuperAdminClient()
   TABLE_KEYS.forEach((key) => {
     const rows = tableRows[key]
     const kept = rows.filter((r) => {
       if (!r || !r.id || !r.cloudSynced) return true // 本地新增未推送成功 / 内置示例：保留
       const d = remoteMap[r.id]
       if (d && d.isHistory === true) return false // 其他端标记历史 → 本机同步移除
-      if (!d) return false // 远端已物理删除（管理员清理历史）→ 本机同步移除
+      if (!d) return keepLocalOnMissing // 远端缺失：超管客户端保留本地；其他端同步移除
       return true
     })
     if (kept.length !== rows.length) {
@@ -1523,11 +1539,12 @@ async function doSyncAll(out) {
   }
   const local = readStorage(MSG_KEY, [])
   // 5a. 其他端标记历史 / 已物理删除的留言 → 本机同步移除
+  //     超级管理员客户端：服务器端为空时不删除本地留言
   const keptMsgs = local.filter((m) => {
     if (!m || !m.id || !m.cloudSynced) return true
     const d = remoteMsgs.find((x) => x.id === m.id)
     if (d && d.isHistory === true) return false
-    if (!d) return false
+    if (!d) return keepLocalOnMissing
     return true
   })
   if (keptMsgs.length !== local.length) {
@@ -2150,6 +2167,68 @@ function updateVenueRecord(id, category, patch) {
   return callAdmin('updateVenueRecord', { id, category, patch })
 }
 
+/**
+ * 客户端从 god.zip 中匹配当前城市的文件生成 hotbuddy 后，把数据同步到云端搭子分表。
+ * 仅当云端该城市搭子表为空时执行（清空数据表后的回填），分批调用 admin/syncHotBuddies 服务端写入。
+ */
+async function syncGodCityBuddies() {
+  if (!ready()) return { ok: false, skipped: true, synced: 0 }
+  const city = currentCityName()
+  let rows = []
+  try {
+    rows = zipDataMod.cityGodBuddies(city)
+  } catch (e) {
+    rows = []
+  }
+  if (!rows || !rows.length) return { ok: true, skipped: true, synced: 0 }
+  // 云端该城市搭子表已有数据：无需重复同步
+  try {
+    const probe = await db().collection(recordCollection('buddy', city)).limit(1).get()
+    if (probe && probe.data && probe.data.length) {
+      return { ok: true, skipped: true, synced: 0 }
+    }
+  } catch (e) {
+    /* 集合不存在（刚被清空）→ 继续同步 */
+  }
+  let synced = 0
+  let failed = 0
+  const BATCH = 50
+  for (let i = 0; i < rows.length; i += BATCH) {
+    const chunk = rows.slice(i, i + BATCH)
+    const res = await new Promise((resolve) => {
+      wx.cloud.callFunction({
+        name: 'admin',
+        data: { action: 'syncHotBuddies', city, rows: chunk },
+        success: (r) => resolve((r && r.result) || { ok: false }),
+        fail: () => resolve({ ok: false })
+      })
+    })
+    if (res && res.ok) synced += Number(res.synced) || 0
+    else failed += chunk.length
+  }
+  if (synced > 0) markDirty()
+  return { ok: failed === 0, synced, failed }
+}
+
+/** 超管一键清空数据表：按城市代码分批删除已有城市分表并重建空表 */
+function resetCityCollections(payload) {
+  return new Promise((resolve) => {
+    if (!ready()) {
+      resolve({ ok: false, msg: '云开发未配置' })
+      return
+    }
+    wx.cloud.callFunction({
+      name: 'admin',
+      data: Object.assign({ action: 'resetCityCollections', city: currentCityName() }, payload || {}),
+      success: (res) => resolve((res && res.result) || { ok: false, msg: '云函数无返回' }),
+      fail: (e) => {
+        const err = (e && (e.errMsg || e.message)) || '未知错误'
+        resolve({ ok: false, msg: '云函数调用失败：' + err })
+      }
+    })
+  })
+}
+
 /** 推送失败的留言回退 cloudSynced 标记 */
 function resetMsgSynced(id) {
   const msgs = readStorage(MSG_KEY, [])
@@ -2418,6 +2497,8 @@ module.exports = {
   adminDeleteHistory,
   adminImportVenueRecords,
   exportDataBackup,
+  syncGodCityBuddies,
+  resetCityCollections,
   setBackupInfo,
   listPois,
   checkPoiSync,

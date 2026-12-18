@@ -17,7 +17,7 @@
  *   热数据：hotfree / hotpaid / hotktv / hotbar / hotbad / hotfit / hotpark / hotswim / hothealth
  *   生成结果：hot_buddies（搭子行）、hot_venue_assoc（场馆关联搭子信息）、god_hot_zip_meta（缓存元信息）
  */
-const { matchCity } = require('../data/venues')
+const { matchCity, cityCode } = require('../data/venues')
 
 const META_KEY = 'god_hot_zip_meta'
 const BUDDIES_KEY = 'hot_buddies'
@@ -524,6 +524,101 @@ function parseZipEntries(files, kind) {
     }
   })
   return { god, hot }
+}
+
+/** 正则转义：把字符串中的正则特殊字符转义 */
+function escapeReg(v) {
+  return String(v == null ? '' : v).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+/**
+ * 解压出的文件是否属于当前城市：文件名 / 所在目录名包含城市名或三位城市代码（不区分大小写）
+ * （如 北京.json、001.json、hot_北京.json、北京/hotfree.json、freeTables001.json、paidTables001.json）
+ */
+function fileMatchesCity(file, city) {
+  const cityName = String(city || currentCityName()).trim()
+  if (!cityName) return false
+  const code = cityCode(cityName)
+  // 字母大小写兼容：统一用 i 标志的正则判断文件名 / 目录名是否包含城市名或城市代码
+  const cityRe = new RegExp('(' + escapeReg(cityName) + '|' + escapeReg(code) + ')', 'i')
+  const parts = []
+  if (file && file.name) parts.push(String(file.name))
+  if (file && file.path) {
+    String(file.path).replace(/\\/g, '/').split('/').forEach((seg) => {
+      if (seg) parts.push(seg)
+    })
+  }
+  return parts.some((p) => cityRe.test(p))
+}
+
+/** 按文件名 / 目录名推断场馆表配置（表名、hot 名、集合名、运动关键词，不区分大小写） */
+function tableCfgFromText(text) {
+  const raw = String(text || '')
+  const key = normalizeFileName(raw)
+  if (key) {
+    // 兼容带城市序号的文件名：freeTables001 → freeTables
+    const baseKey = key.replace(/\d{3}$/, '')
+    const godKey = GOD_FILE_MAP[key] || GOD_FILE_MAP[baseKey]
+    if (godKey) return TABLES.find((t) => t.key === godKey) || null
+    const hotKey = HOT_FILE_MAP[key] || HOT_FILE_MAP[baseKey]
+    if (hotKey) return TABLES.find((t) => t.hot === hotKey) || null
+  }
+  if (!raw) return null
+  return TABLES.find((t) => {
+    const names = [t.key, t.hot, t.collection, t.keyword, t.sport].filter(Boolean)
+    return names.some((n) => new RegExp(escapeReg(n), 'i').test(raw))
+  }) || null
+}
+
+/** 按行内运动 / 关键词字段推断场馆表配置 */
+function tableCfgFromRow(row) {
+  if (!row || typeof row !== 'object') return null
+  const sport = String(pickField(row, ['运动', 'sport', 'keyword', '项目']) || '').trim().toLowerCase()
+  if (!sport) return null
+  return TABLES.find((t) => {
+    const names = [t.key, t.collection, t.keyword, t.sport].filter(Boolean)
+    return names.some((n) => {
+      const s = String(n).toLowerCase()
+      return sport === s || sport.indexOf(s) >= 0
+    })
+  }) || null
+}
+
+/**
+ * 解析 god.zip 中名称匹配当前城市的文件：
+ * - 搭子类行（文件名含 hot / 搭子 / buddy，或行内为搭子特征字段）→ 写入 hot 表，由静态搭子生成器生成 hotbuddy
+ * - 场馆类行 → 按文件名或行内 category 写入对应场馆表
+ */
+function parseCityFiles(files, city) {
+  const god = {}
+  const hot = {}
+  const matched = []
+  let hotRows = 0
+  let venueRows = 0
+  ;(files || []).forEach((f) => {
+    if (!fileMatchesCity(f, city)) return
+    const rows = extractRows(f.content)
+    if (!Array.isArray(rows) || !rows.length) return
+    const fileName = String((f && f.path) || (f && f.name) || '')
+    const lowerName = fileName.toLowerCase()
+    const cfgFromFile = tableCfgFromText(fileName)
+    const looksHot = /hot|搭子|buddy/.test(lowerName) || looksLikeBuddyRow(rows[0])
+    if (looksHot) {
+      const cfg = cfgFromFile || tableCfgFromRow(rows[0]) || TABLES[0]
+      hot[cfg.hot] = (hot[cfg.hot] || []).concat(rows)
+      hotRows += rows.length
+    } else {
+      let cfg = cfgFromFile || tableCfgFromRow(rows[0])
+      if (!cfg) {
+        const cat = String((rows[0] && rows[0].category) || '').trim()
+        cfg = cat === 'training' ? TABLES[1] : TABLES[0]
+      }
+      god[cfg.key] = (god[cfg.key] || []).concat(rows)
+      venueRows += rows.length
+    }
+    matched.push(fileName)
+  })
+  return { god, hot, matched, hotRows, venueRows }
 }
 
 /* ---------------- 下载与解压 ---------------- */
@@ -1075,7 +1170,6 @@ function loadCache() {
     venues[cfg.key] = rows
     if (cfg.isPoi && cfg.collection) poiByCollection[cfg.collection] = rows
   })
-  if (poiByCollection.KTV) poiByCollection.ktv = poiByCollection.KTV
   const buddies = _buddies || []
   const assoc = _assoc || {}
   _memo = { venues, poiByCollection, buddies, assoc }
@@ -1097,17 +1191,28 @@ function godVenueRows() {
 function poiRowsForCollection(collection) {
   const name = String(collection || '').trim()
   if (!name || name === 'custom') return []
-  const cache = loadCache()
-  if (cache.poiByCollection[name]) return cache.poiByCollection[name]
-  const lower = name.toLowerCase()
-  if (lower === 'ktv') return cache.poiByCollection.KTV || cache.poiByCollection.ktv || []
-  const hit = Object.keys(cache.poiByCollection).find((k) => k.toLowerCase() === lower)
-  return hit ? cache.poiByCollection[hit] : []
+  return loadCache().poiByCollection[name] || []
 }
 
 /** hot.zip 生成的搭子行 */
 function generatedBuddies() {
   return loadCache().buddies
+}
+
+/**
+ * 当前城市从 god.zip 城市匹配文件生成的 hotbuddy 行（供同步到云端搭子分表）。
+ * 只有本次 god.zip 中确实匹配到当前城市文件时才返回数据。
+ */
+function cityGodBuddies(city) {
+  const target = String(city || currentCityName()).trim()
+  const meta = readStorage(META_KEY, {})
+  if (!meta || !Array.isArray(meta.godCityFiles) || !meta.godCityFiles.length) return []
+  if (meta.godCity && meta.godCity !== target) return []
+  return loadCache().buddies.filter((row) => {
+    if (!row || !row.fromHot) return false
+    const c = String(row.city || '').trim()
+    return !c || c === target
+  })
 }
 
 /** 场馆关联的搭子信息（由 hot 文件按场馆 id 匹配生成） */
@@ -1147,8 +1252,13 @@ function ensure() {
     const meta = Object.assign({}, readStorage(META_KEY, {}))
     const today = todayKey(Date.now())
     const info = await readBackupInfo()
-    // 上次缓存为空（旧版本 / zip 内容异常）时重新下载，避免一直停留在空数据
-    const needGod = !meta.godAt || !(Number(meta.godCount) > 0)
+    // 上次缓存为空（旧版本 / zip 内容异常）或云端 god.zip 文件已更换时重新下载，避免一直停留在空数据 / 旧数据
+    const remoteGodId = String((info && info.godFileID) || '')
+    const needGod =
+      !meta.godAt ||
+      !(Number(meta.godCount) > 0) ||
+      (!!remoteGodId && meta.godFileID !== remoteGodId) ||
+      (!!meta.godCity && meta.godCity !== currentCityName())
     const needHot = !meta.hotAt || meta.hotDay !== today || !(Number(meta.hotCount) > 0)
     const baseDir = (wx.env && wx.env.USER_DATA_PATH ? wx.env.USER_DATA_PATH : '') + '/zipcache'
 
@@ -1163,6 +1273,14 @@ function ensure() {
           const dir = await unzipTo(zipPath, baseDir + '/god')
           const files = readDirFiles(dir, [])
           const parsed = parseZipEntries(files, 'god')
+          // 按城市命名的文件：只处理名称匹配当前城市的文件
+          const cityParsed = parseCityFiles(files, currentCityName())
+          Object.keys(cityParsed.god).forEach((key) => {
+            parsed.god[key] = (parsed.god[key] || []).concat(cityParsed.god[key])
+          })
+          Object.keys(cityParsed.hot).forEach((key) => {
+            parsed.hot[key] = (parsed.hot[key] || []).concat(cityParsed.hot[key])
+          })
           let godRows = 0
           GOD_KEYS.forEach((key) => {
             const cfg = TABLES.find((t) => t.key === key)
@@ -1180,15 +1298,26 @@ function ensure() {
               if (Array.isArray(rows) && rows.length) writeStorage(hk, rows)
             }
           })
+          // 记录本次匹配到当前城市的 zip 文件（供 hotbuddy 生成后同步云端数据库）
+          meta.godFileID = remoteGodId || meta.godFileID || ''
+          meta.godCity = cityParsed.matched.length ? currentCityName() : ''
+          meta.godCityFiles = cityParsed.matched
+          meta.godCityHotRows = cityParsed.hotRows
+          result.cityMatched = cityParsed.matched
+          result.cityHotRows = cityParsed.hotRows
           // 解析到数据才记录缓存时间：zip 内容异常 / 为空时下次启动重试
-          if (godRows > 0) {
+          if (godRows > 0 || cityParsed.hotRows > 0) {
             meta.godAt = Date.now()
-            meta.godCount = godRows
+            meta.godCount = godRows + cityParsed.hotRows
           } else {
             meta.godCount = 0
           }
           result.downloadedGod = true
-          console.log('[zipData] god.zip 解压完成：文件', files.map((f) => f.name).join(','), '有效记录', godRows)
+          console.log(
+            '[zipData] god.zip 解压完成：文件', files.map((f) => f.name).join(','),
+            '有效记录', godRows,
+            cityParsed.matched.length ? ('城市匹配文件 ' + cityParsed.matched.join(',') + ' hot 行 ' + cityParsed.hotRows) : ''
+          )
         } catch (e) {
           console.log('[zipData] god.zip 解压失败', e)
         }
@@ -1287,6 +1416,7 @@ module.exports = {
   godVenueRows,
   poiRowsForCollection,
   generatedBuddies,
+  cityGodBuddies,
   assocForVenue,
   getGodRows,
   getHotRows,

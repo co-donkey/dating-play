@@ -5,6 +5,7 @@
   "main": "index.js",
   "dependencies": {
     "wx-server-sdk": "~2.6.3",
-    "adm-zip": "^0.5.10"
+    "adm-zip": "^0.5.10",
+    "@cloudbase/manager-node": "^2.4.1"
   }
 }
