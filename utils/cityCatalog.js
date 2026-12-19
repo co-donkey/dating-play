@@ -1,31 +1,11 @@
 /**
- * 云端城市列表：读取云存储 backup/ 目录下的 city.json（按目录文件名检索，city 不区分大小写）。
+ * 云端城市列表：直连云存储读取 backup/city.json（city 不区分大小写）。
  * 首次启动下载到本地缓存并解析；之后启动直接用缓存，不再下载。
+ * 不调用云函数：通过本地探测的云存储根路径拼出 fileID 直接下载。
  */
 const CACHE_KEY = 'cloud_city_catalog_city_v6'
-
-/** 获取云存储 backup/ 目录下的文件列表（Key） */
-function listBackupFiles() {
-  return new Promise((resolve) => {
-    wx.cloud.callFunction({
-      name: 'admin',
-      data: { action: 'listBackupFiles' },
-      success: (res) => {
-        const r = (res && res.result) || {}
-        resolve(Array.isArray(r.files) ? r.files : [])
-      },
-      fail: (err) => {
-        console.error('[cityCatalog] 获取 backup 目录文件列表失败', err)
-        resolve([])
-      }
-    })
-  })
-}
-
-/** 取路径中的文件名 */
-function baseName(p) {
-  return String(p || '').replace(/\\/g, '/').split('/').pop()
-}
+/** 云端 city.json 候选路径（按优先级尝试，覆盖大小写差异） */
+const CITY_FILE_CANDIDATES = ['backup/city.json', 'backup/City.json', 'backup/CITY.JSON']
 
 function readCache() {
   try {
@@ -62,33 +42,20 @@ function applyCached() {
 }
 
 function getCloudRoot() {
-  // 复用 zipData 的备份信息缓存 / 并发去重，避免与启动流程重复请求 admin/getBackupInfo
-  let zipData = null
+  // 复用 backupInfo 的备份信息缓存 / 并发去重（直读 sync_flags/backup + 本地探测云存储，不调用云函数）
+  let backupInfo = null
   try {
-    zipData = require('./zipData')
+    backupInfo = require('./backupInfo')
   } catch (e) {
-    zipData = null
+    backupInfo = null
   }
-  if (zipData && typeof zipData.getCloudRoot === 'function') {
-    return zipData.getCloudRoot().catch((err) => {
+  if (backupInfo && typeof backupInfo.getCloudRoot === 'function') {
+    return backupInfo.getCloudRoot().catch((err) => {
       console.error('[cityCatalog] 获取云存储根路径失败', err)
       return ''
     })
   }
-  return new Promise((resolve) => {
-    wx.cloud.callFunction({
-      name: 'admin',
-      data: { action: 'getBackupInfo' },
-      success: (res) => {
-        const root = String((res && res.result && res.result.root) || '').replace(/\/+$/, '')
-        resolve(root)
-      },
-      fail: (err) => {
-        console.error('[cityCatalog] 获取云存储根路径失败', err)
-        resolve('')
-      }
-    })
-  })
+  return Promise.resolve('')
 }
 
 function downloadText(fileID) {
@@ -171,30 +138,38 @@ function parseCityJson(text) {
   return out
 }
 
-/** 首次启动：检索 backup/ 目录下的 city.json（city 不区分大小写）并下载解析缓存；有缓存则不再下载 */
+/** 首次启动：直连云存储下载 backup/city.json（按候选路径尝试）并解析缓存；有缓存则不再下载 */
 async function ensure() {
   const cached = readCache()
   if (cached) {
     applyCities(cached)
     return cached
   }
-  const files = await listBackupFiles()
-  const key = files.find((p) => /^city\.json$/i.test(baseName(p)))
-  if (!key) {
-    console.error('[cityCatalog] 未找到云端 backup/city.json')
+  const root = await getCloudRoot()
+  if (!root) {
+    console.error('[cityCatalog] 未获取到云存储根路径，暂用内置城市列表')
     return null
   }
-  const root = await getCloudRoot()
-  if (!root) return null
-  const text = await downloadText(root + '/' + String(key).replace(/^\/+/, ''))
+  let text = ''
+  let hit = ''
+  for (const name of CITY_FILE_CANDIDATES) {
+    const fileID = root + '/' + name.replace(/^\/+/, '')
+    const got = await downloadText(fileID)
+    if (got) {
+      text = got
+      hit = name
+      break
+    }
+  }
   if (!text) {
-    console.error('[cityCatalog] 下载云端 ' + key + ' 失败')
+    console.error('[cityCatalog] 未找到或下载云端 backup/city.json 失败')
     return null
   }
   const cities = parseCityJson(text)
   if (!cities.length) return null
   writeCache(cities)
   applyCities(cities)
+  console.log('[cityCatalog] 已从云端更新城市列表', hit, '数量', cities.length)
   return cities
 }
 

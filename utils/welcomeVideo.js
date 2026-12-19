@@ -9,7 +9,7 @@
  * - welcome 缓存到 USER_DATA_PATH/welcome.mp4
  * - cover 缓存到 USER_DATA_PATH/cover.<ext>（图片或视频，元信息存 storage）
  */
-const zipData = require('./zipData')
+const backupInfo = require('./backupInfo')
 
 const WELCOME_LOCAL_NAME = 'welcome.mp4'
 const BACKUP_INFO_KEY = 'god_hot_backup_info'
@@ -146,8 +146,7 @@ function buildCandidates(info) {
   add(readStorage(videoFileIdKey(), ''))
   if (info) {
     add(info.welcomeFileID)
-    const root =
-      info.root || filePrefixFromFileID(info.godFileID) || filePrefixFromFileID(info.hotFileID)
+    const root = info.root || filePrefixFromFileID(info.welcomeFileID) || filePrefixFromFileID(info.coverFileID)
     if (root) {
       if (info.welcomeCloudPath) add(root + String(info.welcomeCloudPath).replace(/^\/+/, ''))
       cityScopedPaths(currentCityName(), ['welcome.mp4']).forEach((p) => add(root + p))
@@ -166,8 +165,7 @@ function buildCoverCandidates(info) {
   }
   if (info) {
     add(info.coverFileID)
-    const root =
-      info.root || filePrefixFromFileID(info.godFileID) || filePrefixFromFileID(info.hotFileID)
+    const root = info.root || filePrefixFromFileID(info.coverFileID) || filePrefixFromFileID(info.welcomeFileID)
     if (root) {
       if (info.coverCloudPath) add(root + String(info.coverCloudPath).replace(/^\/+/, ''))
       cityScopedPaths(currentCityName(), ['cover.mp4', 'cover.mov', 'cover.jpg', 'cover.jpeg', 'cover.png', 'cover.webp']).forEach((p) => add(root + p))
@@ -191,13 +189,13 @@ async function getBackupInfo() {
   if (
     cached &&
     cached._city === city &&
-    (cached.root || cached.welcomeFileID || cached.godFileID || cached.hotFileID)
+    (cached.root || cached.welcomeFileID)
   ) {
     return cached
   }
-  if (zipData && zipData.getBackupInfo) {
+  if (backupInfo && backupInfo.getBackupInfo) {
     try {
-      return await zipData.getBackupInfo(city)
+      return await backupInfo.getBackupInfo(city)
     } catch (e) {
       /* 忽略：退回本地缓存 */
     }
@@ -449,7 +447,7 @@ function resolveLogos() {
       }
       if (Array.isArray(info.logoFileIDs)) info.logoFileIDs.forEach(add)
       const root =
-        info.root || filePrefixFromFileID(info.godFileID) || filePrefixFromFileID(info.hotFileID)
+        info.root || filePrefixFromFileID(info.welcomeFileID) || filePrefixFromFileID(info.coverFileID)
       if (root && Array.isArray(info.logoCloudPaths)) {
         info.logoCloudPaths.forEach((p) => {
           const s = String(p || '').replace(/^\/+/, '')

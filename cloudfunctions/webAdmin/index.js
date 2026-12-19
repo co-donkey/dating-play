@@ -14,7 +14,7 @@ const DEFAULT_PWD = '123'
 const TOKEN_TTL = 2 * 60 * 60 * 1000
 const DEFAULT_CITY = '北京'
 const CITY_RADIUS_M = 80000
-const { CITY_LIST, normalizeCity, normalizeCities, isKnownCity, cityTable, allCityNames } = require('./cityTable')
+const { CITY_LIST, normalizeCity, normalizeCities, isKnownCity, cityCode, cityTable, allCityNames } = require('./cityTable')
 const CITY_CENTERS = CITY_LIST.map((c) => ({
   name: String(c.name || '').trim(),
   latitude: Number(c.latitude),
@@ -68,7 +68,7 @@ function cityDenied(auth) {
 const COLLECTIONS = {
   buddy: 'buddy_records',
   free: 'freeTables',
-  training: 'paidTables',
+  training: 'Tablse',
   users: 'user',
   messages: 'messages',
   reviews: 'venue_supplements',
@@ -101,7 +101,7 @@ function needCity() {
 /** 需要按城市分表的全部基础集合名 */
 const CITY_TABLE_BASES = [
   'freeTables',
-  'paidTables',
+  'Tablse',
   'buddy_records',
   'messages',
   'venue_supplements',
@@ -113,6 +113,15 @@ const CITY_TABLE_BASES = [
   'fit',
   'health',
   'park',
+  'tennis',
+  'golf',
+  'billiards',
+  'cafe',
+  'tea',
+  'puke',
+  'library',
+  'museum',
+  'mahjong',
   'training_records',
   'custom'
 ]
@@ -187,8 +196,14 @@ function syncChangesFor(category, id) {
   return null
 }
 
-/** 云函数直接写业务表后更新远端同步标志；变化过多时回退 full */
-async function touchSyncFlags(changes) {
+/**
+ * 写入单个城市的同步标志（sync_flags/city_<三位序号>，带城市标记 city/code）；
+ * 客户端只读取并认可当前城市（登录 / 设置城市）的标志，非同城不触发同步。
+ */
+async function writeCitySyncFlag(city, changes) {
+  const cityName = normalizeCity(city)
+  const cityNum = cityCode(cityName)
+  const docId = 'city_' + cityNum
   const norm = {}
   if (changes && typeof changes === 'object') {
     SYNC_CHANGE_KEYS.forEach((key) => {
@@ -201,25 +216,41 @@ async function touchSyncFlags(changes) {
     : 0
   const incremental = hasNorm && count <= SYNC_CHANGE_LIMIT
   const data = {
+    city: cityName,
+    code: cityNum,
     at: Date.now(),
     scope: incremental ? 'incremental' : 'full',
     changes: incremental ? norm : null
   }
   try {
-    await db.collection('sync_flags').doc('db').update({
+    await db.collection('sync_flags').doc(docId).update({
       data: Object.assign({ rev: db.command.inc(1) }, data)
     })
   } catch (e) {
-    const code = String((e && (e.code || e.errCode)) || '')
+    const errCode = String((e && (e.code || e.errCode)) || '')
     const msg = String((e && (e.message || e.errMsg)) || '')
-    if (code !== '-502004' && !/not exist|not found|不存在/i.test(msg)) return
+    if (errCode !== '-502004' && !/not exist|not found|不存在/i.test(msg)) return
     try {
-      await db.collection('sync_flags').doc('db').set({
+      await db.collection('sync_flags').doc(docId).set({
         data: Object.assign({ rev: 1 }, data)
       })
     } catch (e2) {
       /* 标志写入失败不影响本次业务操作 */
     }
+  }
+}
+
+/** 云函数直接写业务表后更新远端同步标志（按受影响城市分文档写入） */
+async function touchSyncFlags(changes, cities) {
+  const raw = Array.isArray(cities) ? cities : (cities == null ? [] : [cities])
+  const list = []
+  raw.forEach((c) => {
+    const name = normalizeCity(c)
+    if (name && list.indexOf(name) < 0) list.push(name)
+  })
+  const targets = list.length ? list : [DEFAULT_CITY]
+  for (const city of targets) {
+    await writeCitySyncFlag(city, changes)
   }
 }
 
@@ -495,7 +526,7 @@ exports.main = async (event) => {
       const changes = syncChangesFor(category, id)
       if (action === 'remove') {
         await db.collection(col).doc(id).remove()
-        if (changes) await touchSyncFlags(changes)
+        if (changes) await touchSyncFlags(changes, [found.city])
         return { ok: true, msg: '已删除' }
       }
       const patch = event.patch && typeof event.patch === 'object' ? Object.assign({}, event.patch) : {}
@@ -504,7 +535,7 @@ exports.main = async (event) => {
       delete patch.city
       patch.updatedAt = Date.now()
       await db.collection(col).doc(id).update({ data: patch })
-      if (changes) await touchSyncFlags(changes)
+      if (changes) await touchSyncFlags(changes, [found.city])
       return { ok: true, msg: '已保存' }
     } catch (e) {
       return fail((e && (e.message || e.errMsg)) || '操作失败')
@@ -525,7 +556,7 @@ exports.main = async (event) => {
         await db.collection(reviewCol).doc(id).update({
           data: { status: 'rejected', reviewedAt: Date.now() }
         })
-        await touchSyncFlags({ supplements: [id] })
+        await touchSyncFlags({ supplements: [id] }, [reviewCity])
         return { ok: true, msg: '已驳回' }
       }
       await db.collection(reviewCol).doc(id).update({
@@ -553,7 +584,7 @@ exports.main = async (event) => {
           changes.records = [{ id: item.venueId, category: cat }]
         }
       }
-      await touchSyncFlags(changes)
+      await touchSyncFlags(changes, [reviewCity, normalizeCity(item.city || reviewCity)])
       return { ok: true, msg: '已通过并更新正式记录' }
     } catch (e) {
       return fail((e && (e.message || e.errMsg)) || '审核失败')

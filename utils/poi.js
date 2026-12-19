@@ -22,7 +22,7 @@ const MARKER_BASE = 6000
  */
 function recordCategoryOfCollection(collection) {
   if (collection === 'freeTables') return 'free'
-  if (collection === 'paidTables') return 'training'
+  if (collection === 'Tablse') return 'training'
   return 'training'
 }
 

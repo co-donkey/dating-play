@@ -1,0 +1,6 @@
+{
+  "name": "ops",
+  "version": "1.0.0",
+  "description": "独立运维云函数（零 npm 依赖）",
+  "main": "index.js"
+}

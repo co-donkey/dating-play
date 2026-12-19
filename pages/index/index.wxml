@@ -184,23 +184,17 @@ module.exports.locText = locText
           <view
             wx:for="{{sportCards}}"
             wx:key="name"
-            class="sport-card {{item.custom ? 'sport-card--custom' : ''}} {{pickedSport === item.name ? 'is-picked' : ''}}"
+            class="sport-card {{pickedSport === item.name ? 'is-picked' : ''}}"
             hover-class="sport-card--hover"
             hover-start-time="0"
             hover-stay-time="100"
             data-name="{{item.name}}"
             bindtap="onSportTap"
             aria-role="button"
-            aria-label="约{{item.name}}"
+            aria-label="约{{item.label || item.name}}"
           >
-            <view class="sport-tile" style="background: {{item.color}}">
-              <text class="sport-tile-text" style="color: {{item.ink}}">{{item.logo}}</text>
-            </view>
-            <view class="sport-info">
-              <text class="sport-name">{{item.name}}</text>
-              <text class="sport-meta">{{item.meta}}</text>
-            </view>
-            <view class="sport-arrow" wx:if="{{item.custom}}"></view>
+            <text class="sport-icon">{{item.logo}}</text>
+            <text class="sport-name">{{item.label || item.name}}</text>
           </view>
         </view>
 
@@ -330,19 +324,17 @@ module.exports.locText = locText
     <view class="app-nav-menu" wx:if="{{showAppNavMenu}}">
       <view class="app-nav-title">切换项目</view>
       <scroll-view class="app-nav-list" scroll-y>
-        <view
-          wx:for="{{sportCards}}"
-          wx:key="name"
-          class="app-nav-item {{activeSportName === item.name ? 'active' : ''}}"
-          data-name="{{item.name}}"
-          catchtap="onAppNavSportTap"
-        >
-          <view class="app-nav-tile" style="background: {{item.color}}; color: {{item.ink}}">{{item.logo}}</view>
-          <view class="app-nav-copy">
-            <text class="app-nav-name">{{item.name}}</text>
-            <text class="app-nav-meta">{{item.meta}}</text>
+        <view class="app-nav-grid">
+          <view
+            wx:for="{{sportCards}}"
+            wx:key="name"
+            class="app-nav-item {{activeSportName === item.name ? 'active' : ''}}"
+            data-name="{{item.name}}"
+            catchtap="onAppNavSportTap"
+          >
+            <text class="app-nav-icon">{{item.logo}}</text>
+            <text class="app-nav-name">{{item.label || item.name}}</text>
           </view>
-          <text class="app-nav-arrow">›</text>
         </view>
       </scroll-view>
     </view>
@@ -1634,9 +1626,9 @@ module.exports.locText = locText
   <view class="panel profile-page {{isAdmin ? 'profile-admin' : ''}}" wx:if="{{showProfile}}">
     <view class="panel-handle" wx:if="{{!isAdmin}}"></view>
     <!-- 管理员「数据审核」：客户端上传的场馆数据列表直接覆盖在管理页面上 -->
-    <view class="review-overlay" wx:if="{{isAdmin && (showReview || showReviewUserDetail)}}">
+    <view class="review-overlay" wx:if="{{isAdmin && (adminSub === 'review' || showReviewUserDetail)}}">
       <!-- 审核列表 -->
-      <block wx:if="{{!reviewDetail}}">
+      <block wx:if="{{!reviewDetail && !showReviewUserDetail}}">
         <view class="review-overlay-head">
           <text class="review-overlay-title">数据审核</text>
           <text class="review-overlay-count">待审核 {{reviewList.length}} 条</text>
@@ -1680,7 +1672,7 @@ module.exports.locText = locText
       </block>
 
       <!-- 审核详情：不显示「我找搭子」按钮与搭子信息栏；显示提供者昵称、提交时间、图片/视频轮播 -->
-      <block wx:elif="{{reviewDetail}}">
+      <block wx:elif="{{reviewDetail && !showReviewUserDetail}}">
         <view class="review-overlay-head">
           <text class="review-overlay-title">审核详情</text>
           <text class="review-overlay-count"></text>
@@ -1907,7 +1899,7 @@ module.exports.locText = locText
       <!-- 管理员：后台管理菜单 -->
       <block wx:if="{{isAdmin}}">
         <!-- 用户管理：运动场馆 tab 同款红色主题列表（面板内展示，关闭返回后台菜单） -->
-        <block wx:if="{{showUserMgr}}">
+        <block wx:if="{{adminSub === 'userMgr'}}">
           <view class="user-mgr-page">
             <view class="user-mgr-head">
               <text class="user-mgr-title">用户管理</text>
@@ -1940,7 +1932,7 @@ module.exports.locText = locText
           </view>
         </block>
         <!-- 历史数据：云端过期数据标记 / 三列表格勾选删除 -->
-        <block wx:elif="{{showHistory}}">
+        <block wx:elif="{{adminSub === 'history'}}">
           <view class="history-page">
           <view class="admin-menu-group">
             <view class="admin-user-head">
@@ -1994,9 +1986,74 @@ module.exports.locText = locText
           </view>
         </block>
         <!-- 超级管理员：添加管理员 / 删除管理员 -->
-        <block wx:elif="{{showSuperAdmin}}">
+        <block wx:elif="{{adminSub === 'superAdmin'}}">
           <view class="super-page">
-            <view class="admin-menu-group">
+            <view class="super-tabbar">
+              <view
+                class="super-tab-item {{superTab === 'reset' ? 'active' : ''}}"
+                data-tab="reset"
+                bindtap="onSuperTabTap"
+              >
+                <text class="super-tab-icon">♻️</text>
+                <text class="super-tab-label">重建数据</text>
+              </view>
+              <view
+                class="super-tab-item {{superTab === 'runCity' ? 'active' : ''}}"
+                data-tab="runCity"
+                bindtap="onSuperTabTap"
+              >
+                <text class="super-tab-icon">📍</text>
+                <text class="super-tab-label">运行城市</text>
+              </view>
+              <view
+                class="super-tab-item {{superTab === 'warmBuddy' ? 'active' : ''}}"
+                data-tab="warmBuddy"
+                bindtap="onSuperTabTap"
+              >
+                <text class="super-tab-icon">🔥</text>
+                <text class="super-tab-label">暖场搭子</text>
+              </view>
+              <view
+                class="super-tab-item {{superTab === 'globalLogo' ? 'active' : ''}}"
+                data-tab="globalLogo"
+                bindtap="onSuperTabTap"
+              >
+                <text class="super-tab-icon">🖼️</text>
+                <text class="super-tab-label">全局logo</text>
+              </view>
+              <view
+                class="super-tab-item {{superTab === 'addAdmin' ? 'active' : ''}}"
+                data-tab="addAdmin"
+                bindtap="onSuperTabTap"
+              >
+                <text class="super-tab-icon">👤</text>
+                <text class="super-tab-label">添加管理员</text>
+              </view>
+              <view
+                class="super-tab-item {{superTab === 'deleteAdmin' ? 'active' : ''}}"
+                data-tab="deleteAdmin"
+                bindtap="onSuperTabTap"
+              >
+                <text class="super-tab-icon">🗑️</text>
+                <text class="super-tab-label">删除管理员</text>
+              </view>
+              <view
+                class="super-tab-item {{superTab === 'acl' ? 'active' : ''}}"
+                data-tab="acl"
+                bindtap="onSuperTabTap"
+              >
+                <text class="super-tab-icon">🔐</text>
+                <text class="super-tab-label">集合权限</text>
+              </view>
+            </view>
+            <view class="admin-menu-group" wx:if="{{superTab === 'reset'}}">
+              <view class="super-section">
+                <text class="super-title">重建数据</text>
+                <text class="super-desc">清空所选城市的全部数据表并重新创建空表，操作不可恢复。</text>
+                <view class="super-reset-btn" bindtap="onResetCityCollections">一键清空数据表</view>
+              </view>
+            </view>
+            <view class="admin-menu-group" wx:elif="{{superTab === 'runCity'}}">
               <view class="super-section">
                 <text class="super-title">选择运行城市</text>
                 <view class="switch-select super-form-select" bindtap="toggleSuperRunCityList">
@@ -2013,6 +2070,41 @@ module.exports.locText = locText
                   >{{item}}</view>
                 </view>
               </view>
+            </view>
+            <view class="admin-menu-group" wx:elif="{{superTab === 'warmBuddy'}}">
+              <view class="super-section">
+                <text class="super-title">暖场搭子</text>
+                <text class="super-desc">选择运动类别（可多选）和城市（可多选）。按所选城市逐个读取所选运动类别的场馆 id（带运动前缀），生成四天暖场搭子：id11~id43 为约会地点、day11~day43 为约会时间（day1 首日 ~ day4 第四天），输出 backup/hot-城市名.json 并写入该城市 buddy_records。</text>
+                <text class="super-hot-label">选择运动类别（可多选）</text>
+                <view class="hot-capsules super-hot-sports">
+                  <view
+                    class="hot-capsule {{item.on ? 'on' : ''}}"
+                    wx:for="{{superHotSportOptions}}"
+                    wx:key="name"
+                    data-name="{{item.name}}"
+                    bindtap="onSuperHotSportToggle"
+                  >{{item.name}}</view>
+                </view>
+                <text class="super-hot-label">选择城市（可多选）</text>
+                <view class="hot-capsules super-hot-cities">
+                  <view
+                    class="hot-capsule {{item.on ? 'on' : ''}}"
+                    wx:for="{{superHotCityOptions}}"
+                    wx:key="name"
+                    data-name="{{item.name}}"
+                    bindtap="onSuperHotCityToggle"
+                  >{{item.name}}</view>
+                </view>
+                <view class="super-btn full {{superHotAssigning ? 'super-btn-disabled' : ''}}" bindtap="onSuperHotAssignConfirm">{{superHotAssigning ? '生成中...' : '生成暖场搭子'}}</view>
+              </view>
+            </view>
+            <view class="admin-menu-group" wx:elif="{{superTab === 'globalLogo'}}">
+              <view class="super-section">
+                <text class="super-title">全局logo</text>
+                <text class="super-desc">功能暂未开放。</text>
+              </view>
+            </view>
+            <view class="admin-menu-group" wx:elif="{{superTab === 'addAdmin'}}">
               <view class="super-section">
                 <text class="super-title">添加管理员</text>
                 <view class="super-form-row">
@@ -2048,6 +2140,8 @@ module.exports.locText = locText
                   >{{item.name}}</view>
                 </view>
               </view>
+            </view>
+            <view class="admin-menu-group" wx:elif="{{superTab === 'deleteAdmin'}}">
               <view class="super-section">
                 <text class="super-title">删除管理员</text>
                 <view class="switch-select super-form-select" bindtap="onDeleteAdminToggle">
@@ -2068,7 +2162,14 @@ module.exports.locText = locText
                 </view>
               </view>
             </view>
-            <view class="admin-menu-group">
+            <view class="admin-menu-group" wx:elif="{{superTab === 'acl'}}">
+              <view class="super-section">
+                <text class="super-title">设置集合权限</text>
+                <text class="super-desc">将全部业务集合设为「所有用户可读，仅创建者可读写」（READONLY）；sync_flags、poi_meta、poi 集合设为所有用户可读写（READWRITE），保证多端同步与客户端 POI 写入正常；自动排除 admin_config、admin_auth、admin_web_tokens、user 等敏感集合。</text>
+                <view class="super-btn full {{superAclRunning ? 'super-btn-disabled' : ''}}" bindtap="onSuperSetCollectionAcl">{{superAclRunning ? '设置中...' : '一键设置集合权限'}}</view>
+              </view>
+            </view>
+            <view class="admin-menu-group super-back-bar">
               <view class="admin-menu-item switch-back-item" bindtap="onSuperAdminBack">
                 <text>返回</text>
                 <text class="admin-menu-arrow">‹</text>
@@ -2076,8 +2177,8 @@ module.exports.locText = locText
             </view>
           </view>
         </block>
-        <!-- 开关设置：欢迎词 / 热场数据 -->
-        <block wx:elif="{{showAdminSwitches}}">
+        <!-- 开关设置：欢迎词 -->
+        <block wx:elif="{{adminSub === 'switches'}}">
           <view class="switch-page">
             <view class="admin-menu-group">
               <!-- 欢迎词 -->
@@ -2095,106 +2196,76 @@ module.exports.locText = locText
                     bindinput="onAdminWelcomeInput"
                   />
                 </view>
-              </view>
-              <!-- 第三行：热场数据（搭子种类胶囊） -->
-              <view class="switch-row">
-                <view class="switch-row-head">
-                  <text class="switch-label">热场数据</text>
-                  <switch checked="{{adminHotOn}}" bindchange="onAdminHotSwitch" color="#2563eb" />
-                </view>
-                <view class="switch-row-body" wx:if="{{adminHotOn}}">
-                  <view class="hot-capsules">
-                    <view
-                      class="hot-capsule {{item.on ? 'on' : ''}}"
-                      wx:for="{{hotTypeOptions}}"
-                      wx:key="name"
-                      data-name="{{item.name}}"
-                      bindtap="onHotTypeToggle"
-                    >{{item.name}}</view>
-                  </view>
+                <view class="switch-row-body" wx:else>
+                  <text class="switch-hint">已关闭，使用小程序默认欢迎词</text>
                 </view>
               </view>
             </view>
             <view class="admin-menu-group">
               <view class="admin-menu-item switch-back-item" bindtap="onAdminSwitchesBack">
-                <text>返回</text>
-                <text class="admin-menu-arrow">‹</text>
+                <text>确定</text>
+                <text class="admin-menu-arrow">›</text>
               </view>
             </view>
           </view>
         </block>
-        <!-- 设置：开关设置 / 数据维护 / 历史数据 / 密码管理 -->
-        <block wx:elif="{{showAdminSettings}}">
-          <view class="admin-menu-grid">
-            <view class="admin-menu-item" bindtap="onAdminSwitchesOpen">
-              <text>开关设置</text>
-              <text class="admin-menu-arrow">›</text>
-            </view>
-            <view class="admin-menu-item" bindtap="openPoiUpdate">
-              <text>更新场馆 POI</text>
-              <text class="admin-menu-arrow">›</text>
-            </view>
-            <view class="admin-menu-item" bindtap="onUploadVenueData">
-              <text>上传数据</text>
-              <text class="admin-menu-arrow">›</text>
-            </view>
-            <view class="admin-menu-item" bindtap="openDataBackup">
-              <text>数据备份</text>
-              <text class="admin-menu-arrow">›</text>
-            </view>
-            <view class="admin-menu-item" wx:if="{{backupFilePath}}" bindtap="onExportBackup">
-              <text>转发备份</text>
-              <text class="admin-menu-arrow">›</text>
-            </view>
-            <view class="admin-menu-item" bindtap="onHistoryOpen">
-              <text>历史数据</text>
-              <text class="admin-menu-arrow">›</text>
-            </view>
-            <view class="admin-menu-item" bindtap="onAdminPwdManage">
-              <text>密码管理</text>
-              <text class="admin-menu-arrow">›</text>
-            </view>
-            <view class="admin-menu-item admin-menu-danger" wx:if="{{isSuperAdmin}}" bindtap="onResetCityCollections">
-              <text>一键清空数据表</text>
-              <text class="admin-menu-arrow">›</text>
-            </view>
-          </view>
-          <view class="admin-menu-group">
-            <view class="admin-menu-item" wx:if="{{isSuperAdmin}}" bindtap="onSuperAdminOpen">
-              <text>超级管理员</text>
-              <text class="admin-menu-arrow">›</text>
-            </view>
-            <view class="admin-menu-item" bindtap="onAdminSettingsBack">
-              <text>返回</text>
-              <text class="admin-menu-arrow">‹</text>
-            </view>
-          </view>
-        </block>
+        <!-- 后台管理主页：图标网格（集成设置页全部功能） -->
         <block wx:else>
-          <view class="admin-menu-group">
-            <view class="admin-menu-item" data-key="buddy" bindtap="onAdminManage">
-              <text>搭子管理</text>
-              <text class="admin-menu-arrow">›</text>
+          <view class="admin-icon-grid">
+            <view class="admin-icon-item" data-key="buddy" bindtap="onAdminManage">
+              <view class="admin-icon-tile"><text class="admin-icon-emoji">👥</text></view>
+              <text class="admin-icon-label">搭子管理</text>
             </view>
-            <view class="admin-menu-item" data-key="free" bindtap="onAdminManage">
-              <text>球场管理</text>
-              <text class="admin-menu-arrow">›</text>
+            <view class="admin-icon-item" data-key="free" bindtap="onAdminManage">
+              <view class="admin-icon-tile"><text class="admin-icon-emoji">🏟️</text></view>
+              <text class="admin-icon-label">球场管理</text>
             </view>
-            <view class="admin-menu-item" data-key="training" bindtap="onAdminManage">
-              <text>场馆管理</text>
-              <text class="admin-menu-arrow">›</text>
+            <view class="admin-icon-item" data-key="training" bindtap="onAdminManage">
+              <view class="admin-icon-tile"><text class="admin-icon-emoji">🏢</text></view>
+              <text class="admin-icon-label">场馆管理</text>
             </view>
-            <view class="admin-menu-item" bindtap="onReviewOpen">
-              <text>数据审核</text>
-              <text class="admin-menu-arrow">{{reviewList.length ? reviewList.length + ' 条 ›' : '›'}}</text>
+            <view class="admin-icon-item" bindtap="onReviewOpen">
+              <view class="admin-icon-tile">
+                <text class="admin-icon-emoji">✅</text>
+                <text class="admin-icon-badge" wx:if="{{reviewList.length}}">{{reviewList.length}}</text>
+              </view>
+              <text class="admin-icon-label">数据审核</text>
             </view>
-            <view class="admin-menu-item" bindtap="onAdminUserManage">
-              <text>用户管理</text>
-              <text class="admin-menu-arrow">›</text>
+            <view class="admin-icon-item" bindtap="onAdminUserManage">
+              <view class="admin-icon-tile"><text class="admin-icon-emoji">👤</text></view>
+              <text class="admin-icon-label">用户管理</text>
             </view>
-            <view class="admin-menu-item" bindtap="onAdminSettingsOpen">
-              <text>设置</text>
-              <text class="admin-menu-arrow">›</text>
+            <view class="admin-icon-item" bindtap="onAdminSwitchesOpen">
+              <view class="admin-icon-tile"><text class="admin-icon-emoji">⚙️</text></view>
+              <text class="admin-icon-label">开关设置</text>
+            </view>
+            <view class="admin-icon-item" bindtap="openPoiUpdate">
+              <view class="admin-icon-tile"><text class="admin-icon-emoji">📍</text></view>
+              <text class="admin-icon-label">更新POI</text>
+            </view>
+            <view class="admin-icon-item" bindtap="onUploadVenueData">
+              <view class="admin-icon-tile"><text class="admin-icon-emoji">⬆️</text></view>
+              <text class="admin-icon-label">上传数据</text>
+            </view>
+            <view class="admin-icon-item" bindtap="openDataBackup">
+              <view class="admin-icon-tile"><text class="admin-icon-emoji">💾</text></view>
+              <text class="admin-icon-label">数据备份</text>
+            </view>
+            <view class="admin-icon-item" bindtap="onHistoryOpen">
+              <view class="admin-icon-tile"><text class="admin-icon-emoji">🗂️</text></view>
+              <text class="admin-icon-label">历史数据</text>
+            </view>
+            <view class="admin-icon-item" bindtap="onAdminPwdManage">
+              <view class="admin-icon-tile"><text class="admin-icon-emoji">🔒</text></view>
+              <text class="admin-icon-label">密码管理</text>
+            </view>
+            <view class="admin-icon-item" wx:if="{{isSuperAdmin}}" bindtap="onSuperAdminOpen">
+              <view class="admin-icon-tile"><text class="admin-icon-emoji">👑</text></view>
+              <text class="admin-icon-label">超级管理员</text>
+            </view>
+            <view class="admin-icon-item" wx:if="{{backupFilePath}}" bindtap="onExportBackup">
+              <view class="admin-icon-tile"><text class="admin-icon-emoji">📤</text></view>
+              <text class="admin-icon-label">转发备份</text>
             </view>
           </view>
           <view class="admin-menu-group">
@@ -2302,19 +2373,11 @@ module.exports.locText = locText
   </view>
 
   <!-- 管理员「上传数据」类型选择弹窗 -->
-  <view class="upload-chooser-mask" wx:if="{{showUploadChooser}}" bindtap="closeUploadChooser">
+  <view class="upload-chooser-mask" wx:if="{{adminSub === 'uploadChooser'}}" bindtap="closeUploadChooser">
     <view class="upload-chooser-panel" catchtap="onUploadChooserStop">
       <view class="upload-chooser-head">
         <text class="upload-chooser-title">上传数据</text>
         <text class="upload-chooser-close" bindtap="closeUploadChooser">×</text>
-      </view>
-      <view class="upload-chooser-item" data-type="venue" bindtap="onUploadTypePick">
-        <text class="upload-chooser-name">场馆数据</text>
-        <text class="upload-chooser-desc">JSON / CSV 批量导入球场与场馆</text>
-      </view>
-      <view class="upload-chooser-item" data-type="hot" bindtap="onUploadTypePick">
-        <text class="upload-chooser-name">热场数据</text>
-        <text class="upload-chooser-desc">hot.zip，各分类 JSON 搭子数据</text>
       </view>
       <view class="upload-chooser-item" data-type="cover" bindtap="onUploadTypePick">
         <text class="upload-chooser-name">程序封面</text>
@@ -2327,6 +2390,40 @@ module.exports.locText = locText
       <view class="upload-chooser-item" data-type="logo" bindtap="onUploadTypePick">
         <text class="upload-chooser-name">商业logo</text>
         <text class="upload-chooser-desc">底部轮播的 logo 图片</text>
+      </view>
+    </view>
+  </view>
+
+  <!-- 超级管理员「一键清空数据表」：选择要清空的城市（支持单选 / 多选） -->
+  <view class="reset-city-mask" wx:if="{{showResetCityPicker}}" bindtap="onResetCityCancel">
+    <view class="reset-city-panel" catchtap="onResetCityStop">
+      <view class="reset-city-head">
+        <text class="reset-city-title">选择要清空的城市</text>
+        <text class="reset-city-close" bindtap="onResetCityCancel">×</text>
+      </view>
+      <view class="reset-city-tip">
+        <text class="reset-city-desc">说明：点击城市切换选中，可单选或多选（已选 {{resetCitySelected.length}} 个）；确定后清空所选城市的全部数据表并重建为空表，数据不可恢复。</text>
+        <text class="reset-city-last">上次处理时间：{{resetCityLastText || '暂无清空记录'}}</text>
+      </view>
+      <scroll-view scroll-y class="reset-city-scroll">
+        <view
+          class="reset-city-item {{item.on ? 'on' : ''}}"
+          wx:for="{{resetCityOptions}}"
+          wx:key="name"
+          data-city="{{item.name}}"
+          bindtap="onResetCityToggle"
+        >
+          <text class="reset-city-check">{{item.on ? '✓' : ''}}</text>
+          <text class="reset-city-name">{{item.name}}</text>
+          <text class="reset-city-code">{{item.code}}</text>
+        </view>
+      </scroll-view>
+      <view class="reset-city-actions">
+        <view class="reset-city-btn reset-city-cancel" bindtap="onResetCityCancel">取消</view>
+        <view class="reset-city-btn reset-city-ok" bindtap="onResetCityConfirm">确定</view>
+      </view>
+      <view class="reset-city-all-row">
+        <view class="reset-city-all-btn" bindtap="onResetAllCollections">全库清空（删除云端所有集合）</view>
       </view>
     </view>
   </view>
@@ -2457,7 +2554,7 @@ module.exports.locText = locText
   </view>
 
   <!-- 管理员：更新场地 POI 浮动窗口（覆盖在当前页面之上） -->
-  <view wx:if="{{showPoiUpdate}}" class="poi-update-mask" catchtap="closePoiUpdate">
+  <view wx:if="{{adminSub === 'poiUpdate'}}" class="poi-update-mask" catchtap="closePoiUpdate">
     <view class="poi-update-panel" catchtap="onPoiUpdateStop">
       <view class="poi-update-head">
         <text class="poi-update-title">更新场地 POI</text>
@@ -2465,17 +2562,17 @@ module.exports.locText = locText
       </view>
       <scroll-view class="poi-update-scroll" scroll-y>
         <view class="poi-update-body">
-          <text class="poi-update-label">选择关键词</text>
+          <text class="poi-update-label">选择关键词（可多选）</text>
           <view class="poi-keyword-list">
             <view
-              class="poi-keyword-item {{poiUpdateIndex === index ? 'active' : ''}}"
+              class="poi-keyword-item {{poiUpdateSelected[item] ? 'active' : ''}}"
               wx:for="{{poiUpdateNames}}"
               wx:key="*this"
               data-index="{{index}}"
               catchtap="onPoiUpdatePick"
             >{{item}}</view>
           </view>
-          <view wx:if="{{poiUpdateNames[poiUpdateIndex] === '自定义关键词'}}" class="poi-update-custom">
+          <view wx:if="{{poiUpdateCustomOn}}" class="poi-update-custom">
             <text class="poi-update-label">自定义关键词</text>
             <input
               class="admin-input"
@@ -2496,7 +2593,7 @@ module.exports.locText = locText
   </view>
 
   <!-- 管理员：数据备份浮动窗口（流程类似更新场馆 POI，可多选备份分类） -->
-  <view wx:if="{{showDataBackup}}" class="poi-update-mask" catchtap="closeDataBackup">
+  <view wx:if="{{adminSub === 'dataBackup'}}" class="poi-update-mask" catchtap="closeDataBackup">
     <view class="poi-update-panel" catchtap="onDataBackupStop">
       <view class="poi-update-head">
         <text class="poi-update-title">数据备份</text>

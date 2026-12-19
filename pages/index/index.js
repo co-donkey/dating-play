@@ -7,10 +7,12 @@ const venueInfo = require('../../utils/venueInfo')
 const cloudSync = require('../../utils/cloud')
 /** 通用关键词 POI 检索：登录后台无头同步使用，不需要打开 POI 地图页 */
 const poi = require('../../utils/poi')
-/** 首次启动下载 god.zip / hot.zip 缓存的场馆与搭子数据 */
-const zipData = require('../../utils/zipData')
+/** 云端封面 / 欢迎视频 / 轮播 logo 的备份信息（sync_flags/backup） */
+const backupInfo = require('../../utils/backupInfo')
 /** 欢迎页启动视频 welcome.mp4：本地缓存直接播放，否则云端边下边播并保存到本地 */
 const welcomeVideo = require('../../utils/welcomeVideo')
+/** 暖场搭子：本地生成 + 暂存 + 异步上传（不经过云函数，避免 3 秒超时） */
+const warmBuddyLocal = require('../../utils/warmBuddyLocal')
 
 /** marker 图标（tools/gen-icons.js 生成） */
 const ICON = {
@@ -51,7 +53,7 @@ const INITIAL_LOAD = 50
 const LOAD_STEP = 50
 /** 每批之间的间隔（ms）：给地图渲染留时间，避免一次性 setData 大量 marker 卡顿 */
 const LOAD_INTERVAL = 120
-/** 列表 / 地图标记最多渲染数量：zip 场馆与静态搭子可达数千条，全量 setData 会超过 1MB 导致页面与地图渲染失败 */
+/** 列表 / 地图标记最多渲染数量：场馆与搭子记录可达数千条，全量 setData 会超过 1MB 导致页面与地图渲染失败 */
 const MAX_LIST_ITEMS = 300
 const MAX_MARKERS = 200
 /** 「附近搭子」概览模式：地图上最多渲染的场馆 / 自定位置搭子数量 */
@@ -115,7 +117,9 @@ const ADMIN_KEY = 'admin_session'
 const SUPER_ADMIN_KEY = 'super_admin_session'
 /** 管理员密码（密码管理中可修改），缺省 123 */
 const ADMIN_PWD_KEY = 'admin_password'
-/** 管理员开关设置（城市 / 欢迎词 / 热场数据）缓存 key */
+/** 全库清空进度（中断续跑）：{ phase, round, index, pending, failed, deletedTotal, ... } */
+const WIPE_PROGRESS_KEY = 'reset_wipe_progress'
+/** 管理员开关设置（城市 / 欢迎词）缓存 key */
 const ADMIN_SWITCH_KEY = 'admin_switch_settings'
 /** 管理员名单（本地，默认 admin；用于城市设置里的管理员校验） */
 const ADMIN_NAMES_KEY = 'admin_names'
@@ -123,6 +127,20 @@ const ADMIN_NAMES_KEY = 'admin_names'
 const ADMIN_ACCOUNTS_KEY = 'admin_accounts'
 /** 云端登录返回的可管理城市（以服务端绑定为准，避免本地缓存被篡改） */
 const ADMIN_CITY_BIND_KEY = 'admin_managed_city'
+/**
+ * 管理员子页标识：adminSub === '' 表示后台管理主页（父页面，图标网格）；
+ * 其余值为在父页面上打开的子页面。所有子页面的关闭都回到父页面。
+ */
+const ADMIN_SUB = {
+  REVIEW: 'review',
+  USER_MGR: 'userMgr',
+  SWITCHES: 'switches',
+  POI_UPDATE: 'poiUpdate',
+  UPLOAD_CHOOSER: 'uploadChooser',
+  DATA_BACKUP: 'dataBackup',
+  HISTORY: 'history',
+  SUPER_ADMIN: 'superAdmin'
+}
 /** 每日统计日志最后记录日期（本地去重：每日最多运行一次） */
 const DATING_LOG_LAST_DATE_KEY = 'dating_log_last_date'
 /** 管理员账号 */
@@ -177,21 +195,31 @@ const FORM_LABEL = {
 }
 
 /**
- * 欢迎页运动搭子卡片：logo 用单字（不依赖图片 / emoji），color 为图标底块，
- * meta 为卡片副文案；custom 为整宽定制定制卡片
+ * 欢迎页运动搭子卡片：logo 使用系统 emoji 图标（不依赖本地图片），
+ * label 为展示名称（缺省用 name），name 作为内部运动标识；
+ * custom 为「其他」定制入口（内部仍用「定制」以兼容已有数据与逻辑）
  */
 const SPORT_CARDS = [
-  { name: '乒乓球', logo: '乒', color: '#FF7A4D', ink: '#0D1411', meta: '12 人正在约' },
-  { name: '羽毛球', logo: '羽', color: '#5FB6FF', ink: '#0D1411', meta: '9 人正在约' },
-  { name: '游泳', logo: '泳', color: '#4FE0C0', ink: '#0D1411', meta: '11 人正在约' },
-  { name: '撸铁', logo: '铁', color: '#FF6FA5', ink: '#0D1411', meta: '6 人正在约' },
-  { name: '养生', logo: '养', color: '#8FD14F', ink: '#0D1411', meta: '养生场馆' },
-  { name: 'K歌', logo: '唱', color: '#C084FC', ink: '#ffffff', meta: 'KTV 场馆' },
-  { name: '酒吧', logo: '酒', color: '#F472B6', ink: '#ffffff', meta: '酒吧' },
-  { name: '骑行', logo: '骑', color: '#B7ED3F', ink: '#0D1411', meta: '5 人正在约' },
-  { name: '郊游', logo: '郊', color: '#FFC24D', ink: '#0D1411', meta: '5 人正在约' },
-  { name: '跳舞', logo: '舞', color: '#F472B6', ink: '#ffffff', meta: '公园' },
-  { name: '定制', logo: '＋', color: '#C9FF4F', ink: '#0D1411', meta: '自定义关键词', custom: true }
+  { name: '乒乓球', logo: '🏓' },
+  { name: '羽毛球', logo: '🏸' },
+  { name: '网球', logo: '🎾' },
+  { name: '高尔夫球', logo: '⛳' },
+  { name: '桌球', logo: '🎱' },
+  { name: '游泳', logo: '🏊' },
+  { name: '撸铁', logo: '🏋️' },
+  { name: '养生', logo: '🧘' },
+  { name: 'K歌', logo: '🎤' },
+  { name: '酒吧', logo: '🍻' },
+  { name: '咖啡馆', logo: '☕' },
+  { name: '茶室', logo: '🍵' },
+  { name: '跳舞', label: '舞蹈', logo: '💃' },
+  { name: '骑行', logo: '🚴' },
+  { name: '郊游', logo: '🏕️' },
+  { name: '棋牌室', logo: '🎴' },
+  { name: '麻将馆', logo: '🀄' },
+  { name: '图书馆', logo: '📚' },
+  { name: '博物馆', logo: '🏛️' },
+  { name: '定制', label: '其他', logo: '✨', custom: true }
 ]
 
 /**
@@ -199,28 +227,46 @@ const SPORT_CARDS = [
  * 每种运动使用独立集合；training_records 现为乒乓球专用，其余运动不再共用。
  */
 const SPORT_POI_CONFIG = {
-  乒乓球: { keyword: '乒乓球', collection: 'paidTables', label: '乒乓球馆' },
+  乒乓球: { keyword: '乒乓球馆', collection: 'Tablse', label: '乒乓球馆' },
   free: { keyword: '乒乓球场', collection: 'freeTables', label: '乒乓球场' },
   羽毛球: { keyword: '羽毛球', collection: 'badminton', label: '羽毛球馆' },
+  网球: { keyword: '网球', collection: 'tennis', label: '网球馆' },
+  高尔夫球: { keyword: '高尔夫', collection: 'golf', label: '高尔夫球场' },
+  桌球: { keyword: '台球', collection: 'billiards', label: '桌球馆' },
   游泳: { keyword: '游泳', collection: 'swim', label: '游泳馆' },
   撸铁: { keyword: '健身', collection: 'fit', label: '健身馆' },
   养生: { keyword: '养生', collection: 'health', label: '养生馆' },
   K歌: { keyword: 'KTV', collection: 'KTV', label: 'KTV' },
   酒吧: { keyword: '酒吧', collection: 'bar', label: '酒吧' },
+  咖啡馆: { keyword: '咖啡馆', collection: 'cafe', label: '咖啡馆' },
+  茶室: { keyword: '茶室', collection: 'tea', label: '茶室' },
+  棋牌室: { keyword: '棋牌室', collection: 'puke', label: '棋牌室' },
+  麻将馆: { keyword: '麻将馆', collection: 'mahjong', label: '麻将馆' },
+  图书馆: { keyword: '图书馆', collection: 'library', label: '图书馆' },
+  博物馆: { keyword: '博物馆', collection: 'museum', label: '博物馆' },
   骑行: { keyword: '骑行', collection: 'custom', label: '骑行' },
   郊游: { keyword: '郊游', collection: 'custom', label: '郊游' },
-  跳舞: { keyword: '公园', collection: 'park', label: '公园' }
+  跳舞: { keyword: '公园', collection: 'park', label: '舞蹈' }
 }
 
 /** 附近搭子页顶部统计的固定附加数：展示数 = 实际搭子数 + 当前运动附加数 */
 const BUDDY_COUNT_OFFSET = {
   乒乓球: 247,
   羽毛球: 229,
+  网球: 186,
+  高尔夫球: 42,
+  桌球: 154,
   游泳: 123,
   撸铁: 148,
   养生: 337,
   K歌: 259,
   酒吧: 376,
+  咖啡馆: 208,
+  茶室: 97,
+  棋牌室: 132,
+  麻将馆: 176,
+  图书馆: 64,
+  博物馆: 58,
   骑行: 123,
   郊游: 88,
   跳舞: 66
@@ -263,6 +309,30 @@ function poiRecordChanged(poi, cloudRow) {
     text(poi.recordCategory) !== text(cloudRow.category) ||
     text(poi.category) !== text(cloudRow.poiCategory) ||
     text(poi.keyword) !== text(cloudRow.keyword)
+}
+
+/**
+ * 免费乒乓球场（freeTables）是否与乒乓球馆（Tablse）数据重合：
+ * 同 id、同名同址、或同名且相距 200 米内视为同一个场地，重合的记录直接丢弃。
+ */
+function poiOverlapsTablse(row, tablseRows) {
+  if (!row || !Array.isArray(tablseRows) || !tablseRows.length) return false
+  const norm = (v) => String(v == null ? '' : v).trim().toLowerCase().replace(/\s+/g, '')
+  const id = String(row.id || '').trim()
+  const name = norm(row.name)
+  const addr = norm(row.address)
+  const lat = Number(row.latitude)
+  const lng = Number(row.longitude)
+  return tablseRows.some((t) => {
+    if (!t) return false
+    if (id && String(t.id || '').trim() === id) return true
+    if (!name || norm(t.name) !== name) return false
+    if (addr && norm(t.address) === addr) return true
+    const tlat = Number(t.latitude)
+    const tlng = Number(t.longitude)
+    if (![lat, lng, tlat, tlng].every((n) => isFinite(n))) return false
+    return metersBetween({ latitude: lat, longitude: lng }, { latitude: tlat, longitude: tlng }) <= 200
+  })
 }
 
 /** 这些卡片点击后直接进入「附近搭子」列表，不打开独立 POI 地图页 */
@@ -337,6 +407,8 @@ Page({
     showList: false,
     // 「我」详情页：昵称 / 头像 / 简介 / 退出
     showProfile: false,
+    // 管理员子页：'' 为后台管理主页（父页面），其余值为在其上打开的子页面（见 ADMIN_SUB）
+    adminSub: '',
     myProfile: { nickname: '', avatar: '', intro: '', contact: '' },
     // 游客点「附近搭子 +」时的注册提示页
     showGuestTip: false,
@@ -370,24 +442,24 @@ Page({
     myStatItems: [],
     myStatSummary: null,
     // 管理员：历史数据管理（云端过期数据标记 / 按分类一键删除）
-    showHistory: false,
     historyStats: null,
     historySel: {},
     historySelCount: 0,
     // 管理员备份：下载完成后暂存本地路径，下一次点击由用户手势触发转发/保存
     backupFilePath: '',
-    // 管理员：上传数据选择弹窗（场馆数据 / 热场数据 / 程序封面 / 欢迎视频 / 商业logo）
-    showUploadChooser: false,
+    // 超级管理员：一键清空数据表 —— 城市选择弹窗（单选 / 多选）
+    showResetCityPicker: false,
+    resetCityOptions: [],
+    resetCitySelected: [],
+    resetCityLastText: '',
     // 管理员：更新场馆 POI（关键词选择 / 自定义关键词 / 结果提示）
-    showPoiUpdate: false,
     poiUpdateNames: Object.keys(SPORT_POI_CONFIG).concat(['自定义关键词']),
-    poiUpdateIndex: -1,
+    poiUpdateSelected: {},
+    poiUpdateCustomOn: false,
     poiUpdateKeyword: '',
-    poiUpdateCollection: '',
     poiUpdateResult: '',
     poiUpdating: false,
     // 管理员：数据备份（分类选择弹窗 / 多选状态 / 结果提示）
-    showDataBackup: false,
     backupOptions: [],
     backupSelected: {},
     backupRunning: false,
@@ -402,8 +474,7 @@ Page({
     loginNickname: '',
     loginRememberMe: true,
     loginShowUsers: false,
-    // 管理员页「用户管理」：用户列表展开态、数据与勾选集合
-    showUserMgr: false,
+    // 管理员页「用户管理」：用户列表数据与勾选集合
     mgrUsers: [],
     mgrSel: {},
     mgrSelCount: 0,
@@ -480,8 +551,7 @@ Page({
     infoForm: null,
     // 非管理员详情标题栏资料缺失提示（无图片 / 视频）
     showAddressSupplement: false,
-    // 管理员：数据审核（客户端上传的场馆数据）列表 / 定位标记 / 详情 / 设置子页
-    showReview: false,
+    // 管理员：数据审核（客户端上传的场馆数据）列表 / 定位标记 / 详情
     reviewList: [],
     reviewFocus: null,
     reviewDetail: null,
@@ -493,9 +563,7 @@ Page({
     showReviewUserDetail: false,
     reviewUserDetail: null,
     reviewUserLoading: false,
-    showAdminSettings: false,
     // 管理员：超级管理员子页（添加管理员 / 管理员密码 / 管理城市）
-    showSuperAdmin: false,
     newAdminName: '',
     newAdminPwd: '',
     newAdminCities: [],
@@ -509,19 +577,24 @@ Page({
     // 超级管理员页面：选择运行城市
     superRunCity: '',
     showSuperRunCityList: false,
-    // 管理员：开关设置子页（欢迎词 / 热场数据）
-    showAdminSwitches: false,
+    // 超级管理员页面：暖场搭子（多选运动类别 + 多选城市）/ 全局logo
+    superHotSports: [],
+    superHotSportOptions: [],
+    superHotCities: [],
+    superHotCityOptions: [],
+    superHotAssigning: false,
+    superAclRunning: false,
+    // 超级管理员子页当前功能选项：reset 重建数据 / runCity 运行城市 / warmBuddy 暖场搭子 / globalLogo 全局logo / addAdmin 添加管理员 / deleteAdmin 删除管理员
+    superTab: 'reset',
+    // 管理员：开关设置子页（欢迎词）
     adminCityOn: false,
     adminCity: '',
     adminCityAdmin: '',
     adminCityAdminOk: false,
     adminCityAdminMsg: '',
-    showAdminCityList: false,
     adminWelcomeOn: false,
     adminWelcomeText: '',
     welcomeCustomText: '',
-    adminHotOn: true,
-    hotTypeOptions: [],
     // 地图上方说明：进入时无活动菜单，故为空；点菜单后显示该菜单内容说明
     hint: '',
     list: [],
@@ -566,7 +639,7 @@ Page({
     this._startupMediaResolved = false
     this._startupMediaLoading = false
     // 启动第一时间准备 welcome 视频（最上层播放）与 cover 封面（欢迎页背景），
-    // 与后续数据下载 / hot 搭子生成 / 地图渲染并行执行
+    // 与后续数据同步 / 地图渲染并行执行
     this._prepareStartupMedia()
     this._prepareSplashLogos()
     // 渐进加载运行时状态（首屏 50 条，随后分批补齐）
@@ -619,7 +692,7 @@ Page({
     })
     // 导入场馆统一以正式记录为准：清掉早期写入的详情覆盖，避免旧说明/媒体挡住云端数据
     if (venueInfo.purgeImportedDetails) venueInfo.purgeImportedDetails()
-    // 管理员开关设置（城市 / 欢迎词 / 热场数据）：所有用户启动时生效
+    // 管理员开关设置（城市 / 欢迎词）：所有用户启动时生效
     this._loadAdminSwitchSettings()
     // 欢迎页阶段只在后台定位城市，不构建列表 / marker，避免进入主界面前多余渲染
     this._locateStartCity()
@@ -646,50 +719,12 @@ Page({
         }
       })
     }
-    // hot 搭子异步分批生成完成：失效场馆缓存，空闲时预热合并缓存；进入主界面后延后一帧刷新列表 / 标记
-    if (zipData.onUpdated) {
-      zipData.onUpdated(() => {
-        table.invalidateCache()
-        setTimeout(() => {
-          try {
-            table.allVenues()
-          } catch (e) {
-            /* 忽略预热异常 */
-          }
-        }, 0)
-        if (!this._splashHidden) return
-        setTimeout(() => {
-          if (!this._splashHidden) return
-          this._refreshList()
-          if (this._sportPoiCfg) this._loadSportPoiVenues()
-          this._syncMarkers()
-        }, 0)
-      })
-    }
-    // 欢迎页空闲时预热本地缓存解析（异步一帧），点击运动卡片进入时直接命中缓存
+    // 免费球场 / 乒乓球馆 tab 的云端 POI 场馆：启动即加载，列表渲染时直接可用
+    this._loadTabPoiVenues()
+    // 首次启动：延后一帧执行云端同步，避免阻塞欢迎页和点击运动卡片进入
     setTimeout(() => {
-      try {
-        zipData.godVenueRows()
-      } catch (e) {
-        /* 忽略预热异常 */
-      }
-    }, 50)
-    // 首次启动：异步下载解压 god.zip / hot.zip 并分批生成场馆搭子数据，再执行云端同步；
-    // 全部延后到异步任务 / 下一帧执行，避免阻塞欢迎页和点击运动卡片进入
-    zipData
-      .ensure()
-      .catch(() => {})
-      .then(() => {
-        table.invalidateCache()
-        // 延后一帧再执行云端同步，避免与点击卡片进入同一帧抢占主线程
-        return new Promise((resolve) => setTimeout(resolve, 0)).then(() =>
-          cloudSync
-            .syncGodCityBuddies()
-            .catch(() => ({}))
-            .then(() => cloudSync.syncAll().catch(() => {}))
-        )
-      })
-      .catch(() => {})
+      cloudSync.syncAll().catch(() => {})
+    }, 0)
     // 欢迎封面停留 2 秒，期间后台定位所在城市
    // this._startSplash()
   },
@@ -720,9 +755,14 @@ Page({
         t.key === 'training' ? Object.assign({}, t, { label: sportLabel || '运动场馆' }) : t
       )
     } else {
-      base = (this._sportPoiCfg ? TABS.filter((t) => t.key !== 'free') : TABS).map((t) =>
-        t.key === 'training' && sportLabel ? Object.assign({}, t, { label: sportLabel }) : t
-      )
+      base = (this._sportPoiCfg ? TABS.filter((t) => t.key !== 'free') : TABS).map((t) => {
+        if (t.key === 'training' && sportLabel) return Object.assign({}, t, { label: sportLabel })
+        // 乒乓球入口：免费球场 tab 显示为「乒乓球场」
+        if (t.key === 'free' && isBuddySport(sportName)) {
+          return Object.assign({}, t, { label: SPORT_POI_CONFIG.free.label || '乒乓球场' })
+        }
+        return t
+      })
     }
     return base.concat([
       { key: 'me', label: admin ? '管理员' : '我', color: '#0f172a' }
@@ -831,7 +871,7 @@ Page({
       const regIsAdmin = !!wx.getStorageSync(ADMIN_KEY)
       this.setData({ isAdmin: regIsAdmin, tabs: this._tabsData(regIsAdmin) })
       // 用户管理打开时：注册返回刷新用户列表并清空勾选
-      if (this.data.showUserMgr) this.setData({ mgrUsers: this._mgrUsersSorted(), mgrSel: {} })
+      if (this.data.adminSub === ADMIN_SUB.USER_MGR) this.setData({ mgrUsers: this._mgrUsersSorted(), mgrSel: {} })
       // 欢迎页卡片带来目标页签：注册 / 游客进入后切到对应主程序页面
       this._finishEntryAfterAuth()
     }
@@ -1308,7 +1348,12 @@ Page({
       ktv: 'K歌',
       唱歌: 'K歌',
       公园: '跳舞',
-      广场舞: '跳舞'
+      广场舞: '跳舞',
+      舞蹈: '跳舞',
+      台球: '桌球',
+      咖啡: '咖啡馆',
+      棋牌: '棋牌室',
+      麻将: '麻将馆'
     }
     if (aliases[q]) return aliases[q]
     const names = (card) => {
@@ -1357,44 +1402,131 @@ Page({
     if (!cfg) return Promise.resolve()
     const token = (this._poiLoadToken || 0) + 1
     this._poiLoadToken = token
-    // god.zip 本地缓存：首次启动先用缓存立即展示，再与云端 POI 合并（云端同 id 覆盖缓存）
-    const cachedRows = zipData.poiRowsForCollection(cfg.collection)
-    const applyRows = (rows, keepCached) => {
-      const map = {}
-      if (keepCached) {
-        cachedRows.forEach((row) => {
-          const id = String(row.id || row._id || '')
-          if (id) map[id] = row
-        })
-      }
-      ;(rows || []).forEach((row) => {
-        const id = String(row.id || row._id || '')
-        if (id) map[id] = row
-      })
-      const allRows = Object.keys(map).map((k) => map[k])
-      const matched = allRows.filter((row) => this._poiRowMatchesSport(row, cfg))
-      const venues = matched
+    const applyRows = (rows) => {
+      const venues = (rows || [])
+        .filter((row) => this._poiRowMatchesSport(row, cfg))
         .map((row) => this._poiRowToVenue(row, cfg))
         .filter(Boolean)
       this._sportPoiVenues = venues
       table.setSportVenues(venues)
-      // 运动切换过程中：只预填缓存数据，列表 / 标记由 applyTab 一次性刷新，避免旧页面闪现
+      // 运动切换过程中：列表 / 标记由 applyTab 一次性刷新，避免旧页面闪现
       if (this._suppressPoiRefresh) return
       this._refreshList()
       // 数据异步到达后：原生地图可能仍保留上一分类的图层，下一帧整数组重设
       setTimeout(() => this._syncMarkers(), 80)
     }
-    if (cachedRows.length) applyRows([], true)
     return cloudSync.listPois(cfg.collection)
       .then((res) => {
         if (token !== this._poiLoadToken || this._sportPoiCfg !== cfg) return
         const ok = !!(res && res.ok)
         const rows = ok && Array.isArray(res.list) ? res.list : []
-        // 云端读取失败：保留本地 god.zip 缓存，不清空
-        if (!ok && cachedRows.length) return
-        applyRows(rows, cachedRows.length > 0)
+        // 云端读取失败：保留当前已加载的场馆，不清空
+        if (!ok) {
+          console.log('[POI] 云端读取失败', (res && res.msg) || res)
+          if ((this._sportPoiVenues || []).length) return
+          applyRows([])
+          return
+        }
+        applyRows(rows)
       })
       .catch((err) => { console.log('[POI] 云端读取异常', err) })
+  },
+
+  /**
+   * 读取「免费球场 / 运动场馆（乒乓球馆）」两个底部 tab 的云端 POI 数据：
+   * 云数据库 poi<code> 按行内 collection 字段区分（freeTables → 免费球场，Tablse → 乒乓球馆）。
+   * 同一城市已加载时不重复请求；force 强制刷新（切换城市 / 管理员更新 POI 后）。
+   */
+  _loadTabPoiVenues(force) {
+    const city = this._currentCity()
+    if (!force && this._tabPoiCity === city) {
+      // 只有两个集合都读取成功才视为已加载；部分失败（如免费球场为空）下次进入 tab 会重试
+      if (this._tabPoiVenues && this._tabPoiLoaded) return Promise.resolve()
+      // 同一城市请求进行中：复用进行中的 Promise，避免重复请求
+      if (this._tabPoiPromise) return this._tabPoiPromise
+    }
+    const cityChanged = this._tabPoiCity !== city
+    this._tabPoiCity = city
+    const token = (this._poiTabLoadToken || 0) + 1
+    this._poiTabLoadToken = token
+    if (cityChanged) {
+      // 切换城市：先清空旧城市的 POI 场馆，避免旧城市数据串台
+      this._tabPoiVenues = { free: [], training: [] }
+      this._tabPoiLoaded = false
+      table.setPoiVenues([])
+      table.invalidateCache()
+    }
+    const specs = [
+      { key: 'free', cfg: SPORT_POI_CONFIG.free, category: 'free' },
+      { key: 'training', cfg: SPORT_POI_CONFIG['乒乓球'], category: 'training' }
+    ]
+    // 启动先同步引入本地缓存（poi_rows_<城市>_<集合>）：不依赖网络，列表立即有数据
+    const cacheMap = { free: [], training: [] }
+    let hasCache = false
+    specs.forEach((spec) => {
+      try {
+        const rows = wx.getStorageSync('poi_rows_' + city + '_' + spec.cfg.collection)
+        if (Array.isArray(rows) && rows.length) {
+          hasCache = true
+          cacheMap[spec.key] = rows
+            .map((row) => this._poiRowToVenue(row, spec.cfg, spec.category))
+            .filter(Boolean)
+        }
+      } catch (e) { /* 忽略 */ }
+    })
+    if (hasCache) {
+      this._tabPoiVenues = cacheMap
+      table.setPoiVenues(cacheMap.free.concat(cacheMap.training))
+      table.invalidateCache()
+    }
+    const loadOne = (spec) =>
+      cloudSync.listPois(spec.cfg.collection, city)
+        .then((res) => {
+          const ok = !!(res && res.ok)
+          // 即使 ok=false，只要返回了本地缓存数据也照常展示
+          const rows = Array.isArray(res.list) ? res.list : []
+          if (!ok) console.log('[POI] 读取失败', spec.cfg.collection, (res && res.msg) || res)
+          const venues = rows
+            .map((row) => this._poiRowToVenue(row, spec.cfg, spec.category))
+            .filter(Boolean)
+          return { key: spec.key, venues, ok: ok || venues.length > 0, rows, collection: spec.cfg.collection }
+        })
+        .catch((err) => {
+          console.log('[POI] 读取异常', spec.cfg.collection, err)
+          return { key: spec.key, venues: [], ok: false, rows: [], collection: spec.cfg.collection }
+        })
+    const promise = Promise.all(specs.map(loadOne)).then((results) => {
+      if (this._tabPoiPromise === promise) this._tabPoiPromise = null
+      if (token !== this._poiTabLoadToken) return
+      const map = { free: [], training: [] }
+      let anyOk = false
+      results.forEach((r) => {
+        if (r.ok) anyOk = true
+        if (r.key) {
+          const cachedVenues = (hasCache && cacheMap[r.key]) || []
+          // 该集合读取失败但本地有缓存：保留缓存，避免把已有数据清空
+          const useCached = !r.ok && cachedVenues.length > 0
+          map[r.key] = useCached ? cachedVenues : r.venues
+          if (useCached) anyOk = true
+        }
+        // 本地持久缓存：暖场搭子生成直接读缓存，不再走云函数分页读取
+        if (r.ok && r.collection && Array.isArray(r.rows) && r.rows.length) {
+          try { wx.setStorageSync('poi_rows_' + city + '_' + r.collection, r.rows) } catch (e) { /* 忽略 */ }
+        }
+      })
+      // 全部读取失败：不标记为已加载，下次进入 tab 时重试
+      const allOk = results.length > 0 && results.every((r) => r.ok)
+      this._tabPoiVenues = anyOk ? map : null
+      this._tabPoiLoaded = allOk
+      table.setPoiVenues(anyOk ? map.free.concat(map.training) : [])
+      table.invalidateCache()
+      // 欢迎页阶段 / 运动切换过程中只更新数据，列表与标记由后续渲染统一刷新
+      if (!this._splashHidden || this._suppressPoiRefresh) return
+      this._refreshList()
+      setTimeout(() => this._syncMarkers(), 80)
+    })
+    this._tabPoiPromise = promise
+    return promise
   },
 
   /** 云端 POI 是否属于当前卡片：每类运动独立集合；仅兼容旧混入数据和 custom 自定义关键词 */
@@ -1404,20 +1536,23 @@ Page({
     const keyword = String(cfg.keyword || '').trim().toLowerCase()
     if (!keyword) return true
     const rowKeyword = String(row.keyword || row.sportKeyword || '').trim().toLowerCase()
-    // 同步写入的 POI 带明确关键词：严格相等，避免「羽毛球」场馆混进「乒乓球」集合
-    if (rowKeyword) return rowKeyword === keyword
+    // 同步写入的 POI 带明确关键词：允许「高尔夫」与「高尔夫球」这类包含关系
+    if (rowKeyword) {
+      return rowKeyword === keyword || rowKeyword.indexOf(keyword) >= 0 || keyword.indexOf(rowKeyword) >= 0
+    }
     const hitKeyword = [row.name, row.address, row.poiCategory, row.category, row.recordCategory, cfg.label]
       .some((field) => String(field || '').trim().toLowerCase().indexOf(keyword) >= 0)
     // custom 仍是多个自定义关键词共用，必须靠关键词区分
     if (collection === 'custom') return hitKeyword
-    // training_records 已改为乒乓球专用；这里仅兼容旧版本混入的其他关键词数据
-    if (collection === 'paidTables') return hitKeyword
-    // badminton / swim / bar / park 等独立集合直接信任集合归属
+    // Tablse（乒乓球馆）/ freeTables（乒乓球场）为乒乓球专用集合，无明确关键词时信任集合归属，
+    // 避免场馆名称里没写「乒乓球」就被过滤掉
+    if (collection === 'Tablse' || collection === 'freeTables') return true
+    // 其余独立集合直接信任集合归属
     return true
   },
 
-  /** 云端 POI → 场馆行：字段沿用主流程，类别固定 training，空媒体避免误报 */
-  _poiRowToVenue(row, cfg) {
+  /** 云端 POI → 场馆行：字段沿用主流程，空媒体避免误报；category 默认 training（免费球场传 free） */
+  _poiRowToVenue(row, cfg, category) {
     const loc = row.location || {}
     const lat = Number(row.latitude != null ? row.latitude : (row.lat != null ? row.lat : loc.lat))
     const lng = Number(row.longitude != null ? row.longitude : (row.lng != null ? row.lng : (row.long != null ? row.long : loc.lng)))
@@ -1431,11 +1566,11 @@ Page({
     if (phone) meta.push({ label: '联系电话', value: phone })
     if (row.poiCategory) meta.push({ label: '类别', value: row.poiCategory })
     const id = String(row.id || row._id || '')
-    const assoc = zipData.assocForVenue(id)
+    const cat = category === 'free' ? 'free' : 'training'
     return {
       id,
-      category: 'training',
-      price: 'paid',
+      category: cat,
+      price: cat === 'free' ? 'free' : 'paid',
       name,
       // 列表不展示数据来源标记；POI 来源仍由 source 字段保留
       subtitle: '',
@@ -1444,10 +1579,12 @@ Page({
       phone: phone,
       latitude: lat,
       longitude: lng,
-      city: String(row.city || '').trim(),
-      badge: cfg.label || '运动场馆',
-      badgeColor: '#dc2626',
-      bg: 'linear-gradient(135deg, #f87171 0%, #b91c1c 100%)',
+      city: String(row.city || '').trim() || this._currentCity(),
+      badge: cat === 'free' ? '免费球场' : (cfg.label || '运动场馆'),
+      badgeColor: cat === 'free' ? '#16a34a' : '#dc2626',
+      bg: cat === 'free'
+        ? 'linear-gradient(135deg, #34d399 0%, #059669 100%)'
+        : 'linear-gradient(135deg, #f87171 0%, #b91c1c 100%)',
       tags: [],
       meta,
       media: [],
@@ -1459,10 +1596,6 @@ Page({
       poiCollection: cfg.collection,
       sportKeyword: cfg.keyword,
       source: 'tencent_poi',
-      // hot.zip 按场馆 id 关联生成的搭子信息
-      hotBuddyCount: assoc.hotBuddyCount || 0,
-      hotBuddyIds: assoc.hotBuddyIds || [],
-      hotBuddies: assoc.hotBuddies || [],
       userAdded: false
     }
   },
@@ -1499,6 +1632,7 @@ Page({
     this._entrySport = name
     const buddy = isBuddySport(name)
     const companion = isCompanionSport(name)
+    console.log('_enterSportTarget', name, opts)
     // 切换运动 / 底部 tab / 列表 / 标记 / 标题提示合并为同一次 setData，
     // 关闭旧页面与打开目标项目附近搭子页在同一帧完成，避免中间态闪现旧页面
     const extra = Object.assign({}, opts.extraPatch || {}, {
@@ -1521,6 +1655,10 @@ Page({
       }
     }
     this._suppressPoiRefresh = prevSuppress
+    // 入口运动变化后同步刷新底部 tab 名称（乒乓球入口：运动场馆 → 乒乓球馆、免费球场 → 乒乓球场）
+    const tabPatch = { tabs: this._tabsData(this.data.isAdmin) }
+    Object.assign(this.data, tabPatch)
+    Object.assign(extra, tabPatch)
     // 逻辑状态先行（供 _applyList / _syncMarkers 判定）
     Object.assign(this.data, extra)
     this.applyTab('buddy', { fit: fit, scale: FIRST_TAB_SCALE, showList: true, extra: extra })
@@ -1835,9 +1973,7 @@ Page({
       isAdmin: false,
       isSuperAdmin: false,
       adminSel: {},
-      showReview: false,
-      showAdminSettings: false,
-      showSuperAdmin: false,
+      adminSub: '',
       reviewList: [],
       reviewFocus: null,
       reviewDetail: null,
@@ -1968,10 +2104,7 @@ console.log('onSportTap', name, card)
         showPoiSheet: false,
         showInfoEdit: false,
         infoForm: null,
-        showPoiUpdate: false,
-        showDataBackup: false,
-        showReview: false,
-        showAdminSettings: false,
+        adminSub: '',
         reviewFocus: null,
         reviewDetail: null,
         reviewDetailMedia: [],
@@ -1979,8 +2112,6 @@ console.log('onSportTap', name, card)
         showReviewUserDetail: false,
         reviewUserDetail: null,
         reviewUserLoading: false,
-        showUserMgr: false,
-        showHistory: false,
         showMyStat: false,
         showMyBuddy: false,
         showContact: false,
@@ -2027,6 +2158,7 @@ console.log('onSportTap', name, card)
       mapCenter: { latitude: city.latitude, longitude: city.longitude }
     })
     this._syncCityWelcomeFromStorage(city.name)
+    this._afterCitySwitched()
   },
 
   /** 按运动卡片关键词打开同城 POI 地图（云数据库优先 + 腾讯位置服务补充） */
@@ -2263,7 +2395,7 @@ console.log('onSportTap', name, card)
     // 没有明确卡片关键词时默认同步运动场馆：管理员从主界面登录也要修正/补齐 training_records
     const cfg = poiConfigOf(sport) || SPORT_POI_CONFIG['乒乓球']
     const point = loc || this.userLocation || this._centerPoint() || {}
-    const city = this.data.cityName || this._resolveCity() || CITY.name
+    const city = this._resolveCity() || this.data.cityName || CITY.name
     // 普通管理员只能同步其绑定城市的 POI，避免后台流程绕过城市守卫
     if (!this._adminCityMatch(city)) return
 
@@ -2273,10 +2405,11 @@ console.log('onSportTap', name, card)
       longitude: Number(point.longitude) || 0
     }).then((list) => {
       if (!list.length) return null
-      return cloudSync.upsertPois(cfg.collection, list)
+      // 显式传 city：检索城市与写入的城市分表保持一致（不能只依赖 storage 的 start_city）
+      return cloudSync.upsertPois(cfg.collection, list, city)
     })
 
-    cloudSync.checkPoiSync(cfg.collection, point)
+    cloudSync.checkPoiSync(cfg.collection, point, city)
       .then((res) => {
         if (!res || !res.ok)           // 云端校验失败不阻断：仍尝试检索，同时把错误打到控制台便于定位
           return fetchAndSync()
@@ -2393,11 +2526,13 @@ console.log('onSportTap', name, card)
         this.userLocation = loc
         // 启动城市始终由使用者实时定位决定（不再使用固定城市设置）
         const city = matchCity(loc)
+        const prevCityName = String((this.startCity && this.startCity.name) || this.data.cityName || '').trim()
         if (city) {
           this.startCity = city
           this._saveCity(city.name)
           // 欢迎页城市显示框：更新为当前位置所在城市（已定位标记）
-          this.setData({ splashCity: city.name, splashCityLocated: true })
+          this.setData({ splashCity: city.name, splashCityLocated: true, cityName: city.name })
+          this._syncCityWelcomeFromStorage(city.name)
         }
         // 真实定位在所选城市内（如定位在北京）→ 默认显示 / 搜索中心用真实定位；
         // 异地登录且城市入口为北京 → 用北京系统中心坐标，不被真实定位覆盖
@@ -2415,6 +2550,10 @@ console.log('onSportTap', name, card)
         if (city) patch.splashTip = '已定位到 ' + city.name
         else patch.splashTip = ''
         this.setData(patch)
+        // 定位城市与启动时加载数据的城市不一致：清空旧城市缓存并按新城市重新加载 zip / 云端数据
+        if (city && prevCityName && prevCityName !== city.name) {
+          this._afterCitySwitched()
+        }
         // 欢迎页阶段不构建列表 / 标记，避免定位回调触发全量数据构建造成启动卡顿
         if (this._splashHidden) this._refreshList()
       },
@@ -2464,8 +2603,7 @@ console.log('onSportTap', name, card)
       mediaIndex: 0,
       route: null,
       polyline: [],
-      showReview: false,
-      showAdminSettings: false,
+      adminSub: '',
       reviewFocus: null,
       reviewDetail: null,
       reviewDetailMedia: [],
@@ -2485,6 +2623,8 @@ console.log('onSportTap', name, card)
     }
     // 逻辑状态先行（供 _syncMarkers 判定），视觉状态随列表 / 标记一起提交
     Object.assign(this.data, extra)
+    // 免费球场 / 乒乓球馆 tab：确保云端 POI 场馆已加载（已加载则直接返回）
+    if (tab.key === 'free' || tab.key === 'training') this._loadTabPoiVenues()
     this._applyList(tab.key, !opt || opt.fit !== false, extra, opt && opt.scale)
   },
 
@@ -2698,15 +2838,12 @@ console.log('onSportTap', name, card)
   _toLightVenue(v) {
     if (!v || typeof v !== 'object') return v
     const out = Object.assign({}, v)
-    delete out.hotBuddies
-    delete out.hotBuddyIds
     delete out.media
     delete out.images
     delete out.video
     delete out.videoThumb
     delete out.voice
     delete out.desc
-    delete out.hotSource
     return out
   },
 
@@ -3225,11 +3362,15 @@ console.log('onSportTap', name, card)
       .filter((v) => key !== 'buddy' || this._buddyInCurrentSport(v, v.locId ? buddyVenueMap[v.locId] : null)) // 搭子按入口运动项目分类显示；定制关键词按相关匹配
       .filter((v) => !hidden[v.id]) // 已取消的搭子不再显示
       .filter((v) => {
-        // 运动卡片的云端 POI 按关键词全量展示，不受当前地图中心所在城市过滤
-        if (this._sportPoiCfg && key === 'training' && v.source === 'tencent_poi') {
-          const collection = String(this._sportPoiCfg.collection || '').trim()
-          const rowCollection = String(v.poiCollection || '').trim()
-          return !collection || !rowCollection || rowCollection === collection
+        // 云端 POI 场地（运动卡片 / 免费球场 / 乒乓球馆）：不受地图中心所在城市过滤
+        if (v.source === 'tencent_poi') {
+          if (this._sportPoiCfg && key === 'training') {
+            const collection = String(this._sportPoiCfg.collection || '').trim()
+            const rowCollection = String(v.poiCollection || '').trim()
+            return !collection || !rowCollection || rowCollection === collection
+          }
+          // 免费球场 / 乒乓球馆 tab：POI 按当前城市加载，地图中心未匹配到已收录城市时也保留展示
+          return city === '' || this._venueCity(v) === city
         }
         const vCity = this._venueCity(v)
         // 已收录城市：只显示同城；未收录城市：只显示在该区域添加的记录
@@ -3245,7 +3386,7 @@ console.log('onSportTap', name, card)
         // 被标注过期的搭子：过期时间覆盖为标注时间
         base = this._withExpiredOverride(base)
         const d = metersBetween(center, base)
-        // hot 静态搭子不视为当前用户发布，避免出现「我找搭子 / 不找了」等云端记录操作
+        // 静态搭子不视为当前用户发布，避免出现「我找搭子 / 不找了」等云端记录操作
         const mine = !base.fromHot && !!nick && String(base.name || '').trim() === nick
         // 球场 / 场馆：备注「昵称添加于时间」中「添加于」之前的昵称与登录昵称一致
         // → 「我添加于 + 时间」；否则原样显示
@@ -3806,13 +3947,10 @@ console.log('onSportTap', name, card)
       if (fromProfile) {
         // 关闭「我」面板：地图未操作，提示保持不变，只恢复底部菜单对应标题
         const hadReviewFocus = !!this.data.reviewFocus
-        const patch = {
+        const patch = this._adminSubPatch({
           showProfile: false,
-          showReview: false,
-          showAdminSettings: false,
-          reviewFocus: null,
           activeLabel: curTab ? curTab.label : this.data.activeLabel
-        }
+        })
         if (hadForm && this._hasFormMarker()) this._syncMarkers(patch)
         else if (hadReviewFocus) this.setData(patch, () => this._syncMarkers())
         else this.setData(patch)
@@ -3827,8 +3965,7 @@ console.log('onSportTap', name, card)
       const profile = this._readProfile() || {}
       // 我发布的搭子列表 / 我发出的留言（打开面板时重建）
       const mine = this._buildMyBuddyData()
-      const patch = {
-        showProfile: true,
+      const patch = this._adminSubPatch({
         showList: false,
         // 标题随底部菜单切到「我 / 管理员」；地图未操作，提示保持原样
         activeLabel: meTab ? meTab.label : '我',
@@ -3837,11 +3974,6 @@ console.log('onSportTap', name, card)
         route: null,
         polyline: [],
         showVideo: false,
-        showUserMgr: false,
-        showReview: false,
-        showAdminSettings: false,
-        reviewFocus: null,
-        mgrUsers: [],
         // 我找搭子 / 联系搭子
         myBuddyList: mine.myBuddyList,
         mySentMsgs: mine.mySentMsgs,
@@ -3855,7 +3987,7 @@ console.log('onSportTap', name, card)
           contact: profile.contact || '',
           gender: profile.gender || ''
         }
-      }
+      })
       if (hadForm && this._hasFormMarker()) this._syncMarkers(patch)
       else this.setData(patch)
       return
@@ -3867,15 +3999,12 @@ console.log('onSportTap', name, card)
       // 从「我」面板切回原分类：关闭我的详情页并恢复列表页，地图不重绘、不重算中心
       if (fromProfile) {
         const hadReviewFocus = !!this.data.reviewFocus
-        const patch = {
+        const patch = this._adminSubPatch({
           showProfile: false,
           showList: true,
-          showReview: false,
-          showAdminSettings: false,
-          reviewFocus: null,
           activeLabel: label,
           hint: this._hintFor(this.data.cityName)
-        }
+        })
         if (hadForm && this._hasFormMarker()) this._syncMarkers(patch)
         else if (hadReviewFocus) this.setData(patch, () => this._syncMarkers())
         else this.setData(patch)
@@ -3929,17 +4058,14 @@ console.log('onSportTap', name, card)
   closeList() {
     // 关闭列表页：没有改动地图数据，不重绘标记 / 不重算中心；标题与提示行内容保持不变，不隐藏
     this.setData({ showList: false })
-    // 从管理表单进入的下一级列表：关闭时返回管理表单页面
+    // 从管理菜单进入的下一级列表：关闭时返回管理员主页
     if (this._adminFromMenu) {
       this._adminFromMenu = false
       const profile = this._readProfile() || {}
       const meTab = this._tabsData(this.data.isAdmin).find((t) => t.key === 'me')
-      this.setData({
-        showProfile: true,
+      this.setData(this._adminSubPatch({
+        showList: false,
         activeLabel: meTab ? meTab.label : this.data.activeLabel,
-        showUserMgr: false,
-        mgrUsers: [],
-        mgrSel: {},
         myProfile: {
           nickname: profile.nickname || '游客',
           avatar: profile.avatar || '',
@@ -3947,26 +4073,48 @@ console.log('onSportTap', name, card)
           contact: profile.contact || '',
           gender: profile.gender || ''
         }
-      })
+      }))
     }
   },
 
   /** 关闭「我」详情页 */
   closeProfile() {
+    // 管理员子页内点右上角 ×：关闭当前子页返回后台管理主页，而不是关闭整个面板
+    if (this.data.isAdmin && this.data.adminSub) {
+      this._closeAdminSub()
+      return
+    }
     const tab = this._tabsData(this.data.isAdmin).find((t) => t.key === this.data.activeTab)
     const hadReviewFocus = !!this.data.reviewFocus
-    this.setData({
-      showProfile: false,
-      // 地图未操作：提示保持不变，只把标题恢复为当前底部菜单对应文案
-      activeLabel: tab ? tab.label : this.data.activeLabel,
-      showUserMgr: false,
-      mgrUsers: [],
-      mgrSel: {},
-      showAdminSettings: false,
-      showAdminSwitches: false,
-      showSuperAdmin: false,
-      // 数据审核列表与定位标记复位
-      showReview: false,
+    this.setData(
+      this._adminSubPatch({
+        showProfile: false,
+        // 地图未操作：提示保持不变，只把标题恢复为当前底部菜单对应文案
+        activeLabel: tab ? tab.label : this.data.activeLabel,
+        // 我找搭子 / 联系搭子统计弹窗一并复位
+        showMyBuddy: false,
+        showContact: false,
+        showMyStat: false,
+        myBuddySel: {}
+      }),
+      () => {
+        if (hadReviewFocus) this._syncMarkers()
+      }
+    )
+  },
+
+  /**
+   * 管理员子页统一状态模型：
+   * - adminSub === ''：后台管理主页（父页面，图标网格）
+   * - adminSub === ADMIN_SUB.xxx：在父页面上打开的子页面
+   * 打开子页面统一走 _openAdminSub，关闭 / 取消 / 确定 / 返回 / × 统一走 _closeAdminSub，
+   * 子页面关闭后自然回到父页面。
+   */
+  _adminSubPatch(extra) {
+    return Object.assign({
+      showProfile: true,
+      adminSub: '',
+      // 数据审核：定位标记 / 详情 / 用户数据详情
       reviewFocus: null,
       reviewDetail: null,
       reviewDetailMedia: [],
@@ -3974,15 +4122,46 @@ console.log('onSportTap', name, card)
       showReviewUserDetail: false,
       reviewUserDetail: null,
       reviewUserLoading: false,
-      // 我找搭子 / 联系搭子 / 历史数据二级表单一并复位
-      showMyBuddy: false,
-      showContact: false,
-      showHistory: false,
-      showMyStat: false,
-      myBuddySel: {}
-    }, () => {
-      if (hadReviewFocus) this._syncMarkers()
-    })
+      // 用户管理
+      mgrUsers: [],
+      mgrSel: {},
+      mgrSelCount: 0,
+      // 历史数据
+      historySel: {},
+      historySelCount: 0,
+      // 超级管理员子页及其下拉 / 清空数据表弹窗
+      showResetCityPicker: false,
+      showSuperRunCityList: false,
+      showAdminDeleteList: false,
+      showNewAdminCityList: false,
+      superTab: 'reset',
+      superHotSports: [],
+      superHotSportOptions: [],
+      superHotCities: [],
+      superHotCityOptions: [],
+      superHotAssigning: false,
+      adminDeleteSelected: '',
+      newAdminName: '',
+      newAdminPwd: '',
+      newAdminCities: [],
+      newAdminCityOptions: [],
+      newAdminCityText: '',
+      adminNameList: []
+    }, extra || {})
+  },
+
+  /** 在管理员父页面上打开子页面 */
+  _openAdminSub(sub, extra, cb) {
+    const patch = this._adminSubPatch(Object.assign({}, extra || {}, { adminSub: sub }))
+    if (typeof cb === 'function') this.setData(patch, cb)
+    else this.setData(patch)
+  },
+
+  /** 关闭当前管理员子页面，回到管理员父页面 */
+  _closeAdminSub(extra, cb) {
+    const patch = this._adminSubPatch(extra)
+    if (typeof cb === 'function') this.setData(patch, cb)
+    else this.setData(patch)
   },
 
   /* ---------------- 「我」详情页：我找搭子 / 联系搭子 ---------------- */
@@ -4003,7 +4182,7 @@ console.log('onSportTap', name, card)
         (m.video ? '[视频]' : '')
       return m.text || media || '[媒体]'
     }
-    // 我发布的找搭子信息：昵称与当前登录昵称一致（hot.zip 静态搭子不算用户发布）
+    // 我发布的找搭子信息：昵称与当前登录昵称一致（静态搭子不算用户发布）
     const myBuddyList = all
       .filter((v) => v.category === 'buddy' && !v.fromHot && String(v.name || '').trim() === nick)
       .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
@@ -4191,13 +4370,7 @@ console.log('onSportTap', name, card)
       return
     }
     if (!this._guardAdminCity()) return
-    this.setData({
-      showUserMgr: true,
-      showAdminSettings: false,
-      showHistory: false,
-      showAdminSwitches: false,
-      showReviewUserDetail: false,
-      reviewUserDetail: null,
+    this._openAdminSub(ADMIN_SUB.USER_MGR, {
       mgrUsers: this._mgrUsersSorted(),
       mgrSel: {},
       mgrSelCount: 0
@@ -4206,7 +4379,7 @@ console.log('onSportTap', name, card)
     cloudSync
       .refreshUsers(this._readUserList())
       .then((merged) => {
-        if (!merged || !this.data.showUserMgr) return
+        if (!merged || this.data.adminSub !== ADMIN_SUB.USER_MGR) return
         try {
           wx.setStorageSync(USER_LIST_KEY, merged)
         } catch (e) {
@@ -4262,13 +4435,13 @@ console.log('onSportTap', name, card)
   /** 管理员页「历史数据」：打开历史数据管理面板并加载云端统计 */
   onHistoryOpen() {
     if (!this._guardAdminCity()) return
-    this.setData({ showHistory: true, historyStats: null, historySel: {}, historySelCount: 0 })
+    this._openAdminSub(ADMIN_SUB.HISTORY, { historyStats: null })
     this._loadHistoryStats()
   },
 
   /** 历史数据：返回管理员菜单 */
   onHistoryBack() {
-    this.setData({ showHistory: false, historySel: {}, historySelCount: 0 })
+    this._closeAdminSub()
   },
 
   /** 历史数据：勾选 / 取消勾选要删除的分类 */
@@ -4404,7 +4577,7 @@ console.log('onSportTap', name, card)
     wx.showLoading({ title: '正在备份历史数据', mask: true })
     try {
       const res = await cloudSync.exportDataBackup({
-        keys: ['free', 'sport:paidTables', 'buddies', 'messages'],
+        keys: ['free', 'sport:Tablse', 'buddies', 'messages'],
         localUsers: []
       })
       if (!res || !res.ok) throw new Error((res && res.msg) || '备份失败')
@@ -4439,15 +4612,7 @@ console.log('onSportTap', name, card)
 
   /** 用户管理：返回管理员菜单 */
   onUserMgrBack() {
-    this.setData({
-      showUserMgr: false,
-      mgrUsers: [],
-      mgrSel: {},
-      mgrSelCount: 0,
-      showReviewUserDetail: false,
-      reviewUserDetail: null,
-      reviewUserLoading: false
-    })
+    this._closeAdminSub()
   },
 
   /** 用户管理：勾选 / 取消勾选一个用户（当前登录用户不可勾选） */
@@ -4636,15 +4801,12 @@ console.log('onSportTap', name, card)
     // 目标分类就是当前激活分类：只关闭管理面板并展开列表，不重建列表 / 不重绘地图
     if (key === this.data.activeTab) {
       const hadReviewFocus = !!this.data.reviewFocus
-      const patch = {
+      const patch = this._adminSubPatch({
         showProfile: false,
         showList: true,
-        showReview: false,
-        showAdminSettings: false,
-        reviewFocus: null,
         activeLabel: curTab ? curTab.label : this.data.activeLabel,
         hint: this._hintFor(this.data.cityName)
-      }
+      })
       if (hadReviewFocus) this.setData(patch, () => this._syncMarkers())
       else this.setData(patch)
       return
@@ -4652,56 +4814,451 @@ console.log('onSportTap', name, card)
     this.applyTab(key, { fit: false, showList: true })
   },
 
-  /** 管理员页「设置」：展开数据维护 / 历史数据 / 密码管理 */
-  onAdminSettingsOpen() {
-    if (!this._guardAdminCity()) return
-    this.setData({ showAdminSettings: true, showUserMgr: false, showHistory: false, showAdminSwitches: false, showSuperAdmin: false })
-  },
-
-  /** 设置子页：返回后台管理菜单 */
-  onAdminSettingsBack() {
-    this.setData({ showAdminSettings: false, showHistory: false, showAdminSwitches: false, showSuperAdmin: false, showAdminCityList: false })
-  },
-
-  /** 超级管理员：一键清空数据表（当前为测试：只删除一个集合，成功后退出菜单） */
-  async onResetCityCollections() {
+  /** 超级管理员：一键清空数据表 —— 打开城市选择弹窗（支持单选 / 多选，默认不选中任何城市） */
+  onResetCityCollections() {
     if (!this._adminIsSuper()) {
       wx.showToast({ title: '仅超级管理员可操作', icon: 'none' })
       return
     }
-    const target = 'KTV001'
-    const confirm = await new Promise((resolve) => {
-      wx.showModal({
-        title: '删除测试',
-        content: '将只删除集合 ' + target + '，成功后退出菜单。确定继续？',
-        confirmText: '删除',
-        confirmColor: '#dc2626',
-        success: (r) => resolve(!!(r && r.confirm)),
-        fail: () => resolve(false)
-      })
+    const names = (this.data.cityNames && this.data.cityNames.length ? this.data.cityNames : CITY_NAMES) || []
+    this.setData({
+      showResetCityPicker: true,
+      resetCitySelected: [],
+      resetCityOptions: this._buildResetCityOptions(names, []),
+      resetCityLastText: '读取中...'
     })
-    if (!confirm) return
-    wx.showLoading({ title: '删除中...', mask: true })
-    let res = null
+    // 读取上次处理时间（不阻塞弹窗展示）
+    cloudSync.resetCityCollections({ info: true }).then((r) => {
+      if (!this.data.showResetCityPicker) return
+      this.setData({ resetCityLastText: this._formatResetLastText(r) })
+    }).catch(() => {
+      if (!this.data.showResetCityPicker) return
+      this.setData({ resetCityLastText: '暂无清空记录' })
+    })
+  },
+
+  /** 上次清空处理时间文本 */
+  _formatResetLastText(r) {
+    if (!r || !r.ok || !Number(r.lastAt)) return '暂无清空记录'
+    const t = String(r.lastTimeText || '').trim()
+    const city = String(r.lastCity || '').trim()
+    const code = String(r.lastCode || '').trim()
+    const who = city ? city + (code ? '(' + code + ')' : '') : ''
+    const result = r.lastOk === false ? '失败' : '成功'
+    return (t || '') + (who ? ' ' + who : '') + ' ' + result
+  },
+
+  /** 生成清空城市选项（带是否已选标记，WXML 不支持 indexOf） */
+  _buildResetCityOptions(names, selected) {
+    const sel = selected || []
+    return (names || []).map((name) => ({
+      name,
+      code: cityCode(name),
+      on: sel.indexOf(name) >= 0
+    }))
+  },
+
+  /** 城市选择弹窗：阻止点击面板冒泡关闭 */
+  onResetCityStop() {},
+
+  /** 城市选择弹窗：取消 */
+  onResetCityCancel() {
+    this.setData({ showResetCityPicker: false })
+  },
+
+  /** 城市选择弹窗：点城市切换选中（可单选也可多选） */
+  onResetCityToggle(e) {
+    const city = String((e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.city) || '').trim()
+    if (!city) return
+    const selected = (this.data.resetCitySelected || []).slice()
+    const idx = selected.indexOf(city)
+    if (idx >= 0) selected.splice(idx, 1)
+    else selected.push(city)
+    const names = (this.data.cityNames && this.data.cityNames.length ? this.data.cityNames : CITY_NAMES) || []
+    this.setData({
+      resetCitySelected: selected,
+      resetCityOptions: this._buildResetCityOptions(names, selected)
+    })
+  },
+
+  /** 城市选择弹窗：确定后逐个城市清空分表 */
+  async onResetCityConfirm() {
+    const selected = (this.data.resetCitySelected || [])
+      .map((c) => String(c || '').trim())
+      .filter(Boolean)
+    if (!selected.length) {
+      wx.showToast({ title: '请选择要清空的城市', icon: 'none' })
+      return
+    }
+    this.setData({ showResetCityPicker: false })
+    await this._resetCitiesData(selected)
+  },
+
+  /** 城市选择弹窗底部：全库清空（保留管理员相关 / user / 场馆详情 / 搭子 / 搭子联系数据，其余场馆表清除并重建，并自动重建所有城市空表） */
+  onResetAllCollections() {
+    wx.showModal({
+      title: '全库清空',
+      content: '将清除并重建其余场馆数据表（poi / 场馆补充等），删除残留老表，并自动为所有城市重建数据空表；保留管理员相关表（含后加管理员）、user、场馆详情、搭子、搭子联系数据。数据不可恢复，确定继续？',
+      confirmText: '确定清空',
+      confirmColor: '#dc2626',
+      success: (r) => {
+        if (r && r.confirm) this._wipeAllCollections()
+      }
+    })
+  },
+
+  /** 读取全库清空进度（中断续跑） */
+  _loadWipeProgress() {
     try {
-      res = await cloudSync.resetCityCollections({ step: 'deleteOne', name: target })
+      const p = wx.getStorageSync(WIPE_PROGRESS_KEY)
+      if (p && typeof p === 'object' && (p.phase === 'wipe' || p.phase === 'init')) return p
+    } catch (e) { /* 忽略 */ }
+    return null
+  },
+
+  /** 保存全库清空进度（中断续跑） */
+  _saveWipeProgress(p) {
+    try {
+      const data = Object.assign({}, p, { updatedAt: Date.now() })
+      wx.setStorageSync(WIPE_PROGRESS_KEY, data)
+      return data
+    } catch (e) {
+      return p
+    }
+  },
+
+  /** 清理全库清空进度 */
+  _clearWipeProgress() {
+    try { wx.removeStorageSync(WIPE_PROGRESS_KEY) } catch (e) { /* 忽略 */ }
+  },
+
+  /** 合并失败记录：成功的移除，失败的记录索引 */
+  _mergeWipeFailed(prev, okNames, failedList, phase) {
+    const map = {}
+    ;(prev || []).forEach((f) => { if (f && f.name) map[f.name] = f })
+    ;(okNames || []).forEach((n) => { if (n) delete map[n] })
+    ;(failedList || []).forEach((f) => {
+      if (!f || !f.name) return
+      const idx = Number(f.index)
+      map[f.name] = {
+        index: isNaN(idx) ? -1 : idx,
+        name: f.name,
+        msg: f.msg || '',
+        phase: phase || 'wipe'
+      }
+    })
+    return Object.keys(map).map((k) => map[k])
+  },
+
+  /** 全库清空：循环调用 admin 的 wipeAll（保留表不动，其余场馆表删后重建），再自动重建所有城市空表；支持断点续跑 */
+  async _wipeAllCollections() {
+    this.setData({ showResetCityPicker: false })
+    const saved = this._loadWipeProgress()
+    const resumed = !!saved
+    const progress = saved || {
+      phase: 'wipe',
+      index: 0,
+      pending: [],
+      failed: [],
+      deletedTotal: 0,
+      recreatedTotal: 0,
+      createdTables: 0,
+      tableTotal: 0,
+      kept: []
+    }
+    progress.phase = progress.phase === 'init' ? 'init' : 'wipe'
+    progress.pending = Array.isArray(progress.pending) ? progress.pending.map(String).filter(Boolean) : []
+    progress.failed = Array.isArray(progress.failed) ? progress.failed : []
+    progress.kept = Array.isArray(progress.kept) ? progress.kept : []
+    progress.index = Number(progress.index) || 0
+    progress.deletedTotal = Number(progress.deletedTotal) || 0
+    progress.recreatedTotal = Number(progress.recreatedTotal) || 0
+    progress.createdTables = Number(progress.createdTables) || 0
+    progress.tableTotal = Number(progress.tableTotal) || 0
+
+    wx.showLoading({ title: resumed ? '继续全库清空...' : '全库清空中...', mask: true })
+    let errMsg = ''
+    let remaining = progress.pending.slice()
+    const save = () => {
+      progress.pending = remaining.slice()
+      this._saveWipeProgress(progress)
+    }
+    try {
+      // 阶段一：清理并重建场馆表
+      if (progress.phase === 'wipe') {
+        for (let round = 0; round < 500; round++) {
+          wx.showLoading({ title: (resumed ? '续跑清空 ' : '全库清空 ') + (round + 1) + '...', mask: true })
+          const payload = { wipeAll: true, limit: 6 }
+          if (remaining.length) payload.only = remaining.slice()
+          const w = await cloudSync.resetCityCollections(payload)
+          if (!w) {
+            errMsg = '全库清空失败（无返回）'
+            break
+          }
+          const deleted = Array.isArray(w.deleted) ? w.deleted : []
+          const recreated = Array.isArray(w.recreated) ? w.recreated : []
+          const failedList = Array.isArray(w.failed) ? w.failed : []
+          const todo = Array.isArray(w.todo) ? w.todo : []
+          const queue = remaining.length ? remaining.slice() : todo
+          const failedMapped = failedList.map((f) => {
+            const i = queue.indexOf(f.name)
+            return {
+              name: f.name,
+              msg: f.msg || '',
+              index: i >= 0 ? i : (isNaN(Number(f.index)) ? -1 : Number(f.index))
+            }
+          })
+          progress.deletedTotal += Number(w.deletedCount) || 0
+          progress.recreatedTotal += Number(w.recreatedCount) || 0
+          if (Array.isArray(w.kept) && w.kept.length) progress.kept = w.kept
+          const okNames = deleted.concat(recreated)
+          progress.failed = this._mergeWipeFailed(progress.failed, okNames, failedMapped, 'wipe')
+          progress.index += todo.length
+            ? todo.filter((n) => okNames.indexOf(n) >= 0).length
+            : okNames.length
+          // 超时 / 异常返回时没有 remaining 字段：保留原待处理队列，下次续跑不丢项
+          if (Array.isArray(w.remaining)) remaining = w.remaining.map(String)
+          save()
+          if (failedList.length || !w.ok) {
+            errMsg = (w && w.msg) || '全库清空失败'
+            break
+          }
+          if (!remaining.length) break
+          if (!w.deletedCount && !w.recreatedCount) {
+            errMsg = '仍有集合无法清理：' + remaining.join('、')
+            progress.failed = this._mergeWipeFailed(
+              progress.failed,
+              [],
+              remaining.map((n, i) => ({ name: n, index: i, msg: '无法清理' })),
+              'wipe'
+            )
+            save()
+            break
+          }
+        }
+        if (!errMsg && remaining.length) {
+          errMsg = '已达单次最大轮次，仍有 ' + remaining.length + ' 个集合待清理'
+          save()
+        }
+        if (!errMsg && !remaining.length) {
+          progress.phase = 'init'
+          progress.pending = []
+          progress.index = 0
+          remaining = []
+          save()
+        }
+      }
+      // 阶段二：自动重建所有城市的数据空表（已存在的跳过，缺失的创建）
+      if (!errMsg && progress.phase === 'init') {
+        for (let round = 0; round < 500; round++) {
+          wx.showLoading({ title: (resumed ? '续跑建表 ' : '重建城市分表 ') + (round + 1) + '...', mask: true })
+          const payload = { initAll: true, limit: 30 }
+          if (remaining.length) payload.only = remaining.slice()
+          const r = await cloudSync.resetCityCollections(payload)
+          if (!r) {
+            errMsg = '重建城市分表失败（无返回）'
+            break
+          }
+          const created = Array.isArray(r.created) ? r.created : []
+          const failedList = Array.isArray(r.failed) ? r.failed : []
+          const todo = Array.isArray(r.todo) ? r.todo : []
+          const queue = remaining.length ? remaining.slice() : todo
+          const failedMapped = failedList.map((f) => {
+            const i = queue.indexOf(f.name)
+            return {
+              name: f.name,
+              msg: f.msg || '',
+              index: i >= 0 ? i : (isNaN(Number(f.index)) ? -1 : Number(f.index))
+            }
+          })
+          progress.createdTables += Number(r.createdCount) || 0
+          progress.tableTotal = Number(r.total) || progress.tableTotal
+          progress.failed = this._mergeWipeFailed(progress.failed, created, failedMapped, 'init')
+          progress.index += created.length || (Number(r.createdCount) || 0)
+          // 超时 / 异常返回时没有 remaining 字段：保留原待处理队列，下次续跑不丢项
+          if (Array.isArray(r.remaining)) remaining = r.remaining.map(String)
+          save()
+          if (failedList.length || !r.ok) {
+            errMsg = (r && r.msg) || '重建城市分表失败'
+            break
+          }
+          if (!remaining.length) break
+          if (!r.createdCount) {
+            errMsg = '仍有分表未能创建：' + remaining.slice(0, 10).join('、') +
+              (remaining.length > 10 ? ' 等 ' + remaining.length + ' 张' : '')
+            progress.failed = this._mergeWipeFailed(
+              progress.failed,
+              [],
+              remaining.map((n, i) => ({ name: n, index: i, msg: '无法创建' })),
+              'init'
+            )
+            save()
+            break
+          }
+        }
+        if (!errMsg && remaining.length) {
+          errMsg = '已达单次最大轮次，仍有 ' + remaining.length + ' 张分表待创建'
+          save()
+        }
+      }
+    } catch (e) {
+      errMsg = (e && (e.message || e.errMsg)) || '异常'
+      save()
+    }
+    wx.hideLoading()
+    if (errMsg) {
+      const failedAll = progress.failed || []
+      const failedText = failedAll.length
+        ? failedAll.slice(0, 10).map((f) => f.name + '（索引 ' + f.index + '）').join('、') +
+          (failedAll.length > 10 ? ' 等 ' + failedAll.length + ' 个' : '')
+        : ''
+      wx.showModal({
+        title: '全库清空失败',
+        content: errMsg + '\n' +
+          (failedText ? '失败索引：' + failedText + '\n' : '') +
+          '已删除 ' + progress.deletedTotal + ' 个、重建空表 ' + progress.recreatedTotal + ' 个、新建城市分表 ' + progress.createdTables + ' 张，待处理剩余 ' + remaining.length + ' 个' +
+          (remaining.length ? '（' + remaining.slice(0, 10).join('、') + (remaining.length > 10 ? ' 等' : '') + '）' : '') +
+          '\n进度已保存，再次运行「全库清空」将从中断处继续',
+        showCancel: false
+      })
+      return
+    }
+    this._clearWipeProgress()
+    const kept = progress.kept || []
+    const keptText = kept.length > 10
+      ? kept.slice(0, 10).join('、') + ' 等 ' + kept.length + ' 个'
+      : (kept.join('、') || '无')
+    wx.showModal({
+      title: '全库清空完成',
+      content: '已删除 ' + progress.deletedTotal + ' 个、重建空表 ' + progress.recreatedTotal + ' 个；' +
+        '已自动重建所有城市空表：本轮新建 ' + progress.createdTables + ' 张（共 ' + progress.tableTotal + ' 张）。\n' +
+        '保留 ' + kept.length + ' 个：' + keptText +
+        '\n（管理员相关表、user、场馆详情、搭子、搭子联系数据已保留）',
+      showCancel: false
+    })
+  },
+
+  /** 逐城市逐表清空：删除后立即重建空表，最后逐表校验 */
+  async _resetCitiesData(cities) {
+    const list = (cities || []).map((c) => String(c || '').trim()).filter(Boolean)
+    if (!list.length) return
+    wx.showLoading({ title: '读取分表...', mask: true })
+    let res = null
+    const verifyByCity = []
+    // 写入清空操作日志（失败不影响主流程）
+    const writeLog = async (city, code, ok, detail) => {
+      try {
+        await cloudSync.resetCityCollections({ log: true, city, code, ok, detail })
+      } catch (e) {
+        /* 日志写入失败不影响清空结果 */
+      }
+    }
+    try {
+      let failedMsg = ''
+      let doneCities = 0
+      for (let ci = 0; ci < list.length && !failedMsg; ci++) {
+        const city = list[ci]
+        const code = cityCode(city)
+        let cityErr = ''
+        let detail = ''
+        // 先取该城市分表清单，再逐表调用云函数（每次只处理一张表，避免单次执行超时）
+        const plan = await cloudSync.resetCityCollections({ codes: [code], plan: true })
+        if (!plan || !plan.ok) {
+          cityErr = (plan && plan.msg) || '读取城市分表清单失败'
+        } else {
+          const tables = Array.isArray(plan.targets) ? plan.targets : []
+          const legacy = Array.isArray(plan.legacyDrops) ? plan.legacyDrops : []
+          const total = tables.length
+          let done = 0
+          for (let i = 0; i < total; i++) {
+            wx.showLoading({
+              title: (list.length > 1 ? city + ' ' : '清空 ') + (i + 1) + '/' + total,
+              mask: true
+            })
+            const r = await cloudSync.resetCityCollections({ codes: [code], only: [tables[i]] })
+            if (!r || !r.ok) {
+              cityErr = (r && r.msg) || ('清空 ' + tables[i] + ' 失败')
+              break
+            }
+            done++
+          }
+          if (cityErr) {
+            cityErr += '（已完成 ' + done + '/' + total + ' 张分表）'
+          } else if (legacy.length) {
+            wx.showLoading({ title: '清理旧分表...', mask: true })
+            const r = await cloudSync.resetCityCollections({ codes: [code], only: legacy })
+            if (!r || !r.ok) cityErr = (r && r.msg) || '清理旧分表失败'
+          }
+          if (!cityErr) {
+            // 逐表校验：确认每张分表存在且文档数为 0
+            wx.showLoading({ title: '校验中...', mask: true })
+            const v = await cloudSync.resetCityCollections({ codes: [code], verify: true })
+            verifyByCity.push({
+              city,
+              code,
+              ok: !!(v && v.ok),
+              tables: (v && Array.isArray(v.tables)) ? v.tables : []
+            })
+            if (!v || !v.ok) {
+              cityErr = (v && v.msg) || '清空校验失败'
+            } else {
+              detail = total + ' 张分表均已清空(0条)' +
+                (legacy.length ? '，清理旧版分表 ' + legacy.length + ' 张' : '')
+            }
+          }
+        }
+        // 每个城市的删除操作记入日志（成功 / 失败都记）
+        await writeLog(city, code, !cityErr, cityErr || detail)
+        if (cityErr) {
+          failedMsg = city + '：' + cityErr
+          break
+        }
+        doneCities++
+      }
+      res = failedMsg
+        ? { ok: false, msg: failedMsg }
+        : { ok: true, msg: '已清空 ' + doneCities + ' 个城市的数据表' }
     } catch (e) {
       res = { ok: false, msg: (e && (e.message || e.errMsg)) || '异常' }
     }
     wx.hideLoading()
+    // 校验结果文本：单城市逐表列出；多城市每城市一行汇总（有异常时列出具体表）
+    const buildVerifyText = () => {
+      const multi = verifyByCity.length > 1
+      return verifyByCity.map((v) => {
+        const tables = v.tables || []
+        const bad = tables.filter((t) => !(t.exists && t.count === 0))
+        if (!multi && tables.length) {
+          const lines = tables.map((t) => (
+            t.name + '：' + (t.exists ? (t.count === 0 ? '已清空(0条)' : t.count + '条') : '不存在')
+          ))
+          return v.city + '(' + v.code + ')\n' + lines.join('\n')
+        }
+        if (bad.length) {
+          return v.city + '(' + v.code + ')：未清空 ' + bad.length + ' 张（' +
+            bad.map((t) => t.name + (t.exists ? '(' + t.count + '条)' : '(不存在)')).join('、') + '）'
+        }
+        return v.city + '(' + v.code + ')：' + tables.length + ' 张分表均已清空(0条)'
+      }).join('\n\n')
+    }
     if (res && res.ok) {
-      // 删除成功：退出一键清除菜单（关闭管理面板）
-      this.setData({
-        showSuperAdmin: false,
-        showAdminSettings: false,
-        showHistory: false,
-        showAdminSwitches: false
-      })
-      wx.showToast({ title: (res && res.msg) || '删除成功', icon: 'success' })
+      // 清空成功：返回后台管理主页
+      this._closeAdminSub()
+      const text = buildVerifyText()
+      if (text) {
+        wx.showModal({
+          title: '清空校验',
+          content: text,
+          showCancel: false
+        })
+      } else {
+        wx.showToast({ title: res.msg || '已清空', icon: 'none' })
+      }
     } else {
+      const text = buildVerifyText()
       wx.showModal({
-        title: '删除失败',
-        content: (res && res.msg) || '删除失败',
+        title: '清空失败',
+        content: ((res && res.msg) || '清空失败') + (text ? '\n\n' + text : ''),
         showCancel: false
       })
     }
@@ -4713,21 +5270,15 @@ console.log('onSportTap', name, card)
       wx.showToast({ title: '仅超级管理员可操作', icon: 'none' })
       return
     }
-    this.setData({
-      showSuperAdmin: true,
-      showAdminSettings: false,
-      showAdminSwitches: false,
-      showHistory: false,
-      newAdminName: '',
-      newAdminPwd: '',
-      newAdminCities: [],
+    const runCity = (this._adminCityLocked && this._adminCityLocked.name) || this._currentCity()
+    const hotDefaultCities = runCity ? [runCity] : []
+    this._openAdminSub(ADMIN_SUB.SUPER_ADMIN, {
       newAdminCityOptions: this._buildNewAdminCityOptions([]),
-      newAdminCityText: '',
-      showNewAdminCityList: false,
-      adminDeleteSelected: '',
-      showAdminDeleteList: false,
-      superRunCity: (this._adminCityLocked && this._adminCityLocked.name) || this._currentCity(),
-      showSuperRunCityList: false,
+      superRunCity: runCity,
+      superHotSports: [],
+      superHotSportOptions: this._buildSuperHotSportOptions([]),
+      superHotCities: hotDefaultCities,
+      superHotCityOptions: this._buildSuperHotCityOptions(hotDefaultCities),
       adminNameList: this._adminNameTags()
     }, () => {
       this._refreshAdminDeleteList()
@@ -4736,21 +5287,39 @@ console.log('onSportTap', name, card)
     })
   },
 
-  /** 超级管理员子页：返回设置页 */
+  /** 超级管理员子页：返回后台管理主页 */
   onSuperAdminBack() {
-    this.setData({
-      showSuperAdmin: false,
-      showAdminSettings: true,
-      newAdminName: '',
-      newAdminPwd: '',
-      newAdminCities: [],
-      newAdminCityOptions: [],
-      newAdminCityText: '',
+    this._closeAdminSub()
+  },
+
+  /** 超级管理员页面：切换顶部功能选项（重建数据 / 运行城市 / 添加管理员 / 删除管理员） */
+  onSuperTabTap(e) {
+    const tab = String((e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.tab) || '').trim()
+    if (!tab || tab === this.data.superTab) return
+    const patch = {
+      superTab: tab,
+      showSuperRunCityList: false,
       showNewAdminCityList: false,
-      adminDeleteSelected: '',
-      showAdminDeleteList: false,
-      showSuperRunCityList: false
-    })
+      showAdminDeleteList: false
+    }
+    if (tab === 'deleteAdmin') {
+      const list = this._adminAccounts().map((a) => {
+        const name = String((a && a.name) || '').trim()
+        const cities = this._accountCities(a)
+        return { name, label: name + '（' + (cities.join('、') || '未授权城市') + '）' }
+      })
+      patch.adminDeleteList = list
+      patch.adminDeleteSelected = list.some((x) => x.name === this.data.adminDeleteSelected) ? this.data.adminDeleteSelected : ''
+    }
+    if (tab === 'warmBuddy') {
+      if (!(this.data.superHotSportOptions || []).length) {
+        patch.superHotSportOptions = this._buildSuperHotSportOptions(this.data.superHotSports || [])
+      }
+      if (!(this.data.superHotCityOptions || []).length) {
+        patch.superHotCityOptions = this._buildSuperHotCityOptions(this.data.superHotCities || [])
+      }
+    }
+    this.setData(patch)
   },
 
   /** 超级管理员页面：展开/收起运行城市列表 */
@@ -4775,6 +5344,244 @@ console.log('onSportTap', name, card)
     } else {
       this._applyAdminCityLock(city)
       wx.showToast({ title: '地图中心已设为' + city.name, icon: 'none' })
+    }
+  },
+
+  /* ---------------- 超级管理员：暖场搭子 / 全局logo ---------------- */
+
+  /** 暖场搭子表单：运动类别多选项（来自欢迎页运动卡片，排除「定制」） */
+  _buildSuperHotSportOptions(selected) {
+    const sel = selected || []
+    return (SPORT_CARDS || [])
+      .filter((c) => c && c.name && !c.custom)
+      .map((c) => ({
+        name: c.name,
+        on: sel.indexOf(c.name) >= 0
+      }))
+  },
+
+  /** 暖场搭子表单：点选 / 取消运动类别 */
+  onSuperHotSportToggle(e) {
+    const name = String((e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.name) || '').trim()
+    if (!name) return
+    const selected = (this.data.superHotSports || []).slice()
+    const idx = selected.indexOf(name)
+    if (idx >= 0) selected.splice(idx, 1)
+    else selected.push(name)
+    this.setData({
+      superHotSports: selected,
+      superHotSportOptions: this._buildSuperHotSportOptions(selected)
+    })
+  },
+
+  /** 暖场搭子表单：城市多选项 */
+  _buildSuperHotCityOptions(selected) {
+    const sel = selected || []
+    return (this.data.cityNames || []).map((name) => ({
+      name,
+      on: sel.indexOf(name) >= 0
+    }))
+  },
+
+  /** 暖场搭子表单：点选 / 取消城市 */
+  onSuperHotCityToggle(e) {
+    const name = String((e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.name) || '').trim()
+    if (!name) return
+    const selected = (this.data.superHotCities || []).slice()
+    const idx = selected.indexOf(name)
+    if (idx >= 0) selected.splice(idx, 1)
+    else selected.push(name)
+    this.setData({
+      superHotCities: selected,
+      superHotCityOptions: this._buildSuperHotCityOptions(selected)
+    })
+  },
+
+  /** 已有暖场搭子确认弹窗：返回用户是否点确定 */
+  _confirmExistingHotBuddy(currentDay) {
+    return new Promise((resolve) => {
+      wx.showModal({
+        title: '已有暖场搭子',
+        content: '已有暖场搭子，今天是第' + currentDay + '天，你确定需要暖场搭子么？',
+        confirmText: '确定',
+        cancelText: '取消',
+        success: (m) => resolve(!!(m && m.confirm)),
+        fail: () => resolve(false)
+      })
+    })
+  },
+
+  /** 超级管理员：暖场搭子（本地缓存生成，暂存后异步上传云端，不执行云函数） */
+  async onSuperHotAssignConfirm() {
+    if (!this.data.isSuperAdmin) {
+      wx.showToast({ title: '仅超级管理员可操作', icon: 'none' })
+      return
+    }
+    if (this.data.superHotAssigning) return
+    const sports = (this.data.superHotSports || []).map((s) => String(s || '').trim()).filter(Boolean)
+    if (!sports.length) {
+      wx.showToast({ title: '请选择运动类别', icon: 'none' })
+      return
+    }
+    const cities = (this.data.superHotCities || []).map((c) => String(c || '').trim()).filter(Boolean)
+    if (!cities.length) {
+      wx.showToast({ title: '请选择城市', icon: 'none' })
+      return
+    }
+    this.setData({ superHotAssigning: true })
+    let gen = null
+    let results = []
+    let keysText = ''
+    let okCount = 0
+    let failCount = 0
+    let cancelCount = 0
+    try {
+      wx.showLoading({ title: '本地生成中…', mask: true })
+      gen = warmBuddyLocal.generateAndStage({ sports, cities })
+      results = (gen && gen.results) || []
+      const needList = results.filter((r) => r && r.needConfirm)
+      if (needList.length) {
+        wx.hideLoading()
+        const ok = await this._confirmExistingHotBuddy(Number(needList[0].currentDay) || 1)
+        if (!ok) {
+          needList.forEach((r) => {
+            r.ok = true
+            r.msg = '已取消（今天是第' + (Number(r.currentDay) || 1) + '天）'
+          })
+          cancelCount += needList.length
+        } else {
+          wx.showLoading({ title: '本地生成中…', mask: true })
+          const again = warmBuddyLocal.generateAndStage({
+            sports,
+            cities: needList.map((r) => r.city),
+            confirm: true
+          })
+          const againMap = {}
+          ;((again && again.results) || []).forEach((r) => { againMap[r.city] = r })
+          results = results.map((r) => (againMap[r.city] ? Object.assign({}, r, againMap[r.city]) : r))
+        }
+      }
+      wx.hideLoading()
+      results.forEach((r) => {
+        if (!r) return
+        if (r.ok && !r.needConfirm && r.records) {
+          okCount++
+          if (!keysText) keysText = warmBuddyLocal.WARM_KEYS.join('、')
+          const range = r.startDate && r.endDate ? '（' + r.startDate + ' ~ ' + r.endDate + '）' : ''
+          r.display = '【' + r.city + '】成功：本地生成 ' + (Number(r.records) || 0) + ' 条搭子记录' + range +
+            '，场馆池 ' + (Number(r.pool) || 0) + ' 个（模板：' + (r.templateSource || 'local') + '）'
+        } else if (r.needConfirm) {
+          // 已删除的兼容分支：needConfirm 在上面统一处理
+        } else if (!r.ok) {
+          failCount++
+          r.display = '【' + r.city + '】失败：' + (r.msg || '生成失败')
+        } else {
+          r.display = '【' + r.city + '】' + (r.msg || '已取消')
+        }
+      })
+      const lines = results.map((r) => r && r.display).filter(Boolean)
+      // 本地数据已写入 table_buddy storage：立即刷新当前端列表
+      this._refreshList()
+      setTimeout(() => this._syncMarkers && this._syncMarkers(), 80)
+      const title = okCount && !failCount
+        ? '暖场搭子已生成（本地）'
+        : (okCount || cancelCount ? (failCount ? '部分城市生成失败' : '已取消') : '生成失败')
+      wx.showModal({
+        title,
+        content: '运动类别：' + sports.join('、') + '\n' +
+          (keysText ? '写入键：' + keysText + '\n' : '') +
+          lines.join('\n') + '\n正在后台分批上传云端数据库，可继续使用小程序。',
+        showCancel: false
+      })
+      // 后台异步上传：分批写云数据库，不阻塞界面；失败保留队列下次重试
+      setTimeout(() => {
+        warmBuddyLocal.uploadStaged((p) => {
+          console.log('[暖场搭子] 后台上传 ' + p.city + ' ' + p.written + '/' + p.total)
+        }).then((up) => {
+          if (up && up.ok) {
+            wx.showToast({ title: '云端上传完成 ' + (up.uploaded || 0) + ' 条', icon: 'success' })
+          } else {
+            wx.showToast({ title: (up && up.msg) || '云端上传未完成', icon: 'none', duration: 3000 })
+          }
+        }).catch((e) => {
+          wx.showToast({ title: '云端上传异常：' + ((e && (e.message || e.errMsg)) || '未知错误'), icon: 'none', duration: 3000 })
+        })
+      }, 300)
+    } catch (e) {
+      wx.hideLoading()
+      wx.showModal({
+        title: '生成失败',
+        content: (e && (e.message || e.errMsg)) || '异常',
+        showCancel: false
+      })
+    } finally {
+      wx.hideLoading()
+      this.setData({ superHotAssigning: false })
+    }
+  },
+
+  /** 超级管理员：一键把全部业务集合权限设为「所有用户可读，仅创建者可读写」（分批调用云函数避免超时） */
+  async onSuperSetCollectionAcl() {
+    if (!this.data.isSuperAdmin) {
+      wx.showToast({ title: '仅超级管理员可操作', icon: 'none' })
+      return
+    }
+    if (this.data.superAclRunning) return
+    this.setData({ superAclRunning: true })
+    try {
+      wx.showLoading({ title: '读取集合列表…', mask: true })
+      const plan = await cloudSync.setCollectionAcl({ plan: true })
+      if (!plan || !plan.ok) throw new Error((plan && plan.msg) || '读取集合列表失败')
+      const items = Array.isArray(plan.items) ? plan.items : []
+      if (!items.length) {
+        wx.hideLoading()
+        wx.showModal({ title: '没有可设置的集合', content: '未发现需要设置权限的业务集合。', showCancel: false })
+        return
+      }
+      const BATCH = 10
+      let processed = 0
+      const failed = []
+      for (let i = 0; i < items.length; i += BATCH) {
+        const batch = items.slice(i, i + BATCH)
+        wx.showLoading({ title: '设置权限 ' + Math.min(i + BATCH, items.length) + '/' + items.length, mask: true })
+        const res = await cloudSync.setCollectionAcl({ only: batch })
+        if (!res || !res.ok) {
+          failed.push({ name: '第 ' + (i + 1) + '-' + (i + batch.length) + ' 批', msg: (res && res.msg) || '调用失败' })
+          continue
+        }
+        processed += Number(res.processed) || 0
+        if (Array.isArray(res.failed)) res.failed.forEach((f) => failed.push(f))
+      }
+      wx.hideLoading()
+      const rwCount = items.filter((x) => x.acl === 'READWRITE').length
+      const roCount = items.length - rwCount
+      const lines = [
+        '共处理 ' + items.length + ' 个集合：成功 ' + processed + ' 个',
+        'READONLY（所有用户可读，仅创建者可读写）：' + roCount + ' 个',
+        'READWRITE（所有用户可读写）：' + rwCount + ' 个（sync_flags / poi_meta / poi 集合）',
+        (Array.isArray(plan.excluded) && plan.excluded.length)
+          ? '已排除敏感集合：' + plan.excluded.join('、')
+          : ''
+      ].filter(Boolean)
+      if (failed.length) {
+        lines.push('失败 ' + failed.length + ' 个：')
+        failed.slice(0, 10).forEach((f) => lines.push('· ' + f.name + '：' + f.msg))
+      }
+      wx.showModal({
+        title: failed.length ? '权限设置部分失败' : '集合权限已设置',
+        content: lines.join('\n'),
+        showCancel: false
+      })
+    } catch (e) {
+      wx.hideLoading()
+      wx.showModal({
+        title: '权限设置失败',
+        content: (e && (e.message || e.errMsg)) || '异常',
+        showCancel: false
+      })
+    } finally {
+      wx.hideLoading()
+      this.setData({ superAclRunning: false })
     }
   },
 
@@ -4958,7 +5765,7 @@ console.log('onSportTap', name, card)
     return tags
   },
 
-  /* ---------------- 管理员：开关设置（城市 / 欢迎词 / 热场数据） ---------------- */
+  /* ---------------- 管理员：开关设置（城市 / 欢迎词） ---------------- */
 
   /** 读取开关设置并应用到当前页面（所有用户启动时调用） */
   _loadAdminSwitchSettings() {
@@ -4968,10 +5775,6 @@ console.log('onSportTap', name, card)
     } catch (e) {
       s = {}
     }
-    const types = zipData.getHotBuddyTypes()
-    const hotDisabled = Array.isArray(s.hotDisabled)
-      ? s.hotDisabled.map((n) => String(n || '').trim()).filter(Boolean)
-      : []
     const city = CITY_NAMES.indexOf(s.city) >= 0 ? s.city : ''
     const cityAdmin = String(s.cityAdmin || '').trim()
     const adminOk = cityAdmin ? this._isAdminName(cityAdmin) : false
@@ -4979,30 +5782,22 @@ console.log('onSportTap', name, card)
     const curCity = this._currentCity()
     const cityWelcome =
       s.welcomeByCity && s.welcomeByCity[curCity] ? s.welcomeByCity[curCity] : null
-    const welcomeText = String((cityWelcome ? cityWelcome.text : s.welcomeText) || '').slice(0, 20)
     const welcomeOn = cityWelcome ? !!cityWelcome.on : !!s.welcomeOn
-    const hotOn = s.hotOn !== false
-    const hotTypeOptions = types.map((name) => ({
-      name,
-      on: hotDisabled.indexOf(name) < 0
-    }))
+    // 关闭欢迎词时不保留自定义文案，直接使用小程序默认欢迎词
+    const welcomeText = welcomeOn
+      ? String((cityWelcome ? cityWelcome.text : s.welcomeText) || '').slice(0, 20)
+      : ''
     const patch = {
       adminCityOn: !!s.cityOn,
       adminCity: city,
       adminCityAdmin: cityAdmin,
       adminCityAdminOk: adminOk,
       adminCityAdminMsg: cityAdmin ? (adminOk ? '管理员校验通过' : '不在管理员列表中') : '',
-      showAdminCityList: false,
       adminWelcomeOn: welcomeOn,
       adminWelcomeText: welcomeText,
-      welcomeCustomText: welcomeOn && welcomeText ? welcomeText : '',
-      adminHotOn: hotOn,
-      hotTypeOptions
+      welcomeCustomText: welcomeOn && welcomeText ? welcomeText : ''
     }
     this.setData(patch)
-    // 同步热场数据关闭种类到 zipData（关闭的种类不参与显示与计数）
-    const disabled = hotOn ? hotDisabled : types.slice()
-    zipData.setHotDisabled(disabled)
   },
 
   /** 管理员名单（默认 admin，可扩展本地 admin_names / admin_accounts） */
@@ -5150,9 +5945,6 @@ console.log('onSportTap', name, card)
 
   /** 保存管理员开关设置到本地缓存（欢迎词按城市分开存储） */
   _persistAdminSwitches() {
-    const hotDisabled = (this.data.hotTypeOptions || [])
-      .filter((o) => o && !o.on)
-      .map((o) => o.name)
     let prev = {}
     try {
       prev = wx.getStorageSync(ADMIN_SWITCH_KEY) || {}
@@ -5161,19 +5953,17 @@ console.log('onSportTap', name, card)
     }
     const welcomeByCity = Object.assign({}, (prev && prev.welcomeByCity) || {})
     const curCity = this._currentCity()
-    welcomeByCity[curCity] = {
-      on: !!this.data.adminWelcomeOn,
-      text: String(this.data.adminWelcomeText || '').slice(0, 20)
-    }
+    const welcomeOn = !!this.data.adminWelcomeOn
+    // 欢迎词关闭时不保存自定义文案，回到小程序默认欢迎词
+    const welcomeText = welcomeOn ? String(this.data.adminWelcomeText || '').slice(0, 20) : ''
+    welcomeByCity[curCity] = { on: welcomeOn, text: welcomeText }
     const data = Object.assign({}, prev, {
       cityOn: !!this.data.adminCityOn,
       city: this.data.adminCity || '',
       cityAdmin: String(this.data.adminCityAdmin || '').trim(),
-      welcomeOn: !!this.data.adminWelcomeOn,
-      welcomeText: String(this.data.adminWelcomeText || '').slice(0, 20),
-      welcomeByCity,
-      hotOn: this.data.adminHotOn !== false,
-      hotDisabled
+      welcomeOn,
+      welcomeText,
+      welcomeByCity
     })
     try {
       wx.setStorageSync(ADMIN_SWITCH_KEY, data)
@@ -5193,7 +5983,7 @@ console.log('onSportTap', name, card)
     }
     const cw = s.welcomeByCity && s.welcomeByCity[city] ? s.welcomeByCity[city] : null
     const on = cw ? !!cw.on : !!s.welcomeOn
-    const text = String((cw ? cw.text : s.welcomeText) || '').slice(0, 20)
+    const text = on ? String((cw ? cw.text : s.welcomeText) || '').slice(0, 20) : ''
     this.setData({
       adminWelcomeOn: on,
       adminWelcomeText: text,
@@ -5216,12 +6006,35 @@ console.log('onSportTap', name, card)
       cityIndex: Math.max(0, CITY_NAMES.indexOf(city.name)),
       mapCenter: { latitude: city.latitude, longitude: city.longitude }
     })
+    this._afterCitySwitched()
+    this._syncCityWelcomeFromStorage(city.name)
+    if (!silent) wx.showToast({ title: '已切换城市：' + city.name, icon: 'none' })
+  },
+
+  /**
+   * 切换城市后：清空旧城市的本地缓存（否则列表仍显示旧城市如北京的数据），
+   * 再全量拉取新城市的分表数据并刷新列表 / 标记。
+   */
+  _afterCitySwitched() {
+    try {
+      cloudSync.resetCityCache()
+    } catch (e) {
+      /* 忽略 */
+    }
+    // 按新城市重新加载免费球场 / 乒乓球馆的云端 POI 场馆
+    this._loadTabPoiVenues(true)
     if (this._splashHidden) {
       this._refreshList()
       this._syncMarkers()
     }
-    this._syncCityWelcomeFromStorage(city.name)
-    if (!silent) wx.showToast({ title: '已切换城市：' + city.name, icon: 'none' })
+    cloudSync
+      .syncAll({ forceFull: true })
+      .then(() => {
+        if (!this._splashHidden) return
+        this._refreshList()
+        this._syncMarkers()
+      })
+      .catch(() => {})
   },
 
   /** 打开「开关设置」子页 */
@@ -5232,64 +6045,13 @@ console.log('onSportTap', name, card)
     }
     if (!this._guardAdminCity()) return
     this._loadAdminSwitchSettings()
-    this.setData({ showAdminSwitches: true, showAdminSettings: false, showHistory: false, showAdminCityList: false })
+    this._openAdminSub(ADMIN_SUB.SWITCHES)
   },
 
-  /** 开关设置：返回设置页 */
+  /** 开关设置：确定并返回后台管理主页 */
   onAdminSwitchesBack() {
-    this.setData({ showAdminSwitches: false, showAdminSettings: true, showAdminCityList: false })
-  },
-
-  /** 城市开关 */
-  onAdminCitySwitch(e) {
-    const on = !!(e && e.detail && e.detail.value)
-    this.setData({ adminCityOn: on, showAdminCityList: false })
     this._persistAdminSwitches()
-    if (on && this.data.adminCity) this._applyAdminCitySetting(this.data.adminCity)
-  },
-
-  /** 城市选择框：展开 / 收起城市下拉列表 */
-  toggleAdminCityList() {
-    if (!this.data.adminCityOn) {
-      wx.showToast({ title: '请先开启城市开关', icon: 'none' })
-      return
-    }
-    this.setData({ showAdminCityList: !this.data.showAdminCityList })
-  },
-
-  /** 选择城市 */
-  onAdminCityPick(e) {
-    const city = e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.city
-    if (!city) return
-    this.setData({ adminCity: city, showAdminCityList: false })
-    this._persistAdminSwitches()
-    this._applyAdminCitySetting(city)
-  },
-
-  /** 管理员输入框：实时校验是否在管理员列表 */
-  onAdminCityAdminInput(e) {
-    const val = String((e && e.detail && e.detail.value) || '').trim()
-    const ok = val ? this._isAdminName(val) : false
-    this.setData({
-      adminCityAdmin: val,
-      adminCityAdminOk: ok,
-      adminCityAdminMsg: val ? (ok ? '管理员校验通过' : '不在管理员列表中') : ''
-    })
-    this._persistAdminSwitches()
-  },
-
-  /** 管理员输入框失焦：提示校验结果 */
-  onAdminCityAdminBlur(e) {
-    const val = String((e && e.detail && e.detail.value) || this.data.adminCityAdmin || '').trim()
-    if (!val) return
-    const ok = this._isAdminName(val)
-    this.setData({
-      adminCityAdmin: val,
-      adminCityAdminOk: ok,
-      adminCityAdminMsg: ok ? '管理员校验通过' : '不在管理员列表中'
-    })
-    this._persistAdminSwitches()
-    wx.showToast({ title: ok ? '管理员校验通过' : '不在管理员列表中', icon: 'none' })
+    this._closeAdminSub()
   },
 
   /** 欢迎词开关 */
@@ -5299,6 +6061,8 @@ console.log('onSportTap', name, card)
     const text = String(this.data.adminWelcomeText || '').slice(0, 20)
     this.setData({
       adminWelcomeOn: on,
+      // 关闭欢迎词时清空自定义文案，使用小程序默认欢迎词
+      adminWelcomeText: on ? text : '',
       welcomeCustomText: on && text ? text : ''
     })
     this._persistAdminSwitches()
@@ -5315,44 +6079,6 @@ console.log('onSportTap', name, card)
     this._persistAdminSwitches()
   },
 
-  /** 热场数据总开关 */
-  onAdminHotSwitch(e) {
-    if (!this._guardAdminCity()) return
-    const on = !!(e && e.detail && e.detail.value)
-    this.setData({ adminHotOn: on })
-    this._persistAdminSwitches()
-    this._applyHotTypeFilter()
-  },
-
-  /** 热场搭子种类胶囊：切换开 / 关 */
-  onHotTypeToggle(e) {
-    if (!this._guardAdminCity()) return
-    const name = e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.name
-    if (!name) return
-    const list = (this.data.hotTypeOptions || []).map((o) => ({
-      name: o.name,
-      on: o.name === name ? !o.on : o.on
-    }))
-    this.setData({ hotTypeOptions: list })
-    this._persistAdminSwitches()
-    this._applyHotTypeFilter()
-  },
-
-  /** 应用热场数据开关：关闭的种类不参与显示与计数 */
-  _applyHotTypeFilter() {
-    const types = zipData.getHotBuddyTypes()
-    const opts = this.data.hotTypeOptions || []
-    const disabled = this.data.adminHotOn
-      ? opts.filter((o) => o && !o.on).map((o) => o.name)
-      : types.slice()
-    zipData.setHotDisabled(disabled)
-    table.invalidateCache()
-    if (this._splashHidden) {
-      this._refreshList()
-      this._syncMarkers()
-    }
-  },
-
   /** 管理员页「更新场馆 POI」：选关键词 → 检索腾讯 POI → 写入对应云端集合 */
   openPoiUpdate() {
     if (!this.data.isAdmin && !wx.getStorageSync(ADMIN_KEY)) {
@@ -5360,11 +6086,10 @@ console.log('onSportTap', name, card)
       return
     }
     if (!this._guardAdminCity()) return
-    this.setData({
-      showPoiUpdate: true,
-      poiUpdateIndex: -1,
+    this._openAdminSub(ADMIN_SUB.POI_UPDATE, {
+      poiUpdateSelected: {},
+      poiUpdateCustomOn: false,
       poiUpdateKeyword: '',
-      poiUpdateCollection: '',
       poiUpdateResult: '',
       poiUpdating: false
     })
@@ -5372,24 +6097,28 @@ console.log('onSportTap', name, card)
 
   closePoiUpdate() {
     if (this.data.poiUpdating) return
-    this.setData({ showPoiUpdate: false })
+    this._closeAdminSub()
   },
 
   /** 浮动窗口内部点击不触发遮罩关闭 */
   onPoiUpdateStop() {},
 
+  /** 勾选 / 取消勾选关键词（可多选） */
   onPoiUpdatePick(e) {
     const raw = e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.index
     const idx = Number(raw != null ? raw : ((e && e.detail && e.detail.value) || 0))
     const name = this.data.poiUpdateNames[idx] || ''
-    const isCustom = name === '自定义关键词'
-    const cfg = isCustom ? null : poiConfigOf(name)
-    this.setData({
-      poiUpdateIndex: idx,
-      poiUpdateKeyword: isCustom ? '' : (cfg && cfg.keyword) || '',
-      poiUpdateCollection: isCustom ? 'custom' : (cfg && cfg.collection) || '',
+    if (!name) return
+    const selected = Object.assign({}, this.data.poiUpdateSelected || {})
+    if (selected[name]) delete selected[name]
+    else selected[name] = true
+    const patch = {
+      poiUpdateSelected: selected,
+      poiUpdateCustomOn: !!selected['自定义关键词'],
       poiUpdateResult: ''
-    })
+    }
+    if (name === '自定义关键词' && !selected[name]) patch.poiUpdateKeyword = ''
+    this.setData(patch)
   },
 
   onPoiUpdateKeywordInput(e) {
@@ -5403,49 +6132,94 @@ console.log('onSportTap', name, card)
       return
     }
     if (!this._guardAdminCity()) return
-    const idx = Number(this.data.poiUpdateIndex)
-    if (idx < 0) {
+    const selected = this.data.poiUpdateSelected || {}
+    const names = (this.data.poiUpdateNames || []).filter((n) => selected[n])
+    if (!names.length) {
       wx.showToast({ title: '请先选择关键词', icon: 'none' })
       return
     }
-    const name = this.data.poiUpdateNames[idx] || ''
-    const isCustom = name === '自定义关键词'
-    const cfg = isCustom
-      ? { keyword: String(this.data.poiUpdateKeyword || '').trim(), collection: 'custom', label: '自定义 POI' }
-      : poiConfigOf(name)
-    if (!cfg || !cfg.keyword) {
-      wx.showToast({ title: '请填写搜索关键词', icon: 'none' })
+    const tasks = []
+    for (let i = 0; i < names.length; i++) {
+      const name = names[i]
+      if (name === '自定义关键词') {
+        const kw = String(this.data.poiUpdateKeyword || '').trim()
+        if (!kw) {
+          wx.showToast({ title: '请填写自定义关键词', icon: 'none' })
+          return
+        }
+        tasks.push({ name, keyword: kw, collection: 'custom', label: '自定义 POI' })
+      } else {
+        const cfg = poiConfigOf(name)
+        if (cfg && cfg.keyword && cfg.collection) {
+          tasks.push({ name, keyword: cfg.keyword, collection: cfg.collection, label: cfg.label || name })
+        }
+      }
+    }
+    if (!tasks.length) {
+      wx.showToast({ title: '请选择有效的关键词', icon: 'none' })
       return
     }
     const city = this.data.cityName || this._resolveCity() || CITY.name
     const point = this._centerPoint() || {}
     this.setData({ poiUpdating: true, poiUpdateResult: '' })
     wx.showLoading({ title: '正在检索 POI', mask: true })
+    const lines = []
+    const errors = []
+    let totalWrote = 0
+    let anySynced = false
     try {
-      const list = await poi.searchPois(cfg.keyword, city, {
-        collection: cfg.collection,
-        latitude: Number(point.latitude) || 0,
-        longitude: Number(point.longitude) || 0,
-        forceRefresh: true
-      })
-      if (!list || !list.length) throw new Error('没有检索到 POI 数据')
-      const cloud = await cloudSync.listPois(cfg.collection)
-      if (!cloud || !cloud.ok || !Array.isArray(cloud.list)) {
-        throw new Error((cloud && cloud.msg) || '读取云端 POI 失败')
+      for (let i = 0; i < tasks.length; i++) {
+        const cfg = tasks[i]
+        try {
+          wx.showLoading({ title: '正在更新 ' + (i + 1) + '/' + tasks.length, mask: true })
+          let list = await poi.searchPois(cfg.keyword, city, {
+            collection: cfg.collection,
+            latitude: Number(point.latitude) || 0,
+            longitude: Number(point.longitude) || 0,
+            forceRefresh: true
+          })
+          if (!list || !list.length) throw new Error('没有检索到 POI 数据')
+          // free（免费乒乓球场）：搜索结果若与乒乓球馆（Tablse）数据重合，直接丢弃这条记录
+          let dropped = 0
+          if (cfg.collection === 'freeTables') {
+            const tab = await cloudSync.listPois('Tablse', city, { force: true })
+            const tabRows = (tab && tab.ok && Array.isArray(tab.list)) ? tab.list : []
+            const before = list.length
+            list = list.filter((row) => !poiOverlapsTablse(row, tabRows))
+            dropped = before - list.length
+          }
+          const cloud = await cloudSync.listPois(cfg.collection, city, { force: true })
+          if (!cloud || !cloud.ok || !Array.isArray(cloud.list)) {
+            throw new Error((cloud && cloud.msg) || '读取云端 POI 失败')
+          }
+          const cloudMap = {}
+          cloud.list.forEach((row) => {
+            if (row && row.id) cloudMap[row.id] = row
+          })
+          const changedList = list.filter((row) => poiRecordChanged(row, cloudMap[row.id]))
+          let res = { ok: true, created: 0, updated: 0, failed: 0, skipped: 0 }
+          if (changedList.length) {
+            res = await cloudSync.upsertPois(cfg.collection, changedList, city)
+            if (!res || !res.ok) throw new Error((res && res.msg) || 'POI 写入云端失败')
+            cloudSync.markDirty()
+          }
+          if (changedList.length || cloud.list.length) anySynced = true
+          const wrote = (res.created || 0) + (res.updated || 0)
+          totalWrote += wrote
+          lines.push(
+            '【' + cfg.keyword + '】' + cfg.collection +
+            '：检索 ' + (list.length + dropped) + ' 条，云端 ' + cloud.list.length + ' 条，变化 ' + changedList.length + ' 条' +
+            (dropped ? '，丢弃与乒乓球馆重合 ' + dropped + ' 条' : '') +
+            '，写入新增 ' + (res.created || 0) + ' / 更新 ' + (res.updated || 0) +
+            (((res.skipped || 0) ? ' / 丢弃重合 ' + res.skipped : '')) +
+            ((res.failed || 0) ? ' / 失败 ' + res.failed : '')
+          )
+        } catch (err) {
+          const msg = (err && (err.message || err.errMsg)) || '更新失败'
+          errors.push('【' + cfg.keyword + '】' + msg)
+        }
       }
-      const cloudMap = {}
-      cloud.list.forEach((row) => {
-        if (row && row.id) cloudMap[row.id] = row
-      })
-      const changedList = list.filter((row) => poiRecordChanged(row, cloudMap[row.id]))
-      let res = { ok: true, created: 0, updated: 0, failed: 0 }
-      if (changedList.length) {
-        res = await cloudSync.upsertPois(cfg.collection, changedList)
-        if (!res || !res.ok) throw new Error((res && res.msg) || 'POI 写入云端失败')
-        cloudSync.markDirty()
-      }
-      // 云函数直接写库不会抬 sync_flags：立即全量同步，把云端 POI 拉进本地表并刷新地图标记
-      if (changedList.length || cloud.list.length) {
+      if (anySynced) {
         wx.showLoading({ title: '正在同步到本机', mask: true })
         try {
           await cloudSync.syncAll({ forceFull: true })
@@ -5455,21 +6229,21 @@ console.log('onSportTap', name, card)
         table.invalidateCache()
       }
       wx.hideLoading()
-      const wrote = (res.created || 0) + (res.updated || 0)
-      const text =
-        '关键词：' + cfg.keyword +
-        '\n城市：' + city +
-        '\n云端集合：' + cfg.collection +
-        '\n检索 ' + list.length + ' 条，云端 ' + cloud.list.length + ' 条，变化 ' + changedList.length + ' 条' +
-        '\n写入：新增 ' + (res.created || 0) + ' 条，更新 ' + (res.updated || 0) + ' 条' +
-        ((res.failed || 0) ? '，失败 ' + res.failed + ' 条' : '')
+      const text = lines.concat(errors).join('\n')
       this.setData({ poiUpdating: false, poiUpdateResult: text })
-      this._refreshList()
-      this._syncMarkers()
-      if (this._sportPoiCfg) this._loadSportPoiVenues()
+      if (anySynced || totalWrote > 0 || lines.length) {
+        this._refreshList()
+        this._syncMarkers()
+        if (this._sportPoiCfg) this._loadSportPoiVenues()
+        this._loadTabPoiVenues(true)
+      }
+      if (!lines.length && errors.length) {
+        wx.showModal({ title: 'POI 更新失败', content: text, showCancel: false })
+        return
+      }
       wx.showModal({
-        title: wrote > 0 ? 'POI 更新成功' : '云端数据无变化',
-        content: text,
+        title: totalWrote > 0 ? 'POI 更新成功' : (errors.length ? '部分关键词更新失败' : '云端数据无变化'),
+        content: '城市：' + city + '\n' + text,
         showCancel: false
       })
     } catch (e) {
@@ -5520,8 +6294,7 @@ console.log('onSportTap', name, card)
       { key: 'venueDetails', label: '场馆详情' },
       { key: 'logs', label: '日志' }
     )
-    this.setData({
-      showDataBackup: true,
+    this._openAdminSub(ADMIN_SUB.DATA_BACKUP, {
       backupOptions: options,
       backupSelected: {},
       backupRunning: false,
@@ -5531,7 +6304,7 @@ console.log('onSportTap', name, card)
 
   closeDataBackup() {
     if (this.data.backupRunning) return
-    this.setData({ showDataBackup: false })
+    this._closeAdminSub()
   },
 
   /** 数据备份弹窗内部点击不冒泡到遮罩 */
@@ -5683,11 +6456,11 @@ console.log('onSportTap', name, card)
       return
     }
     if (!this._guardAdminCity()) return
-    this.setData({ showUploadChooser: true })
+    this._openAdminSub(ADMIN_SUB.UPLOAD_CHOOSER)
   },
 
   closeUploadChooser() {
-    this.setData({ showUploadChooser: false })
+    this._closeAdminSub()
   },
 
   onUploadChooserStop() {},
@@ -5697,18 +6470,8 @@ console.log('onSportTap', name, card)
     if (!this._guardAdminCity()) return
     const type = String((e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.type) || '')
     if (!type) return
-    this.setData({ showUploadChooser: false })
+    this._closeAdminSub()
     const prompts = {
-      venue: {
-        title: '上传场馆数据',
-        content:
-          '请上传 JSON 数组或 CSV 文件，字段为 name、latitude、longitude、category（免费球场填 free，运动场馆填 training，也支持 categorie）；单次最多 500 条，地址为空时自动用最近 POI 补全。'
-      },
-      hot: {
-        title: '上传热场数据',
-        content:
-          '文件名必须为 hot.zip，内含各分类 JSON 文件；每个文件的数据应包含 id、nickname、gender、description、time、来源 字段。'
-      },
       cover: {
         title: '上传程序封面',
         content: '程序封面为图片或视频，请选择 1 个图片或视频文件上传。'
@@ -5731,9 +6494,7 @@ console.log('onSportTap', name, card)
       confirmText: '确定',
       success: (res) => {
         if (!res.confirm) return
-        if (type === 'venue') this._pickVenueDataFile()
-        else if (type === 'hot') this._pickHotZip()
-        else if (type === 'cover') this._pickCoverFile()
+        if (type === 'cover') this._pickCoverFile()
         else if (type === 'welcome') this._pickWelcomeVideo()
         else if (type === 'logo') this._pickLogoFiles()
       }
@@ -5762,66 +6523,6 @@ console.log('onSportTap', name, card)
         },
         fail: (err) => reject(new Error((err && (err.errMsg || err.message)) || '上传失败'))
       })
-    })
-  },
-
-  /** 上传热场数据 hot.zip 到云端 backup/<城市>/hot.zip 并刷新静态搭子 */
-  _pickHotZip() {
-    if (!this._guardAdminCity()) return
-    wx.chooseMessageFile({
-      count: 1,
-      type: 'file',
-      extension: ['zip'],
-      success: async (res) => {
-        const file = (res.tempFiles || [])[0]
-        if (!file) return
-        const rawName = String(file.name || '')
-        if (!/(^|\/)hot\.zip$/i.test(rawName)) {
-          wx.showModal({
-            title: '文件名不符',
-            content: '热场数据文件名必须为 hot.zip，当前文件：' + (rawName || '未命名'),
-            showCancel: false
-          })
-          return
-        }
-        const uploadCity = this._currentCity()
-        const cloudPath = 'backup/' + uploadCity + '/hot.zip'
-        wx.showLoading({ title: '正在上传 hot.zip', mask: true })
-        try {
-          const fileID = await this._uploadCloudFile(cloudPath, file.path)
-          const reg = await cloudSync.setBackupInfo({
-            city: uploadCity,
-            hotFileID: fileID,
-            hotCloudPath: cloudPath
-          })
-          if (!reg || !reg.ok) throw new Error((reg && reg.msg) || '登记备份信息失败')
-          zipData.mergeBackupInfo({
-            _city: uploadCity,
-            hotFileID: fileID,
-            hotCloudPath: cloudPath,
-            hotUpdatedAt: Date.now()
-          })
-          zipData.refresh()
-          const result = await zipData.ensure()
-          table.invalidateCache()
-          wx.hideLoading()
-          this._refreshList()
-          this._syncMarkers()
-          wx.showModal({
-            title: '热场数据已上传',
-            content:
-              '已保存到云端 ' + cloudPath + '\n静态搭子 ' + ((result && result.buddyCount) || 0) + ' 条',
-            showCancel: false
-          })
-        } catch (e) {
-          wx.hideLoading()
-          wx.showModal({
-            title: '上传失败',
-            content: (e && (e.message || e.errMsg)) || '请确认云存储可用后重试',
-            showCancel: false
-          })
-        }
-      }
     })
   },
 
@@ -5899,7 +6600,7 @@ console.log('onSportTap', name, card)
             coverType: isVideo ? 'video' : 'image'
           })
           if (!reg || !reg.ok) throw new Error((reg && reg.msg) || '登记文件信息失败')
-          zipData.mergeBackupInfo({
+          backupInfo.mergeBackupInfo({
             _city: uploadCity,
             coverFileID: fileID,
             coverCloudPath: cloudPath,
@@ -5993,7 +6694,7 @@ console.log('onSportTap', name, card)
             welcomeCloudPath: cloudPath
           })
           if (!reg || !reg.ok) throw new Error((reg && reg.msg) || '登记文件信息失败')
-          zipData.mergeBackupInfo({
+          backupInfo.mergeBackupInfo({
             _city: uploadCity,
             welcomeFileID: fileID,
             welcomeCloudPath: cloudPath,
@@ -6160,7 +6861,7 @@ console.log('onSportTap', name, card)
           // 读取云端当前 logo 列表（同名判断 + 保留原有 logo）
           let info = null
           try {
-            info = await zipData.getBackupInfo()
+            info = await backupInfo.getBackupInfo()
           } catch (e) {
             info = null
           }
@@ -6256,7 +6957,7 @@ console.log('onSportTap', name, card)
             logoCloudPaths: cloudPaths
           })
           if (!reg || !reg.ok) throw new Error((reg && reg.msg) || '登记文件信息失败')
-          zipData.mergeBackupInfo({
+          backupInfo.mergeBackupInfo({
             _city: uploadCity,
             logoFileIDs: fileIDs,
             logoCloudPaths: cloudPaths,
@@ -6283,221 +6984,8 @@ console.log('onSportTap', name, card)
     })
   },
 
-  /** 场馆数据上传：从微信聊天选择 JSON / CSV / TXT 文件并批量写入云端 */
-  async _pickVenueDataFile() {
-    if (!this._guardAdminCity()) return
-    wx.chooseMessageFile({
-      count: 1,
-      type: 'file',
-      extension: ['json', 'csv', 'txt'],
-      success: async (res) => {
-        const file = (res.tempFiles || [])[0]
-        if (!file) return
-        try {
-          const fs = wx.getFileSystemManager()
-          const stat = fs.statSync(file.path)
-          if (stat.size > 10 * 1024 * 1024) {
-            wx.showToast({ title: '文件不能超过 10M', icon: 'none' })
-            return
-          }
-          const content = fs.readFileSync(file.path, 'utf8')
-          const parsed = this._parseVenueImportFile(content, file.name || '数据文件')
-          console.log('parsed', parsed)
-          if (!parsed.records.length) {
-            wx.showModal({
-              title: '文件格式错误',
-              content:
-                '未读到有效数据。请使用 JSON 数组或 CSV，字段为 name、latitude、longitude、category（也支持 categorie）。' +
-                (parsed.skipped ? '\n跳过 ' + parsed.skipped + ' 行。' : ''),
-              showCancel: false
-            })
-            return
-          }
-          // 本机已有场地（含内置示例和已同步记录）：经纬度相同视为同一场地；
-          // 仅当已有记录地址缺失时保留该行，用最近 POI 回填云端地址。
-          const coordSet = {}
-          const venueByCoord = {}
-          VENUES.concat(table.allVenues()).forEach((v) => {
-            if (!v || v.category === 'buddy') return
-            const key = this._venueCoordKey(v.latitude, v.longitude)
-            if (!key) return
-            coordSet[key] = true
-            if (!venueByCoord[key]) venueByCoord[key] = v
-          })
-          const records = []
-          const managedCities = this._adminManagedCities()
-          parsed.records.forEach((r) => {
-            if (managedCities.length) {
-              const hit = matchCity({ latitude: Number(r.latitude), longitude: Number(r.longitude) })
-              const rowCity = String(r.city || '').trim() || (hit && hit.name) || CITY.name
-              if (managedCities.indexOf(rowCity) < 0) {
-                parsed.skipped++
-                return
-              }
-              r.city = rowCity
-            }
-            const key = this._venueCoordKey(r.latitude, r.longitude)
-            if (coordSet[key]) {
-              const existing = venueByCoord[key]
-              if (!existing || !this._isVenueAddressMissing(existing.address)) {
-                parsed.skipped++
-                return
-              }
-            }
-            coordSet[key] = true
-            records.push(r)
-          })
-          if (!records.length) {
-            wx.showModal({
-              title: '无需上传',
-              content: '文件中的场地经纬度均已存在，未更新任何场地数据。',
-              showCancel: false
-            })
-            return
-          }
-          if (records.length > 500) {
-            wx.showToast({ title: '单次最多导入 500 条，请分批', icon: 'none' })
-            return
-          }
-          // 地址为空 / null / 未填写地址：用该坐标最近 POI 补全后再上传
-          const GEO_CHUNK = 10
-          for (let i = 0; i < records.length; i += GEO_CHUNK) {
-            wx.showLoading({
-              title: '正在补全地址 ' + (i + 1) + '/' + records.length,
-              mask: true
-            })
-            await Promise.all(
-              records.slice(i, i + GEO_CHUNK).map((r) => this._fillImportedVenueAddress(r))
-            )
-          }
-          wx.hideLoading()
-          // 云函数默认超时 3 秒：分批上传，避免大批数据一次调用超时
-          const CHUNK = 10
-          const chunks = []
-          for (let i = 0; i < records.length; i += CHUNK) {
-            chunks.push(records.slice(i, i + CHUNK))
-          }
-          const total = {
-            imported: 0,
-            skipped: parsed.skipped,
-            existing: 0,
-            failed: 0,
-            addressFilled: 0
-          }
-          let authMsg = ''
-          let retried = false
-          for (let i = 0; i < chunks.length; i++) {
-            wx.showLoading({ title: '上传云端 ' + (i + 1) + '/' + chunks.length, mask: true })
-            let result = await cloudSync.adminImportVenueRecords(chunks[i])
-            // 本地管理员态与云端管理员名单可能不同步：遇到“无权限”时重新登录云端后端并重试一次
-            if (
-              result && !result.ok &&
-              /无权限|仅管理员|not admin/i.test(result.msg || '') &&
-              !retried
-            ) {
-              const curProfile = this._readProfile() || {}
-              const curAdminName = String(curProfile.nickname || ADMIN_NAME).trim()
-              const curAdminPwd = this._adminLoginPwd(curAdminName)
-              const login = await cloudSync.adminLogin(curAdminPwd, curAdminName)
-              retried = true
-              if (login && login.ok) {
-                result = await cloudSync.adminImportVenueRecords(chunks[i])
-              } else {
-                authMsg = '；后端管理员重新登录失败：' + ((login && login.msg) || '未知错误')
-              }
-            }
-            if (!result || !result.ok) {
-              wx.hideLoading()
-              wx.showModal({
-                title: '上传失败',
-                content:
-                  '第 ' + (i + 1) + '/' + chunks.length + ' 批：' +
-                  ((result && result.msg) || '请确认已部署 admin 云函数并以管理员登录') + authMsg,
-                showCancel: false
-              })
-              return
-            }
-            total.imported += result.imported || 0
-            total.failed += result.failed || 0
-            total.skipped += result.skipped || 0
-            total.existing += result.existing || 0
-            total.addressFilled += result.addressFilled || 0
-          }
-          wx.hideLoading()
-          // 云端写入后拉回本地表，立即刷新列表与地图
-          await cloudSync.syncAll()
-          this._refreshList()
-          this._syncMarkers()
-          wx.showModal({
-            title: '上传完成',
-            content:
-              '成功 ' + total.imported + ' 条，跳过 ' + total.skipped +
-              ' 条（经纬度重复 ' + total.existing + ' 条），失败 ' + total.failed +
-              ' 条，补全地址 ' + total.addressFilled + ' 条。',
-            showCancel: false
-          })
-        } catch (e) {
-          try {
-            wx.hideLoading()
-          } catch (err) {
-            /* 忽略 */
-          }
-          wx.showModal({
-            title: '读取文件失败',
-            content: (e && (e.errMsg || e.message)) || String(e),
-            showCancel: false
-          })
-        }
-      },
-      fail: () => {
-        /* 用户取消选择 */
-      }
-    })
-  },
 
-  /** 解析导入文件：JSON 数组 / 对象里的 list、records、data，或带表头的 CSV */
-  _parseVenueImportFile(content, fileName) {
-    const text = String(content || '').replace(/^\uFEFF/, '')
-    let raw = []
-    const first = text.trim().charAt(0)
-    if (first === '[' || first === '{') {
-      try {
-        const json = JSON.parse(text)
-        raw = Array.isArray(json) ? json : json && (json.records || json.list || json.data)
-      } catch (e) {
-        return { records: [], skipped: 0, error: 'JSON 解析失败：' + (e && e.message) }
-      }
-      if (!Array.isArray(raw)) return { records: [], skipped: 0, error: 'JSON 需为数组或含 records/list/data 数组' }
-    } else {
-      raw = this._parseVenueCsv(text)
-    }
-    const records = []
-    let skipped = 0
-    raw.forEach((row) => {
-      const item = this._normalizeVenueImportRow(row, fileName)
-      if (item) records.push(item)
-      else skipped++
-    })
-    // 经纬度相等视为同一场地：保留第一条，不更新后续重复行
-    const map = {}
-    records.forEach((r) => {
-      const key = this._venueCoordKey(r.latitude, r.longitude)
-      if (map[key]) {
-        skipped++
-        return
-      }
-      map[key] = r
-    })
-    return { records: Object.keys(map).map((k) => map[k]), skipped }
-  },
 
-  /** 经纬度统一到 6 位小数作为场地唯一键 */
-  _venueCoordKey(lat, lng) {
-    const la = Number(lat)
-    const lo = Number(lng)
-    if (!isFinite(la) || !isFinite(lo)) return ''
-    return la.toFixed(6) + ',' + lo.toFixed(6)
-  },
 
   /** 地址是否为空 / null / 未填写地址 */
   _isVenueAddressMissing(address) {
@@ -6565,113 +7053,7 @@ console.log('onSportTap', name, card)
     return out
   },
 
-  /** 用该坐标最近 POI 补全导入记录地址 */
-  _fillImportedVenueAddress(record) {
-    return new Promise((resolve) => {
-      if (!this._isVenueAddressMissing(record.address)) {
-        resolve(record)
-        return
-      }
-      this._landmarkPois({ latitude: record.latitude, longitude: record.longitude }, (options) => {
-        const poi = options && options[0]
-        record.address = poi ? String(poi.address || poi.name || '').trim() : ''
-        resolve(record)
-      })
-    })
-  },
 
-  /** CSV 文本 → 对象数组（支持引号包裹的逗号） */
-  _parseVenueCsv(text) {
-    const lines = String(text || '')
-      .split(/\r?\n/)
-      .filter((line) => line.trim())
-    if (!lines.length) return []
-    const headers = this._parseCsvLine(lines[0]).map((h) => String(h).trim().toLowerCase())
-    return lines.slice(1).map((line) => {
-      const cells = this._parseCsvLine(line)
-      const row = {}
-      headers.forEach((h, i) => {
-        if (h) row[h] = cells[i]
-      })
-      return row
-    })
-  },
-
-  _parseCsvLine(line) {
-    const out = []
-    let cur = ''
-    let quoted = false
-    for (let i = 0; i < line.length; i++) {
-      const ch = line.charAt(i)
-      if (ch === '"') {
-        if (quoted && line.charAt(i + 1) === '"') {
-          cur += '"'
-          i++
-        } else {
-          quoted = !quoted
-        }
-      } else if (ch === ',' && !quoted) {
-        out.push(cur)
-        cur = ''
-      } else {
-        cur += ch
-      }
-    }
-    out.push(cur)
-    return out
-  },
-
-  /** 字段别名兼容：categorie / category / 分类，经纬度支持 lat / lng / 纬度 / 经度 */
-  _normalizeVenueImportRow(row, fileName) {
-    if (!row || typeof row !== 'object') return null
-    const lower = {}
-    Object.keys(row).forEach((k) => {
-      lower[String(k).trim().toLowerCase()] = row[k]
-    })
-    const pick = (keys) => {
-      for (let i = 0; i < keys.length; i++) {
-        const v = lower[keys[i]]
-        if (v !== undefined && v !== null && String(v).trim() !== '') return v
-      }
-      return ''
-    }
-    const name = String(pick(['name', 'names', '名字', '场地名字', '场地名称', '球场名称', '场馆名称'])).trim()
-    const rawAddress = String(pick(['address', 'addr', '地址', '详细地址'])).trim()
-    const lat = Number(pick(['latitude', 'lat', '纬度']))
-    const lng = Number(pick(['longitude', 'lng', 'lon', 'long', '经度']))
-    const rawCat = String(pick(['categorie', 'category', '分类', '类型'])).trim().toLowerCase()
-    let category = ''
-    if (rawCat === 'free' || rawCat === '免费' || rawCat === '免费球场') category = 'free'
-    else if (rawCat === 'training' || rawCat === 'paid' || rawCat === '收费' || rawCat === '收费场馆' || rawCat === '运动场馆') category = 'training'
-    if (!name || !isFinite(lat) || !isFinite(lng) || !category) return null
-    if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return null
-    const flat = Number(lat.toFixed(6))
-    const flng = Number(lng.toFixed(6))
-    const coordKey = this._venueCoordKey(flat, flng)
-    const city = matchCity({ latitude: flat, longitude: flng })
-    const now = Date.now()
-    return {
-      id: 'imp-' + category + '-' + encodeURIComponent(coordKey),
-      category,
-      price: category === 'free' ? 'free' : 'paid',
-      name,
-      subtitle: '批量导入',
-      desc: '',
-      address: this._isVenueAddressMissing(rawAddress) ? '' : rawAddress,
-      latitude: flat,
-      longitude: flng,
-      city: city ? city.name : '',
-      images: [],
-      voice: '',
-      voiceDuration: 0,
-      video: '',
-      videoThumb: '',
-      createdAt: now,
-      updatedAt: now,
-      isHistory: false,
-      importSource: fileName || '批量导入'
-    }
-  },
 
   /** 管理员页「密码管理」：先输入旧密码确认，再修改管理员登录密码 */
   onAdminPwdManage() {
@@ -6757,9 +7139,7 @@ console.log('onSportTap', name, card)
       showList: false,
       showForm: false,
       showGuestTip: false,
-      showReview: false,
-      showAdminSettings: false,
-      showAdminSwitches: false,
+      adminSub: '',
       reviewFocus: null,
       reviewDetail: null,
       reviewDetailMedia: [],
@@ -7478,7 +7858,7 @@ console.log('onSportTap', name, card)
   /** 搭子是否为登录者同城（v.city 为保存时记录的城市；未标注 / 未识别为空 → 按默认城市，不因缺标注被隐藏） */
   _sameCityBuddy(v) {
     if (!v) return false
-    const myCity = this.data.cityName || (this.startCity && this.startCity.name) || CITY.name
+    const myCity = this._resolveCity() || this.data.cityName || (this.startCity && this.startCity.name) || CITY.name
     const vCity = this._venueCity(v) || CITY.name
     return vCity === myCity
   },
@@ -9421,7 +9801,7 @@ console.log('onSportTap', name, card)
       table.allVenues().forEach((v) => {
         if (conflict) return
         if (v.category !== 'buddy') return
-        if (v.fromHot) return // hot 静态搭子不是用户发布的记录，不参与间隔校验
+        if (v.fromHot) return // 静态搭子不是用户发布的记录，不参与间隔校验
         if (!this._sameSport(v)) return // 两小时间隔仅在同一运动项目内校验
         const sameUser =
           (v.name || '').trim() === name ||
@@ -9694,7 +10074,7 @@ console.log('onSportTap', name, card)
           }
           this._adminCityLocked = null
           this._adminOwnLoginCity = ''
-          this.setData({ isAdmin: false, isSuperAdmin: false, adminSel: {}, showReview: false, showAdminSettings: false, reviewList: [], reviewFocus: null })
+          this.setData({ isAdmin: false, isSuperAdmin: false, adminSel: {}, adminSub: '', reviewList: [], reviewFocus: null })
         }
       })
       return
@@ -9803,27 +10183,55 @@ console.log('onSportTap', name, card)
       this._lastFormUser = ''
       if (this._splashHidden) this._applyList(this.data.activeTab)
       // 管理员登录云端后端：密码校验通过后本机 openid 记入管理员名单（之后才能管理远端数据）
+      const onCloudLoginOk = (r) => {
+        // 可管理城市以服务端绑定为准；超管不限城市
+        try {
+          if (r.super) wx.removeStorageSync(ADMIN_CITY_BIND_KEY)
+          else {
+            const bound = Array.isArray(r.cities) && r.cities.length
+              ? r.cities
+              : String(r.city || '').split(/[、,，]/).map((v) => String(v || '').trim()).filter(Boolean)
+            wx.setStorageSync(ADMIN_CITY_BIND_KEY, bound)
+          }
+        } catch (e) { /* 忽略 */ }
+        // 后台生成逐日统计报表：追加写入 dating.log 并同步云端（每日最多一次，缺失日期自动补齐）
+        this._runDailyStatsReport()
+        // 顺带把云端已过期的搭子 / 留言标记为历史数据（不删除，普通用户不再检索到）
+        cloudSync.adminMarkExpired().catch(() => {})
+        // 管理员登录时拉取云端待审核资料：审核时机由管理员登录决定，不依赖提交端
+        cloudSync.syncAll()
+          .then(() => this._refreshReviewList())
+          .catch(() => {})
+      }
       cloudSync.adminLogin(adminPwdInput, loginName).then((r) => {
         if (r && r.ok) {
-          // 可管理城市以服务端绑定为准；超管不限城市
-          try {
-            if (r.super) wx.removeStorageSync(ADMIN_CITY_BIND_KEY)
-            else {
-              const bound = Array.isArray(r.cities) && r.cities.length
-                ? r.cities
-                : String(r.city || '').split(/[、,，]/).map((v) => String(v || '').trim()).filter(Boolean)
-              wx.setStorageSync(ADMIN_CITY_BIND_KEY, bound)
-            }
-          } catch (e) { /* 忽略 */ }
-          // 后台生成逐日统计报表：追加写入 dating.log 并同步云端（每日最多一次，缺失日期自动补齐）
-          this._runDailyStatsReport()
-          // 顺带把云端已过期的搭子 / 留言标记为历史数据（不删除，普通用户不再检索到）
-          cloudSync.adminMarkExpired().catch(() => {})
-          // 管理员登录时拉取云端待审核资料：审核时机由管理员登录决定，不依赖提交端
-          cloudSync.syncAll()
-            .then(() => this._refreshReviewList())
-            .catch(() => {})
+          onCloudLoginOk(r)
+          return null
         }
+        // 云端 admin_config 被清空后密码会回退为默认值：用默认密码重试一次，并把本地密码同步为默认值
+        const msg = String((r && r.msg) || '')
+        if (/密码错误/.test(msg) && String(adminPwdInput) !== ADMIN_PWD) {
+          return cloudSync.adminLogin(ADMIN_PWD, loginName).then((r2) => {
+            if (r2 && r2.ok) {
+              try { wx.setStorageSync(ADMIN_PWD_KEY, ADMIN_PWD) } catch (e) { /* 忽略 */ }
+              onCloudLoginOk(r2)
+              wx.showToast({ title: '云端密码已重置为默认密码', icon: 'none' })
+              return null
+            }
+            wx.showModal({
+              title: '云端管理员登录失败',
+              content: (r2 && r2.msg) || '云端未生成管理员权限，请检查 admin 云函数部署',
+              showCancel: false
+            })
+            return null
+          })
+        }
+        wx.showModal({
+          title: '云端管理员登录失败',
+          content: msg || '云端未生成管理员权限，请检查 admin 云函数部署',
+          showCancel: false
+        })
+        return null
       }).catch(() => {}).then(() => this._checkAdminLoginCity(isSuperAdmin))
       // 仍在欢迎封面时：登录即进入小程序（_hideSplash 内部会触发后台 POI 同步）
       if (!this._splashHidden) {
@@ -9927,10 +10335,7 @@ console.log('onSportTap', name, card)
       cityIndex: Math.max(0, CITY_NAMES.indexOf(city.name))
     })
     this._ignoreRegion()
-    if (this._splashHidden) {
-      this._refreshList()
-      this._syncMarkers()
-    }
+    this._afterCitySwitched()
   },
 
   /** 超级管理员选择其他城市：地图默认中心 / 重新定位都固定到该城市中心 */
@@ -9951,10 +10356,7 @@ console.log('onSportTap', name, card)
       cityIndex: Math.max(0, CITY_NAMES.indexOf(city.name))
     })
     this._ignoreRegion()
-    if (this._splashHidden) {
-      this._refreshList()
-      this._syncMarkers()
-    }
+    this._afterCitySwitched()
   },
 
   /** 管理员：勾选 / 取消勾选某个数据项 */
@@ -10024,7 +10426,7 @@ console.log('onSportTap', name, card)
   _adminRemoveVenue(venue, silent) {
     if (!venue) return
     if (!this._guardAdminCity(this._recordCity(venue))) return
-    // hot.zip 生成的搭子属于本地静态数据：只在本机隐藏，不调用云端
+    // 静态搭子属于本地数据：只在本机隐藏，不调用云端
     if (venue.fromHot) {
       this._hideVenue(venue.id)
       if (!silent) {
@@ -10047,7 +10449,7 @@ console.log('onSportTap', name, card)
       )
       buddies.forEach((b) => {
         if (b.fromHot) {
-          // hot 静态搭子：仅本机隐藏
+          // 静态搭子：仅本机隐藏
           this._hideVenue(b.id)
           return
         }
@@ -10159,7 +10561,7 @@ console.log('onSportTap', name, card)
     return Object.assign({}, v, { expireAt: ts })
   },
 
-  /** 静态搭子：内置示例 / hot.zip 生成的本地搭子（非用户发布、非云端 u- 记录） */
+  /** 静态搭子：内置示例 / 本地静态搭子（非用户发布、非云端 u- 记录） */
   _isStaticBuddy(v) {
     if (!v || v.category !== 'buddy') return false
     if (v.fromHot || v.userAdded === false) return true
@@ -10446,7 +10848,7 @@ console.log('onSportTap', name, card)
             (x) => x.id === venue.locId && x.category !== 'buddy'
           )
         : null
-      // 是否为登录者本人发布的搭子（昵称与当前登录昵称一致；hot 静态搭子不算）
+      // 是否为登录者本人发布的搭子（昵称与当前登录昵称一致；静态搭子不算）
       const curProfile = this._readProfile()
       const curNick = curProfile && curProfile.nickname ? String(curProfile.nickname).trim() : ''
       const mineBuddy = !venue.fromHot && !!curNick && String(venue.name || '').trim() === curNick
@@ -10473,7 +10875,7 @@ console.log('onSportTap', name, card)
         // 约定时间统一「2026-11-20 11:20」格式（旧记录按时间戳重排）
         meetAt: venue.meetTs ? table.formatTime(venue.meetTs) : venue.meetAt || '时间未定',
         expireAt: buddyExpireTs ? table.formatTime(buddyExpireTs) : '长期有效',
-        // hot 静态搭子详情页不显示添加时间
+        // 静态搭子详情页不显示添加时间
         createdAt: venue.fromHot ? '' : venue.createdAtText || '',
         wish: venue.desc || '暂未填写',
         voice: venue.voice || '',
@@ -11072,43 +11474,21 @@ console.log('onSportTap', name, card)
   onReviewOpen() {
     if (!this._guardAdminCity()) return
     this._refreshReviewList()
-    this.setData({
-      showReview: true,
-      showUserMgr: false,
-      showHistory: false,
-      showAdminSettings: false,
-      reviewFocus: null,
-      reviewDetail: null,
-      reviewDetailMedia: [],
-      reviewDetailIndex: 0,
-      showReviewUserDetail: false,
-      reviewUserDetail: null
-    })
+    this._openAdminSub(ADMIN_SUB.REVIEW, { reviewFocus: null })
     // 拉取客户端最新上传的待审核数据后再刷新列表
     cloudSync
       .syncAll({ forceFull: true })
       .then(() => {
-        if (this.data.showReview) this._refreshReviewList()
+        if (this.data.adminSub === ADMIN_SUB.REVIEW) this._refreshReviewList()
       })
       .catch(() => {})
   },
 
   onReviewBack() {
     const hadFocus = !!this.data.reviewFocus
-    this.setData(
-      {
-        showReview: false,
-        reviewFocus: null,
-        reviewDetail: null,
-        reviewDetailMedia: [],
-        reviewDetailIndex: 0,
-        showReviewUserDetail: false,
-        reviewUserDetail: null
-      },
-      () => {
-        if (hadFocus) this._syncMarkers()
-      }
-    )
+    this._closeAdminSub(null, () => {
+      if (hadFocus) this._syncMarkers()
+    })
   },
 
   /** 点击审核列表项：地图定位到该场馆并显示定位 logo，同时打开该条数据详情页 */

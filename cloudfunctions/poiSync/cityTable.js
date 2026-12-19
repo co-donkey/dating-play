@@ -35,7 +35,12 @@ function cityNameOfCode(value) {
  * POI 类集合：多个运动 POI 合并到每城市一张 poi 表（行内 collection 字段区分），
  * 避免 83 城市 × 15 张分表超过云数据库 800 个集合的配额上限。
  */
-const POI_BASES = ['KTV', 'bar', 'swim', 'badminton', 'fit', 'health', 'park', 'training_records', 'custom']
+const POI_BASES = [
+  'KTV', 'bar', 'swim', 'badminton', 'fit', 'health', 'park',
+  'Tablse', 'freeTables',
+  'tennis', 'golf', 'billiards', 'cafe', 'tea', 'puke', 'library', 'museum', 'mahjong',
+  'training_records', 'custom'
+]
 
 function isPoiBase(base) {
   return POI_BASES.indexOf(String(base || '')) >= 0

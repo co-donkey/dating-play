@@ -7,8 +7,6 @@
 const freeTable = require('../data/table-free')
 const trainingTable = require('../data/table-training')
 const buddyTable = require('../data/table-buddy')
-/** 首次启动缓存的 god.zip / hot.zip 场馆与搭子数据 */
-const zipData = require('./zipData')
 
 const TABLES = {
   free: freeTable,
@@ -51,10 +49,18 @@ function priceOf(category, price) {
 let cache = null
 /** 当前运动卡片入口对应的云端 POI 场馆（只合并到 allVenues，不写本地表） */
 let sportVenues = []
+/** 免费球场 / 运动场馆 tab 的云端 POI 场馆（按当前城市加载，只合并到 allVenues，不写本地表） */
+let poiVenues = []
 
 /** 设置入口运动对应的云端 POI 场馆；传空数组即退出该运动模式 */
 function setSportVenues(list) {
   sportVenues = Array.isArray(list) ? list : []
+  cache = null
+}
+
+/** 设置免费球场 / 运动场馆 tab 的云端 POI 场馆；传空数组即清空 */
+function setPoiVenues(list) {
+  poiVenues = Array.isArray(list) ? list : []
   cache = null
 }
 
@@ -194,13 +200,8 @@ function toVenue(row) {
       : null,
     phone: row.phone || '',
     media,
-    // hot 文件按场馆 id 关联生成的搭子信息
-    hotBuddyCount: Number(row.hotBuddyCount) || 0,
-    hotBuddyIds: Array.isArray(row.hotBuddyIds) ? row.hotBuddyIds.slice() : [],
-    hotBuddies: Array.isArray(row.hotBuddies) ? row.hotBuddies.slice() : [],
-    // hot.zip 生成的本地静态搭子：与邀请搭子表单发布的记录区分，不写入云端、不可按云端记录删除
+    // 非用户发布的静态搭子：与邀请搭子表单发布的记录区分，不写入云端、不可按云端记录删除
     fromHot: !!row.fromHot,
-    hotSource: row.hotSource || '',
     userAdded: !row.fromHot,
     // 本地新增 / 修改尚未推送到云端的记录（false），用于跳过云端有效性检查
     cloudSynced: row.cloudSynced !== false
@@ -222,33 +223,14 @@ function allVenues() {
       out.push(venue)
     })
   })
-  // god.zip 缓存的场馆：免费球场 / 运动场馆，与云端同步记录按 id 去重
-  zipData.godVenueRows().forEach((row) => {
-    const category = row.category === 'training' ? 'training' : 'free'
-    const id = String(row.id || '')
-    if (!id || seen[id]) return
-    seen[id] = true
-    const assoc = zipData.assocForVenue(id)
-    out.push(toVenue(Object.assign({}, row, assoc, { category })))
-  })
-  // hot.zip 根据场馆 id 定位生成的搭子数据
-  zipData.generatedBuddies().forEach((row) => {
-    const id = String(row.id || '')
-    if (!id || seen[id]) return
-    seen[id] = true
-    out.push(toVenue(Object.assign({}, row, { category: 'buddy' })))
-  })
+  if (poiVenues.length) {
+    poiVenues.forEach((v) => {
+      if (!v || !v.id || seen[v.id]) return
+      seen[v.id] = true
+      out.push(v)
+    })
+  }
   if (sportVenues.length) out.push.apply(out, sportVenues)
-  // 所有场馆（含云端同步记录 / POI）统一附上 hot.zip 关联的搭子信息
-  out.forEach((v) => {
-    if (!v || v.category === 'buddy' || !v.id) return
-    const assoc = zipData.assocForVenue(v.id)
-    if (assoc && assoc.hotBuddyCount) {
-      v.hotBuddyCount = assoc.hotBuddyCount
-      v.hotBuddyIds = assoc.hotBuddyIds
-      v.hotBuddies = assoc.hotBuddies
-    }
-  })
   cache = out
   return out
 }
@@ -271,7 +253,7 @@ function add(category, data) {
   const row = {
     id: 'u-' + category + '-' + Date.now(),
     category,
-    // 邀请搭子表单等客户端保存的记录：明确标记为未同步、非 hot 静态数据，由云端同步推送到其他客户端
+    // 邀请搭子表单等客户端保存的记录：明确标记为未同步，由云端同步推送到其他客户端
     cloudSynced: false,
     fromHot: false,
     price: priceOf(category, data.price),
@@ -645,6 +627,7 @@ module.exports = {
   removeByName,
   rows,
   setSportVenues,
+  setPoiVenues,
   updateById,
   markSynced,
   updateByName,

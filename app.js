@@ -1,8 +1,6 @@
 // app.js
 /** 云开发数据层：搭子信息 / 留言 / 媒体远端存储与同步 */
 const cloudSync = require('./utils/cloud')
-/** 首次启动本地缓存：下载解压 god.zip / hot.zip 并生成场馆搭子数据 */
-const zipData = require('./utils/zipData')
 /** 云端城市列表：首次下载 city.json 并缓存，后续启动直接使用本地缓存 */
 const cityCatalog = require('./utils/cityCatalog')
 
@@ -124,8 +122,7 @@ App({
     // 初始化微信云开发（环境 ID 见 utils/cloud.js），并把本地数据同步到远端：
     // 推送本地新增的搭子 / 留言 / 媒体 → 拉取云端记录合并（远端微信服务器为数据主库）
     if (cloudSync.init()) {
-      // 延后到首帧之后再异步下载解压 god.zip / hot.zip（热搭子生成已改为分批异步）并同步云端，
-      // 避免启动阶段同步占用主线程造成卡顿
+      // 延后到首帧之后再异步下载云端城市列表并同步云端数据，避免启动阶段同步占用主线程造成卡顿
       setTimeout(() => {
         // 首次启动下载云端城市列表（缓存存在时 ensure 会直接返回，不再下载）
         cityCatalog.ensure().then((cities) => {
@@ -136,15 +133,9 @@ App({
             if (page && typeof page._refreshCityList === 'function') page._refreshCityList()
           } catch (e) { /* 忽略 */ }
         }).catch(() => {})
-        zipData
-          .ensure()
-          .catch(() => {})
-          .then(() => {
-            setTimeout(() => {
-              cloudSync.syncAll().catch(() => {})
-            }, 0)
-          })
-          .catch(() => {})
+        setTimeout(() => {
+          cloudSync.syncAll().catch(() => {})
+        }, 0)
       }, 0)
     }
   },

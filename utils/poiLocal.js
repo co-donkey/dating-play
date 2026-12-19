@@ -1,0 +1,570 @@
+/**
+ * POI 数据：本地直读写云数据库（不调用 poiSync 云函数）
+ *
+ * 原流程：客户端 → poiSync 云函数（list / check / upsert）→ 云数据库 poi<code>。
+ * 云函数在 3 秒限制下批量写 POI 容易超时。本模块改为：
+ *   list     —— 客户端直读 poi<code>（分页并发 20 条），结果写本地 storage 缓存；
+ *   check    —— 客户端直读 poi_meta 的更新时间地点戳，本地判断 30km / 3 个月闸门；
+ *   upsert   —— 本地整理去重后立即写本地缓存（界面即时可见），待上传队列暂存，
+ *               后台分批（每批 20）异步写云数据库 poi<code> + poi_meta + sync_flags。
+ *
+ * POI 集合映射与云函数 poiSync/cityTable.js 保持一致：所有 POI 基表合并到 poi<code>，
+ * 行内 collection 字段区分运动类别。
+ */
+const { cityCode } = require('../data/venues')
+
+/** 与 poiSync/cityTable.js 的 POI_BASES 完全一致 */
+const POI_BASES = [
+  'KTV', 'bar', 'swim', 'badminton', 'fit', 'health', 'park',
+  'Tablse', 'freeTables',
+  'tennis', 'golf', 'billiards', 'cafe', 'tea', 'puke', 'library', 'museum', 'mahjong',
+  'training_records', 'custom'
+]
+
+const META_COLLECTION = 'poi_meta'
+const MAX_DISTANCE_KM = 30
+const THREE_MONTHS_MS = 90 * 24 * 60 * 60 * 1000
+/** 客户端单次 get 上限 20 条 */
+const READ_PAGE = 20
+const READ_CONCURRENCY = 8
+/** 后台上传每批写入条数（分批异步 + 批间让出主线程，避免一次性大量写入阻塞） */
+const WRITE_BATCH = 10
+/** upsert 本地整理每批处理条数 */
+const UPSERT_BATCH = 50
+
+/** 让出主线程一次，避免大批量同步 / 合并循环长时间占用 JS 线程 */
+function yieldToMain() {
+  return new Promise((resolve) => setTimeout(resolve, 0))
+}
+
+/** 本地缓存 key：poi_rows_<城市名>_<集合基础名> */
+function rowsKey(city, base) {
+  return 'poi_rows_' + city + '_' + base
+}
+
+/** 待上传队列 key：poi_pending_<城市序号>_<集合基础名> */
+function pendingKey(code, base) {
+  return 'poi_pending_' + code + '_' + base
+}
+
+/** 本地同步标识 key：poi_meta_<城市名>_<集合基础名>（保存云端 poi_meta 的 updatedAt 与最大 updatedAt） */
+function metaKey(city, base) {
+  return 'poi_meta_' + city + '_' + base
+}
+
+function isPoiBase(base) {
+  return POI_BASES.indexOf(String(base || '')) >= 0
+}
+
+/** POI 基表统一落到 poi<code>（与云函数一致）；未知集合按原名 + 序号 */
+function poiTable(base, city) {
+  return (isPoiBase(base) ? 'poi' : String(base || '')) + cityCode(city)
+}
+
+function readStorage(key, fallback) {
+  try {
+    const v = wx.getStorageSync(key)
+    return v === '' || v === undefined || v === null ? fallback : v
+  } catch (e) {
+    return fallback
+  }
+}
+
+function writeStorage(key, value) {
+  try { wx.setStorageSync(key, value); return true } catch (e) { return false }
+}
+
+function errText(e) {
+  return String((e && (e.message || e.errMsg || e.code || e.errCode)) || e || '').trim()
+}
+
+function isCollectionNotExist(msg) {
+  return /not\s*exist|notexist|不存在|ResourceNotFound|COLLECTION_NOT_EXIST/i.test(String(msg || ''))
+}
+
+function db() {
+  return wx.cloud.database()
+}
+
+function haversineKm(lat1, lng1, lat2, lng2) {
+  const a1 = Number(lat1), b1 = Number(lng1), a2 = Number(lat2), b2 = Number(lng2)
+  if (![a1, b1, a2, b2].every((n) => isFinite(n))) return 0
+  const rad = (d) => (d * Math.PI) / 180
+  const R = 6371
+  const dLat = rad(a2 - a1)
+  const dLng = rad(b2 - b1)
+  const s =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(rad(a1)) * Math.cos(rad(a2)) * Math.sin(dLng / 2) * Math.sin(dLng / 2)
+  return 2 * R * Math.asin(Math.sqrt(s))
+}
+
+function normText(v) {
+  return String(v == null ? '' : v).trim().toLowerCase().replace(/\s+/g, '')
+}
+
+/** 两条 POI 是否视为同一个场地：同 id / 同名同址 / 同名且 200 米内 */
+function isSamePoi(a, b) {
+  if (!a || !b) return false
+  const ida = String(a.id || '').trim()
+  const idb = String(b.id || '').trim()
+  if (ida && idb && ida === idb) return true
+  const na = normText(a.name)
+  const nb = normText(b.name)
+  if (!na || na !== nb) return false
+  const aa = normText(a.address)
+  const ab = normText(b.address)
+  if (aa && ab && aa === ab) return true
+  const latA = Number(a.latitude), lngA = Number(a.longitude)
+  const latB = Number(b.latitude), lngB = Number(b.longitude)
+  if (![latA, lngA, latB, lngB].every((n) => isFinite(n))) return false
+  return haversineKm(latA, lngA, latB, lngB) <= 0.2
+}
+
+/** 腾讯 POI 行 → 云端统一字段（与 poiSync normalizePoi 一致） */
+function normalizePoi(row, now, base, city) {
+  if (!row || !row.id) return null
+  const name = String(row.name || '').trim()
+  const lat = Number(row.latitude)
+  const lng = Number(row.longitude)
+  if (!name || !isFinite(lat) || !isFinite(lng)) return null
+  const recordCategory =
+    String(row.recordCategory || '').trim() ||
+    (base === 'freeTables' ? 'free' : 'training')
+  return {
+    id: String(row.id),
+    name,
+    address: String(row.address || '').trim(),
+    latitude: lat,
+    longitude: lng,
+    phone: String(row.phone || '').trim(),
+    businessHours: String(row.businessHours || '').trim(),
+    category: recordCategory,
+    city: String(city || row.city || '').trim() || '北京',
+    poiCategory: String(row.category || '').trim(),
+    keyword: String(row.keyword || '').trim(),
+    collection: String(base || '').trim(),
+    fetchLat: Number(row.fetchLat) || 0,
+    fetchLng: Number(row.fetchLng) || 0,
+    fetchedAt: Number(row.fetchedAt) || now,
+    source: 'tencent_poi',
+    isHistory: false,
+    updatedAt: now
+  }
+}
+
+/** 本地缓存写入（按 id 合并，保留 createdAt） */
+function mergeRowsToCache(city, base, rows) {
+  const key = rowsKey(city, base)
+  const old = readStorage(key, [])
+  const map = {}
+  ;(Array.isArray(old) ? old : []).forEach((r) => {
+    if (r && r.id) map[String(r.id)] = r
+  })
+  ;(rows || []).forEach((r) => {
+    if (!r || !r.id) return
+    const id = String(r.id)
+    map[id] = Object.assign({}, map[id] || {}, r, { createdAt: (map[id] && map[id].createdAt) || r.createdAt || Date.now() })
+  })
+  const list = Object.keys(map).map((id) => map[id])
+  writeStorage(key, list)
+  return list
+}
+
+/** 客户端分页读取：先并发拉第一页判断总数，再并发补齐，避免串行 20 条×N 轮 */
+async function fetchAllOfBase(collection, base) {
+  const where = { isHistory: db().command.neq(true) }
+  if (isPoiBase(base)) where.collection = base
+  const first = await db().collection(collection).where(where).limit(READ_PAGE).get()
+  const rows = (first && first.data) || []
+  const out = rows.slice()
+  if (rows.length < READ_PAGE) return out
+  // 第一页已满：并发拉取后续页（skip 20/40/...），最多 40 页兜底
+  const offsets = []
+  for (let skip = READ_PAGE; skip < READ_PAGE * 40; skip += READ_PAGE) offsets.push(skip)
+  const pages = []
+  for (let i = 0; i < offsets.length; i += READ_CONCURRENCY) {
+    const chunk = offsets.slice(i, i + READ_CONCURRENCY)
+    const got = await Promise.all(chunk.map((skip) =>
+      db().collection(collection).where(where).skip(skip).limit(READ_PAGE).get().catch(() => null)))
+    let short = false
+    got.forEach((res) => {
+      const list = (res && res.data) || []
+      for (let j = 0; j < list.length; j++) out.push(list[j])
+      if (list.length < READ_PAGE) short = true
+    })
+    if (short) break
+    // 分页多轮并发时让出主线程，避免连续大量请求 / 合并阻塞界面
+    await yieldToMain()
+  }
+  // 按 id 去重（带前缀 / 不带前缀的历史文档都可能命中）
+  const seen = {}
+  return out.filter((r) => {
+    if (!r || !r.id) return false
+    const id = String(r.id)
+    if (seen[id]) return false
+    seen[id] = true
+    return true
+  })
+}
+
+/** 读取云端 POI 同步标识（poi_meta 文档）：直读失败返回 null（不调用云函数） */
+async function readCloudMeta(base, city) {
+  const code = cityCode(city)
+  const metaDoc = String(base) + code
+  try {
+    const res = await db().collection(META_COLLECTION).doc(metaDoc).get()
+    const data = (res && res.data) || null
+    if (data) return data
+  } catch (e) { /* 权限不足 / 文档不存在 */ }
+  return null
+}
+
+/** 取行集合中最大的 updatedAt（用于增量拉取起点） */
+function getMaxUpdatedAt(rows) {
+  let max = 0
+  ;(rows || []).forEach((r) => {
+    const t = Number(r && r.updatedAt) || 0
+    if (t > max) max = t
+  })
+  return max
+}
+
+/** 保存本地 POI 同步标识（云端 meta 的 updatedAt/fetchedAt + 本地最大 updatedAt + 行数） */
+function saveLocalMeta(city, base, cloudMeta, rows) {
+  const stamp = Number(cloudMeta && (cloudMeta.updatedAt || cloudMeta.fetchedAt)) || Date.now()
+  writeStorage(metaKey(city, base), {
+    stamp,
+    maxUpdatedAt: getMaxUpdatedAt(rows),
+    count: (rows || []).length,
+    cloudCount: Number(cloudMeta && cloudMeta.count) || 0,
+    at: Date.now()
+  })
+}
+
+/** 增量读取：只拉 updatedAt 大于本地最大 updatedAt 的行（分页并发，与全量读取一致） */
+async function fetchIncremental(collection, base, since) {
+  const _ = db().command
+  const where = { isHistory: _.neq(true), updatedAt: _.gt(Number(since) || 0) }
+  if (isPoiBase(base)) where.collection = base
+  const first = await db().collection(collection).where(where).limit(READ_PAGE).get()
+  const rows = (first && first.data) || []
+  const out = rows.slice()
+  if (rows.length < READ_PAGE) return out
+  const offsets = []
+  for (let skip = READ_PAGE; skip < READ_PAGE * 40; skip += READ_PAGE) offsets.push(skip)
+  for (let i = 0; i < offsets.length; i += READ_CONCURRENCY) {
+    const chunk = offsets.slice(i, i + READ_CONCURRENCY)
+    const got = await Promise.all(chunk.map((skip) =>
+      db().collection(collection).where(where).skip(skip).limit(READ_PAGE).get().catch(() => null)))
+    let short = false
+    got.forEach((res) => {
+      const list = (res && res.data) || []
+      for (let j = 0; j < list.length; j++) out.push(list[j])
+      if (list.length < READ_PAGE) short = true
+    })
+    if (short) break
+    await yieldToMain()
+  }
+  const seen = {}
+  return out.filter((r) => {
+    if (!r || !r.id) return false
+    const id = String(r.id)
+    if (seen[id]) return false
+    seen[id] = true
+    return true
+  })
+}
+
+/**
+ * 读取 POI：
+ *   1. 本地有缓存且未强制刷新时，先读云端 poi_meta 同步标识：
+ *      - 标识未变 → 直接返回本地缓存，不请求 POI 列表；
+ *      - 标识变化 → 按 updatedAt 增量拉取并合并进缓存；数量对不上时回退全量校准；
+ *   2. 本地无缓存 / 强制刷新 / 标识不可用 → 全量直读 poi<code>；直读失败或为空时保留本地缓存。
+ * 任何情况下本地有缓存都不返回空，避免启动后场馆列表空白；全程不调用云函数。
+ */
+async function listPois(base, city, opts) {
+  const options = opts || {}
+  const name = String(city || '').trim() || '北京'
+  const collection = poiTable(base, name)
+  const cached = readStorage(rowsKey(name, base), [])
+  const cachedList = Array.isArray(cached) ? cached : []
+  const localMeta = readStorage(metaKey(name, base), null)
+
+  // ① 优先本地缓存：检测到同步标识变化才同步云端，且只做增量
+  if (!options.force && cachedList.length) {
+    const cloudMeta = await readCloudMeta(base, name)
+    if (cloudMeta) {
+      const cloudStamp = Number(cloudMeta.updatedAt || cloudMeta.fetchedAt || 0)
+      const localStamp = Number(localMeta && localMeta.stamp) || 0
+      if (cloudStamp && cloudStamp === localStamp) {
+        return { ok: true, list: cachedList, cached: true }
+      }
+      const since = Number(localMeta && localMeta.maxUpdatedAt) || getMaxUpdatedAt(cachedList)
+      if (since > 0) {
+        let delta = []
+        try {
+          delta = await fetchIncremental(collection, base, since)
+        } catch (e) {
+          delta = []
+        }
+        const mergedMap = {}
+        cachedList.forEach((r) => {
+          if (r && r.id) mergedMap[String(r.id)] = r
+        })
+        delta.forEach((r) => {
+          if (!r || !r.id) return
+          const id = String(r.id)
+          mergedMap[id] = Object.assign({}, mergedMap[id] || {}, r)
+        })
+        const merged = Object.keys(mergedMap).map((id) => mergedMap[id])
+        const cloudCount = Number(cloudMeta.count) || 0
+        const countOk = !cloudCount || merged.length === cloudCount
+        if (delta.length > 0 && countOk) {
+          writeStorage(rowsKey(name, base), merged)
+          saveLocalMeta(name, base, cloudMeta, merged)
+          return { ok: true, list: merged, cached: false, incremental: true }
+        }
+        // 增量无结果或数量对不上（可能是删除 / 旧数据无 updatedAt）→ 继续全量校准
+      }
+    }
+  }
+
+  // ② 全量读取：客户端直读 poi<code>（不调用云函数兜底）
+  let rows = null
+  let directErr = ''
+  try {
+    rows = await fetchAllOfBase(collection, base)
+  } catch (e) {
+    directErr = errText(e)
+    if (isCollectionNotExist(directErr)) rows = []
+    else rows = null
+  }
+  if (!rows || !rows.length) {
+    // 直读失败 / 为空：本地有缓存先返回缓存，避免列表空白；无缓存时返回错误由下次重试
+    if (cachedList.length) return { ok: true, list: cachedList, cached: true, msg: directErr }
+    if (directErr) return { ok: false, msg: '读取云端 POI 失败：' + directErr, list: [] }
+    return { ok: true, list: [], cached: false }
+  }
+  const merged = mergeRowsToCache(name, base, rows)
+  const cloudMeta = await readCloudMeta(base, name)
+  saveLocalMeta(name, base, cloudMeta, merged)
+  return { ok: true, list: rows, cached: false }
+}
+
+/** 检查是否需要联网检索：直接读 poi_meta + 本地缓存行数 */
+async function checkPoiSync(base, location, city) {
+  const name = String(city || '').trim() || '北京'
+  const code = cityCode(name)
+  const collection = poiTable(base, name)
+  const metaDoc = String(base) + code
+  const loc = location || {}
+  const lat = Number(loc.latitude) || 0
+  const lng = Number(loc.longitude) || 0
+  let meta = null
+  try {
+    const res = await db().collection(META_COLLECTION).doc(metaDoc).get()
+    meta = (res && res.data) || null
+  } catch (e) {
+    meta = null
+  }
+  const cached = readStorage(rowsKey(name, base), [])
+  const total = Array.isArray(cached) ? cached.length : 0
+  if (!meta || !meta.fetchedAt || !total) {
+    return {
+      ok: true,
+      needSync: true,
+      reason: !total ? '本地暂无 POI 数据' : '首次同步',
+      meta
+    }
+  }
+  const distance = haversineKm(meta.latitude, meta.longitude, lat, lng)
+  const stale = Date.now() - (Number(meta.fetchedAt) || 0) > THREE_MONTHS_MS
+  return {
+    ok: true,
+    needSync: distance > MAX_DISTANCE_KM || stale,
+    reason: distance > MAX_DISTANCE_KM
+      ? '位置变化超过 ' + MAX_DISTANCE_KM + ' 公里'
+      : (stale ? '距上次更新超过 3 个月' : '数据仍有效'),
+    meta
+  }
+}
+
+/**
+ * 抬 POI 同步版本：写到独立的 sync_flags/poi 文档（不触碰 sync_flags/db），
+ * 避免记录同步 syncAll 把 POI 更新误判为 scope=full 而做全量拉取。
+ * 带城市标记（city / code）：客户端判断 POI 是否变化以本城市的 poi_meta updatedAt 标识为准，
+ * 此文档仅作辅助通知，非同城不触发同步。
+ */
+async function bumpSyncRev(code, city) {
+  try {
+    const _ = db().command
+    const cityName = String(city || '').trim() || '北京'
+    const cityNum = String(code || '').trim() || cityCode(cityName)
+    const data = { city: cityName, code: cityNum, at: Date.now() }
+    try {
+      await db().collection('sync_flags').doc('poi').update({ data: Object.assign({ rev: _.inc(1) }, data) })
+    } catch (e) {
+      await db().collection('sync_flags').doc('poi').set({ data: Object.assign({ rev: 1 }, data) })
+    }
+  } catch (e) { /* 抬版本失败不影响业务结果 */ }
+}
+
+const uploading = {}
+
+/** 后台分批上传一个待上传队列 */
+async function flushPending(code, base) {
+  const key = pendingKey(code, base)
+  if (uploading[key]) return uploading[key]
+  const task = (async () => {
+    const pending = readStorage(key, null)
+    if (!pending || !Array.isArray(pending.records) || !pending.records.length) return
+    const collection = 'poi' + code
+    let cursor = Math.min(Number(pending.uploaded) || 0, pending.records.length)
+    while (cursor < pending.records.length) {
+      const batch = pending.records.slice(cursor, cursor + WRITE_BATCH)
+      const results = await Promise.all(batch.map(async (poi) => {
+        const docId = String(base) + '_' + String(poi.id)
+        try {
+          await db().collection(collection).doc(docId).set({
+            data: Object.assign({}, poi, { createdAt: (poi.createdAt && poi.createdAt[docId]) || poi.createdAt || Date.now() })
+          })
+          return true
+        } catch (e) {
+          return false
+        }
+      }))
+      if (results.some((ok) => !ok)) break // 失败保留队列，下次重试
+      cursor += batch.length
+      pending.uploaded = cursor
+      writeStorage(key, pending)
+      await new Promise((r) => setTimeout(r, 0))
+    }
+    if (cursor >= pending.records.length) {
+      // 写更新时间地点戳（与云函数一致）
+      const first = pending.records[0] || {}
+      const cityName = pending.city || '北京'
+      const now = Date.now()
+      const metaData = {
+        collection,
+        base,
+        city: cityName,
+        latitude: Number(first.fetchLat) || 0,
+        longitude: Number(first.fetchLng) || 0,
+        fetchedAt: now,
+        count: pending.records.length,
+        updatedAt: now
+      }
+      try {
+        await db().collection(META_COLLECTION).doc(String(base) + code).set({ data: metaData })
+      } catch (e) { /* meta 写入失败不影响 POI 数据 */ }
+      // 同步更新本地同步标识：下次启动标识一致即直接用本地缓存，不再拉取
+      try {
+        const cachedRows = readStorage(rowsKey(cityName, base), [])
+        saveLocalMeta(cityName, base, metaData, Array.isArray(cachedRows) ? cachedRows : [])
+      } catch (e) { /* 忽略 */ }
+      await bumpSyncRev(code, cityName)
+      try { wx.removeStorageSync(key) } catch (e) { /* 忽略 */ }
+    }
+  })().catch(() => {}).then(() => { uploading[key] = null })
+  uploading[key] = task
+  return task
+}
+
+/**
+ * 本地整理 POI → 立即写本地缓存 → 暂存待上传 → 后台异步上传。
+ * 返回时云端写入尚未完成，界面可立即刷新本地数据。
+ */
+async function upsertPois(base, records, city) {
+  const list = Array.isArray(records) ? records : []
+  if (!list.length) return { ok: false, msg: '没有可同步的数据' }
+  const name = String(city || '').trim() || '北京'
+  const code = cityCode(name)
+  const now = Date.now()
+  const result = { ok: true, created: 0, updated: 0, skipped: 0, failed: 0, msg: '本地已更新，后台上传云端中' }
+  const old = readStorage(rowsKey(name, base), [])
+  const oldMap = {}
+  ;(Array.isArray(old) ? old : []).forEach((r) => {
+    if (r && r.id) oldMap[String(r.id)] = r
+  })
+  // 免费球场与乒乓球馆共用 poi<code> 表：freeTables 与 Tablse 重合的直接丢弃
+  const otherKey = base === 'freeTables' ? 'Tablse' : (base === 'Tablse' ? 'freeTables' : '')
+  const otherRows = otherKey ? readStorage(rowsKey(name, otherKey), []) : []
+  // 预建跨表去重索引（id / 同名），避免数据量大时每条都全表遍历 O(n²)
+  const otherById = {}
+  const otherByName = {}
+  ;(Array.isArray(otherRows) ? otherRows : []).forEach((r) => {
+    if (!r) return
+    if (r.id) otherById[String(r.id)] = r
+    const n = normText(r.name)
+    if (!n) return
+    if (!otherByName[n]) otherByName[n] = []
+    otherByName[n].push(r)
+  })
+  const isOtherPoi = (poi) => {
+    if (!otherRows.length) return false
+    if (otherById[String(poi.id)]) return true
+    const sameName = otherByName[normText(poi.name)]
+    return !!(sameName && sameName.some((r) => isSamePoi(poi, r)))
+  }
+  const pendingRows = []
+  // 大批量 POI 分批整理，批间让出主线程，避免长时间占用 JS 线程
+  for (let i = 0; i < list.length; i += UPSERT_BATCH) {
+    const chunk = list.slice(i, i + UPSERT_BATCH)
+    chunk.forEach((row) => {
+      const poi = normalizePoi(row, now, base, name)
+      if (!poi) { result.failed++; return }
+      if (isOtherPoi(poi)) { result.skipped++; return }
+      if (oldMap[poi.id]) result.updated++
+      else result.created++
+      oldMap[poi.id] = Object.assign({}, poi, { createdAt: (oldMap[poi.id] && oldMap[poi.id].createdAt) || now })
+      pendingRows.push(oldMap[poi.id])
+    })
+    if (i + UPSERT_BATCH < list.length) await yieldToMain()
+  }
+  const rows = Object.keys(oldMap).map((id) => oldMap[id])
+  writeStorage(rowsKey(name, base), rows)
+  if (pendingRows.length) {
+    const key = pendingKey(code, base)
+    const pending = readStorage(key, { code, base, city: name, records: [], uploaded: 0 })
+    const merged = {}
+    ;(pending.records || []).slice(pending.uploaded || 0).forEach((r) => { if (r && r.id) merged[r.id] = r })
+    pendingRows.forEach((r) => { merged[r.id] = r })
+    pending.code = code
+    pending.base = base
+    pending.city = name
+    pending.records = Object.keys(merged).map((id) => merged[id])
+    pending.uploaded = 0
+    writeStorage(key, pending)
+    setTimeout(() => { flushPending(code, base) }, 200)
+  }
+  return result
+}
+
+/** 待上传队列概览（调试 / 页面提示用） */
+function pendingList() {
+  const out = []
+  try {
+    const keys = wx.getStorageInfoSync().keys || []
+    keys.forEach((key) => {
+      if (key.indexOf('poi_pending_') !== 0) return
+      const p = readStorage(key, null)
+      if (!p) return
+      out.push({ base: p.base, city: p.city, total: (p.records || []).length, uploaded: p.uploaded || 0 })
+    })
+  } catch (e) { /* 忽略 */ }
+  return out
+}
+
+module.exports = {
+  listPois,
+  checkPoiSync,
+  upsertPois,
+  pendingList,
+  flushPending,
+  rowsKey,
+  poiTable,
+  isPoiBase,
+  POI_BASES
+}
