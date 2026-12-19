@@ -121,6 +121,12 @@ const ADMIN_PWD_KEY = 'admin_password'
 const WIPE_PROGRESS_KEY = 'reset_wipe_progress'
 /** 管理员开关设置（城市 / 欢迎词）缓存 key */
 const ADMIN_SWITCH_KEY = 'admin_switch_settings'
+/** 超级管理员 reset：欢迎词默认内容与场馆数据选项 */
+const RESET_DEFAULT_WELCOME = '有场地，有时间 就差一个搭子'
+const RESET_VENUE_OPTIONS = [
+  { key: 'freeTables', label: '免费球场' },
+  { key: 'Tablse', label: '运动场馆' }
+]
 /** 管理员名单（本地，默认 admin；用于城市设置里的管理员校验） */
 const ADMIN_NAMES_KEY = 'admin_names'
 /** 普通管理员账号列表：[{ name, pwd, createdAt }]（初始密码由超级管理员添加时设置） */
@@ -452,6 +458,17 @@ Page({
     resetCityOptions: [],
     resetCitySelected: [],
     resetCityLastText: '',
+    // 超级管理员：reset —— 两栏面板（城市多选 / 欢迎词 + 场馆数据）
+    showResetOptPanel: false,
+    resetOptCityOptions: [],
+    resetOptCities: [],
+    resetOptWelcome: false,
+    resetOptVenueOptions: [],
+    resetOptVenues: [],
+    resetOptVenueText: '',
+    showResetOptVenueList: false,
+    resetOptRunning: false,
+    resetDefaultWelcome: RESET_DEFAULT_WELCOME,
     // 管理员：更新场馆 POI（关键词选择 / 自定义关键词 / 结果提示）
     poiUpdateNames: Object.keys(SPORT_POI_CONFIG).concat(['自定义关键词']),
     poiUpdateSelected: {},
@@ -2703,6 +2720,7 @@ console.log('onSportTap', name, card)
   _applyList(key, fit, extraPatch, fixedScale) {
     const cityName = this._resolveCity()
     const full = this._buildList(key, cityName)
+    console.log('full', full)
     // 搭子页地图概览还要叠加同城场馆，一起纳入渐进计数
     this._buddyOverviewVenues = key === 'buddy' ? this._collectOverviewVenues(cityName) : []
     const fullCount = full.length
@@ -4131,6 +4149,16 @@ console.log('onSportTap', name, card)
       historySelCount: 0,
       // 超级管理员子页及其下拉 / 清空数据表弹窗
       showResetCityPicker: false,
+      showResetOptPanel: false,
+      resetOptCityOptions: [],
+      resetOptCities: [],
+      resetOptWelcome: false,
+      resetOptVenueOptions: [],
+      resetOptVenues: [],
+      resetOptVenueText: '',
+      showResetOptVenueList: false,
+      resetOptRunning: false,
+      resetDefaultWelcome: RESET_DEFAULT_WELCOME,
       showSuperRunCityList: false,
       showAdminDeleteList: false,
       showNewAdminCityList: false,
@@ -4812,6 +4840,205 @@ console.log('onSportTap', name, card)
       return
     }
     this.applyTab(key, { fit: false, showList: true })
+  },
+
+  /* ---------------- 超级管理员：reset（两栏：城市多选 / 欢迎词 + 场馆数据） ---------------- */
+
+  /** 生成 reset 城市选项（带是否已选标记） */
+  _buildResetOptCityOptions(names, selected) {
+    const sel = selected || []
+    return (names || []).map((name) => ({
+      name,
+      code: cityCode(name),
+      on: sel.indexOf(name) >= 0
+    }))
+  },
+
+  /** 生成 reset 场馆数据选项（带是否已选标记） */
+  _buildResetOptVenueOptions(selected) {
+    const sel = selected || []
+    return RESET_VENUE_OPTIONS.map((o) => ({
+      key: o.key,
+      label: o.label,
+      on: sel.indexOf(o.key) >= 0
+    }))
+  },
+
+  /** reset 场馆数据已选文本 */
+  _resetOptVenueText(selected) {
+    const sel = selected || []
+    return RESET_VENUE_OPTIONS
+      .filter((o) => sel.indexOf(o.key) >= 0)
+      .map((o) => o.label)
+      .join('、')
+  },
+
+  /** 超级管理员：打开 reset 两栏面板 */
+  onSuperResetOpen() {
+    if (!this._adminIsSuper()) {
+      wx.showToast({ title: '仅超级管理员可操作', icon: 'none' })
+      return
+    }
+    const names = (this.data.cityNames && this.data.cityNames.length ? this.data.cityNames : CITY_NAMES) || []
+    this.setData({
+      showResetOptPanel: true,
+      resetOptCities: [],
+      resetOptCityOptions: this._buildResetOptCityOptions(names, []),
+      resetOptWelcome: false,
+      resetOptVenues: [],
+      resetOptVenueOptions: this._buildResetOptVenueOptions([]),
+      resetOptVenueText: '',
+      showResetOptVenueList: false,
+      resetOptRunning: false,
+      resetDefaultWelcome: RESET_DEFAULT_WELCOME
+    })
+  },
+
+  /** reset 面板：阻止点击面板冒泡关闭 */
+  onResetOptStop() {},
+
+  /** reset 面板：关闭 */
+  onResetOptClose() {
+    if (this.data.resetOptRunning) return
+    this.setData({ showResetOptPanel: false, showResetOptVenueList: false })
+  },
+
+  /** reset 面板：切换城市选中 */
+  onResetOptCityToggle(e) {
+    const city = String((e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.city) || '').trim()
+    if (!city) return
+    const selected = (this.data.resetOptCities || []).slice()
+    const idx = selected.indexOf(city)
+    if (idx >= 0) selected.splice(idx, 1)
+    else selected.push(city)
+    const names = (this.data.cityNames && this.data.cityNames.length ? this.data.cityNames : CITY_NAMES) || []
+    this.setData({
+      resetOptCities: selected,
+      resetOptCityOptions: this._buildResetOptCityOptions(names, selected)
+    })
+  },
+
+  /** reset 面板：切换欢迎词勾选（勾选后内容为默认值） */
+  onResetOptWelcomeToggle() {
+    this.setData({ resetOptWelcome: !this.data.resetOptWelcome })
+  },
+
+  /** reset 面板：展开 / 收起场馆数据下拉 */
+  toggleResetOptVenueList() {
+    this.setData({ showResetOptVenueList: !this.data.showResetOptVenueList })
+  },
+
+  /** reset 面板：切换场馆数据多选 */
+  onResetOptVenueToggle(e) {
+    const key = String((e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.key) || '').trim()
+    if (!key) return
+    const selected = (this.data.resetOptVenues || []).slice()
+    const idx = selected.indexOf(key)
+    if (idx >= 0) selected.splice(idx, 1)
+    else selected.push(key)
+    this.setData({
+      resetOptVenues: selected,
+      resetOptVenueOptions: this._buildResetOptVenueOptions(selected),
+      resetOptVenueText: this._resetOptVenueText(selected)
+    })
+  },
+
+  /** 将所选城市的欢迎词设为默认值（写入本地欢迎词配置） */
+  _applyResetWelcome(cities, text) {
+    let prev = {}
+    try {
+      prev = wx.getStorageSync(ADMIN_SWITCH_KEY) || {}
+    } catch (e) {
+      prev = {}
+    }
+    const welcomeByCity = Object.assign({}, (prev && prev.welcomeByCity) || {})
+    const value = String(text || RESET_DEFAULT_WELCOME).slice(0, 20)
+    ;(cities || []).forEach((city) => {
+      welcomeByCity[city] = { on: true, text: value }
+    })
+    try {
+      wx.setStorageSync(ADMIN_SWITCH_KEY, Object.assign({}, prev, { welcomeByCity }))
+    } catch (e) {
+      /* 忽略存储失败 */
+    }
+    const cur = this._currentCity()
+    if ((cities || []).indexOf(cur) >= 0) {
+      this.setData({
+        adminWelcomeOn: true,
+        adminWelcomeText: value,
+        welcomeCustomText: value
+      })
+    }
+  },
+
+  /** 清除所选城市 / 场馆数据的本地 POI 缓存（下次进入重新从云端拉取） */
+  _clearLocalPoiCache(cities, bases) {
+    try {
+      ;(cities || []).forEach((city) => {
+        const code = cityCode(city)
+        ;(bases || []).forEach((base) => {
+          const keys = [
+            'poi_rows_' + city + '_' + base,
+            'poi_meta_' + city + '_' + base,
+            'poi_pending_' + code + '_' + base
+          ]
+          keys.forEach((k) => {
+            try { wx.removeStorageSync(k) } catch (e) { /* 忽略 */ }
+          })
+        })
+      })
+    } catch (e) { /* 忽略 */ }
+  },
+
+  /** reset 面板：确定执行（欢迎词 / 场馆数据清空并回填） */
+  async onResetOptConfirm() {
+    if (this.data.resetOptRunning) return
+    const cities = (this.data.resetOptCities || []).slice()
+    const welcome = !!this.data.resetOptWelcome
+    const venues = (this.data.resetOptVenues || []).slice()
+    if (!cities.length) {
+      wx.showToast({ title: '请选择城市', icon: 'none' })
+      return
+    }
+    if (!welcome && !venues.length) {
+      wx.showToast({ title: '请选择欢迎词或场馆数据', icon: 'none' })
+      return
+    }
+    this.setData({ resetOptRunning: true, showResetOptVenueList: false })
+    let venueRes = null
+    if (venues.length) {
+      wx.showLoading({ title: '正在重置场馆数据...', mask: true })
+      try {
+        venueRes = await cloudSync.resetCityPoiData({ cities, bases: venues })
+      } catch (e) {
+        venueRes = { ok: false, msg: (e && (e.message || e.errMsg)) || '重置失败' }
+      }
+      wx.hideLoading()
+      if (venueRes && venueRes.ok) {
+        this._clearLocalPoiCache(cities, venues)
+        const cur = this._currentCity()
+        if (cities.indexOf(cur) >= 0) {
+          try { table.invalidateCache() } catch (e) { /* 忽略 */ }
+          this._loadTabPoiVenues(true)
+          if (this._sportPoiCfg) this._loadSportPoiVenues()
+        }
+      }
+    }
+    this.setData({ resetOptRunning: false })
+    if (venueRes && !venueRes.ok) {
+      wx.showModal({ title: 'reset 失败', content: venueRes.msg || '场馆数据重置失败', showCancel: false })
+      return
+    }
+    if (welcome) this._applyResetWelcome(cities, RESET_DEFAULT_WELCOME)
+    this.setData({ showResetOptPanel: false })
+    const lines = []
+    if (welcome) lines.push('欢迎词已重置为：' + RESET_DEFAULT_WELCOME)
+    if (venueRes) lines.push(venueRes.msg || '场馆数据已重置')
+    wx.showModal({
+      title: 'reset 完成',
+      content: (cities.join('、') ? '城市：' + cities.join('、') + '\n' : '') + lines.join('\n'),
+      showCancel: false
+    })
   },
 
   /** 超级管理员：一键清空数据表 —— 打开城市选择弹窗（支持单选 / 多选，默认不选中任何城市） */

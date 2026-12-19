@@ -225,6 +225,50 @@ const CITY_CENTERS = CITY_LIST.map((c) => ({
   longitude: Number(c && c.longitude)
 })).filter((c) => c.name && isFinite(c.latitude) && isFinite(c.longitude))
 
+/** 场馆数据重置：data/venues.json（云函数目录内保留一份同名副本）的 category → poi<code> 表内 collection 基础名 */
+const VENUES_SEED = require('./venues.json')
+const VENUE_SEED_BASES = ['freeTables', 'Tablse']
+function venueSeedBase(category) {
+  return String(category || '').trim() === 'free' ? 'freeTables' : 'Tablse'
+}
+/** 与 utils/poi.js 的稳定 id 规则一致：同名同址同坐标视为同一个 POI */
+function venueSeedPoiId(name, address, latitude, longitude) {
+  const raw = [name, String(address || '').trim(), latitude, longitude].join('|')
+  let h = 0
+  for (let i = 0; i < raw.length; i++) {
+    h = ((h << 5) - h + raw.charCodeAt(i)) | 0
+  }
+  return 'poi-' + Math.abs(h).toString(36) + '-' + String(raw.length)
+}
+function buildVenueSeedDoc(row, base, city, now) {
+  const name = String((row && row.name) || '').trim()
+  const lat = Number(row && row.latitude)
+  const lng = Number(row && row.longitude)
+  if (!name || !isFinite(lat) || !isFinite(lng)) return null
+  const address = String((row && row.address) || '').trim()
+  return {
+    id: venueSeedPoiId(name, address, lat, lng),
+    name,
+    address,
+    latitude: lat,
+    longitude: lng,
+    phone: String((row && row.phone) || '').trim(),
+    businessHours: String((row && row.businessHours) || '').trim(),
+    category: base === 'freeTables' ? 'free' : 'training',
+    city,
+    poiCategory: String((row && row.poiCategory) || '').trim(),
+    keyword: String((row && row.keyword) || '').trim(),
+    collection: base,
+    fetchLat: lat,
+    fetchLng: lng,
+    fetchedAt: now,
+    source: 'venues_json',
+    isHistory: false,
+    updatedAt: now,
+    createdAt: now
+  }
+}
+
 /** 记录未写 city 时按坐标匹配最近收录城市，再回退默认城市（与小程序 _venueCity 一致） */
 function cityOf(row) {
   if (!row) return DEFAULT_CITY
@@ -2239,6 +2283,105 @@ async function handle(event) {
         }
       })
       return { ok: true, processed, failed, total: items.length }
+    }
+    case 'resetCityPoiData': {
+      // 超级管理员重置所选城市的场馆数据：
+      //   1. 清空 poi<code> 中选中集合（freeTables / Tablse）的数据；
+      //   2. 读取 venues.json（与项目 data/venues.json 保持一致），按城市 + 分类回填 POI；
+      //   3. 更新 poi_meta 时间戳，通知客户端重新拉取该城市的 POI。
+      if (!auth.super) return { ok: false, msg: '仅超级管理员可操作' }
+      const cities = normalizeCities(event.cities)
+      if (!cities.length) return { ok: false, msg: '请选择城市' }
+      const rawBases = Array.isArray(event.bases) ? event.bases : (event.bases ? [event.bases] : [])
+      const bases = []
+      rawBases.forEach((b) => {
+        const s = String(b || '').trim()
+        const mapped = s === 'free' ? 'freeTables' : (s === 'training' ? 'Tablse' : s)
+        if (VENUE_SEED_BASES.indexOf(mapped) >= 0 && bases.indexOf(mapped) < 0) bases.push(mapped)
+      })
+      if (!bases.length) return { ok: false, msg: '请选择场馆数据' }
+      const now = Date.now()
+      await ensureCollection('poi_meta')
+      const results = []
+      for (const city of cities) {
+        const code = cityCode(city)
+        const colName = 'poi' + code
+        const state = await ensureCollection(colName)
+        if (String(state).indexOf('failed') === 0) {
+          return { ok: false, msg: '创建集合 ' + colName + ' 失败：' + String(state).replace(/^failed:/, '') }
+        }
+        const col = db.collection(colName)
+        const cityResult = { city, code, collection: colName, bases: [] }
+        for (const base of bases) {
+          let cleared = 0
+          try {
+            const r = await col.where({ collection: base }).remove()
+            cleared = Number((r && r.stats && r.stats.removed) || 0)
+          } catch (e) {
+            /* 集合为空 / 无匹配文档时忽略 */
+          }
+          const docs = []
+          VENUES_SEED.forEach((row) => {
+            if (!row || normalizeCity(row.city) !== city) return
+            if (venueSeedBase(row.category) !== base) return
+            const doc = buildVenueSeedDoc(row, base, city, now)
+            if (doc) docs.push(doc)
+          })
+          let inserted = 0
+          let failed = 0
+          let firstErr = ''
+          await mapLimit(docs, 20, async (doc) => {
+            try {
+              await col.doc(base + '_' + doc.id).set({ data: doc })
+              inserted++
+            } catch (e) {
+              failed++
+              if (!firstErr) firstErr = String((e && (e.message || e.errMsg)) || e)
+            }
+          })
+          const center = CITY_CENTERS.find((c) => c.name === city) || {}
+          const first = docs[0] || {}
+          try {
+            await db.collection('poi_meta').doc(base + code).set({
+              data: {
+                collection: colName,
+                base,
+                city,
+                latitude: Number(first.latitude) || Number(center.latitude) || 0,
+                longitude: Number(first.longitude) || Number(center.longitude) || 0,
+                fetchedAt: now,
+                count: inserted,
+                updatedAt: now
+              }
+            })
+          } catch (e) {
+            /* poi_meta 写入失败不影响本次重置结果 */
+          }
+          cityResult.bases.push({ base, cleared, inserted, failed, error: firstErr })
+        }
+        // 通知客户端 POI 有变化（独立 sync_flags/poi 文档，不触碰记录同步标志）
+        try {
+          await db.collection(COL_SYNC_FLAGS).doc('poi').update({
+            data: { rev: _.inc(1), at: now, city, code }
+          })
+        } catch (e) {
+          try {
+            await db.collection(COL_SYNC_FLAGS).doc('poi').set({
+              data: { rev: 1, at: now, city, code }
+            })
+          } catch (e2) { /* 忽略 */ }
+        }
+        results.push(cityResult)
+      }
+      const totalCleared = results.reduce((n, r) => n + r.bases.reduce((m, b) => m + b.cleared, 0), 0)
+      const totalInserted = results.reduce((n, r) => n + r.bases.reduce((m, b) => m + b.inserted, 0), 0)
+      const totalFailed = results.reduce((n, r) => n + r.bases.reduce((m, b) => m + b.failed, 0), 0)
+      return {
+        ok: totalFailed === 0,
+        msg: '已重置 ' + cities.join('、') + ' 场馆数据：清空 ' + totalCleared + ' 条，回填 ' + totalInserted + ' 条' +
+          (totalFailed ? '，失败 ' + totalFailed + ' 条' : ''),
+        results
+      }
     }
     case 'resetCityCollections': {
       // 超管一键清空数据表：按城市逐表「删除 → 立即重建空表」（边删边写）。

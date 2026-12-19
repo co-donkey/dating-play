@@ -2051,6 +2051,7 @@ module.exports.locText = locText
                 <text class="super-title">重建数据</text>
                 <text class="super-desc">清空所选城市的全部数据表并重新创建空表，操作不可恢复。</text>
                 <view class="super-reset-btn" bindtap="onResetCityCollections">一键清空数据表</view>
+                <view class="super-reset-btn super-reset-opt-btn" bindtap="onSuperResetOpen">reset</view>
               </view>
             </view>
             <view class="admin-menu-group" wx:elif="{{superTab === 'runCity'}}">
@@ -2390,6 +2391,70 @@ module.exports.locText = locText
       <view class="upload-chooser-item" data-type="logo" bindtap="onUploadTypePick">
         <text class="upload-chooser-name">商业logo</text>
         <text class="upload-chooser-desc">底部轮播的 logo 图片</text>
+      </view>
+    </view>
+  </view>
+
+  <!-- 超级管理员 reset：两栏面板（左栏城市多选 / 右栏欢迎词 + 场馆数据多选） -->
+  <view class="reset-opt-mask" wx:if="{{showResetOptPanel}}" bindtap="onResetOptClose">
+    <view class="reset-opt-panel" catchtap="onResetOptStop">
+      <view class="reset-opt-head">
+        <text class="reset-opt-title">reset</text>
+        <text class="reset-opt-close" bindtap="onResetOptClose">×</text>
+      </view>
+      <view class="reset-opt-body">
+        <view class="reset-opt-col">
+          <text class="reset-opt-col-title">选择城市（可多选）</text>
+          <scroll-view scroll-y class="reset-opt-scroll">
+            <view
+              class="reset-opt-city-item {{item.on ? 'on' : ''}}"
+              wx:for="{{resetOptCityOptions}}"
+              wx:key="name"
+              data-city="{{item.name}}"
+              bindtap="onResetOptCityToggle"
+            >
+              <text class="reset-opt-check {{item.on ? 'on' : ''}}">{{item.on ? '✓' : ''}}</text>
+              <text class="reset-opt-city-name">{{item.name}}</text>
+              <text class="reset-opt-city-code">{{item.code}}</text>
+            </view>
+          </scroll-view>
+        </view>
+        <view class="reset-opt-col">
+          <text class="reset-opt-col-title">重置选项</text>
+          <scroll-view scroll-y class="reset-opt-scroll">
+            <view class="reset-opt-row">
+              <view class="reset-opt-row-head" bindtap="onResetOptWelcomeToggle">
+                <text class="reset-opt-row-label">欢迎词</text>
+                <view class="reset-opt-check {{resetOptWelcome ? 'on' : ''}}">{{resetOptWelcome ? '✓' : ''}}</view>
+              </view>
+              <text class="reset-opt-welcome-text" wx:if="{{resetOptWelcome}}">{{resetDefaultWelcome}}</text>
+              <text class="reset-opt-welcome-tip" wx:else>勾选后所选城市欢迎词设为默认值</text>
+            </view>
+            <view class="reset-opt-row">
+              <text class="reset-opt-row-label">场馆数据</text>
+              <view class="reset-opt-select" bindtap="toggleResetOptVenueList">
+                <text class="reset-opt-select-text {{resetOptVenueText ? '' : 'ph'}}">{{resetOptVenueText || '请选择（可多选）'}}</text>
+                <text class="reset-opt-caret">{{showResetOptVenueList ? '▴' : '▾'}}</text>
+              </view>
+              <view class="reset-opt-dropdown" wx:if="{{showResetOptVenueList}}">
+                <view
+                  class="reset-opt-option {{item.on ? 'on' : ''}}"
+                  wx:for="{{resetOptVenueOptions}}"
+                  wx:key="key"
+                  data-key="{{item.key}}"
+                  bindtap="onResetOptVenueToggle"
+                >
+                  <text class="reset-opt-check {{item.on ? 'on' : ''}}">{{item.on ? '✓' : ''}}</text>
+                  <text class="reset-opt-option-label">{{item.label}}</text>
+                </view>
+              </view>
+            </view>
+          </scroll-view>
+        </view>
+      </view>
+      <view class="reset-opt-actions">
+        <view class="reset-opt-btn reset-opt-cancel" bindtap="onResetOptClose">取消</view>
+        <view class="reset-opt-btn reset-opt-ok {{resetOptRunning ? 'disabled' : ''}}" bindtap="onResetOptConfirm">{{resetOptRunning ? '执行中...' : '确定'}}</view>
       </view>
     </view>
   </view>

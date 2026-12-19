@@ -2450,6 +2450,25 @@ function resetCityCollections(payload) {
   })
 }
 
+/** 超级管理员：重置所选城市的场馆数据（清空 poi 中选中集合后按 data/venues.json 回填） */
+function resetCityPoiData(payload) {
+  return new Promise((resolve) => {
+    if (!ready()) {
+      resolve({ ok: false, msg: '云开发未配置' })
+      return
+    }
+    wx.cloud.callFunction({
+      name: 'admin',
+      data: Object.assign({ action: 'resetCityPoiData', city: currentCityName() }, payload || {}),
+      success: (res) => resolve((res && res.result) || { ok: false, msg: '云函数无返回' }),
+      fail: (e) => {
+        const err = (e && (e.errMsg || e.message)) || '未知错误'
+        resolve({ ok: false, msg: '云函数调用失败：' + err })
+      }
+    })
+  })
+}
+
 /** 超级管理员：批量设置数据库集合权限（plan:true 取计划，only:[...] 分批执行） */
 function setCollectionAcl(payload) {
   return callAdmin('setCollectionAcl', payload || {})
@@ -2783,6 +2802,7 @@ module.exports = {
   exportDataBackup,
   pingAdmin,
   resetCityCollections,
+  resetCityPoiData,
   setCollectionAcl,
   assignHotBuddy,
   setBackupInfo,
