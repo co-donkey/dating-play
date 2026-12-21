@@ -11,6 +11,8 @@ const poi = require('../../utils/poi')
 const backupInfo = require('../../utils/backupInfo')
 /** 欢迎页启动视频 welcome.mp4：本地缓存直接播放，否则云端边下边播并保存到本地 */
 const welcomeVideo = require('../../utils/welcomeVideo')
+/** 新手引导「下一次不再提示」标记 key（与引导组件共用） */
+const GUIDE_NO_MORE_KEY = require('../../utils/guideConfig').NO_MORE_KEY
 /** 暖场搭子：本地生成 + 暂存 + 异步上传（不经过云函数，避免 3 秒超时） */
 const warmBuddyLocal = require('../../utils/warmBuddyLocal')
 
@@ -444,6 +446,8 @@ Page({
     // 欢迎封面：顶部城市选择条 + 运动搭子卡片
     showSplash: true,
     splashHide: false,
+    // 新手引导浮层：启动视频结束后自动播放，关闭后不再显示
+    showGuide: false,
     // 欢迎页封面（cover）：支持图片或视频（本地文件路径或云端临时 URL）
     splashCoverSrc: '',
     splashCoverType: '',
@@ -1132,6 +1136,8 @@ Page({
           }
         }
         this.setData(patch, () => {
+          // 无欢迎视频时首帧直接进入欢迎页，此时触发新手引导
+          if (firstResolve && !this.data.welcomeGate) this._maybeShowGuide()
           if (cover && cover.url && !cover.local && !cover.substituted) {
             welcomeVideo.cacheMedia('cover', cover)
           }
@@ -1169,7 +1175,28 @@ Page({
   _closeWelcomeOverlay() {
     if (this._welcomeOverlayDone && !this.data.welcomeGate) return
     this._welcomeOverlayDone = true
-    this.setData({ welcomeGate: false, showWelcomeOverlay: false, welcomeOverlaySrc: '' })
+    this.setData({ welcomeGate: false, showWelcomeOverlay: false, welcomeOverlaySrc: '' }, () => {
+      // 欢迎视频结束 / 跳过后，自动播放四页新手引导
+      this._maybeShowGuide()
+    })
+  },
+
+  /** 启动后展示新手引导：每次冷启动只展示一次，勾选「下一次不再提示」后永久跳过 */
+  _maybeShowGuide() {
+    if (this._guideShownThisLaunch) return
+    this._guideShownThisLaunch = true
+    let disabled = false
+    try {
+      disabled = wx.getStorageSync(GUIDE_NO_MORE_KEY) === true
+    } catch (e) {
+      /* 忽略存储失败 */
+    }
+    if (!disabled) this.setData({ showGuide: true })
+  },
+
+  /** 引导层关闭（跳过 / 开始体验） */
+  onGuideClose() {
+    this.setData({ showGuide: false })
   },
 
   /** 封面视频播放失败：本地缓存损坏则删除并重试远端；远端链接失败则清空避免卡在错误画面 */

@@ -1,4 +1,6 @@
 {
-  "usingComponents": {},
+  "usingComponents": {
+    "guide-overlay": "/components/guide-overlay/guide-overlay"
+  },
   "navigationBarTitleText": "0元约"
 }

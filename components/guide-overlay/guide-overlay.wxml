@@ -1,0 +1,143 @@
+<!--components/guide-overlay/guide-overlay.wxml-->
+<view class="guide-mask" catchtap="noop">
+  <view class="guide-card" catchtap="noop">
+
+    <!-- 顶部：品牌 + 跳过 -->
+    <view class="guide-head">
+      <view class="guide-brand">
+        <view class="guide-brand-mark">0</view>
+        <text class="guide-brand-text">0元约 · 新手指南</text>
+      </view>
+      <view class="guide-skip" catchtap="onSkip">跳过</view>
+    </view>
+
+    <swiper
+      class="guide-swiper"
+      current="{{current}}"
+      duration="{{420}}"
+      indicator-dots="{{false}}"
+      bindchange="onSwiperChange"
+    >
+      <!-- 第 1 页：活动项目 -->
+      <swiper-item>
+        <view class="guide-slide">
+          <view class="guide-eyebrow">01 · 活动项目</view>
+          <view class="guide-title">几十种玩法，任你挑</view>
+          <view class="guide-desc">几十种活动项目可选，还能自己定制特色活动，想玩什么就玩什么。</view>
+          <view class="guide-art art-activity">
+            <view class="act-card">
+              <view class="act-grid">
+                <view class="act-chip red">乒乓球</view>
+                <view class="act-chip blue">羽毛球</view>
+                <view class="act-chip amber">篮球</view>
+                <view class="act-chip green">跑步</view>
+                <view class="act-chip violet">骑行</view>
+                <view class="act-chip cyan">瑜伽</view>
+                <view class="act-chip pink">钓鱼</view>
+                <view class="act-chip slate">棋牌</view>
+                <view class="act-chip custom">+ 自定义</view>
+              </view>
+              <view class="act-foot">更多特色活动 · 由你定义</view>
+            </view>
+          </view>
+        </view>
+      </swiper-item>
+
+      <!-- 第 2 页：指定场地 -->
+      <swiper-item>
+        <view class="guide-slide">
+          <view class="guide-eyebrow">02 · 指定场地</view>
+          <view class="guide-title">周边好场地，一图找到</view>
+          <view class="guide-desc">周边几百个场地任你选，乒乓球专门列出免费球场，也能自主添加场地。</view>
+          <view class="guide-art art-venue">
+            <view class="map-card">
+              <view class="map-grid"></view>
+              <view class="map-road road-a"></view>
+              <view class="map-road road-b"></view>
+              <view class="map-pin pin-a"></view>
+              <view class="map-pin pin-b"></view>
+              <view class="map-pin pin-c"></view>
+              <view class="map-pin pin-main"><view class="pin-core"></view></view>
+              <view class="free-badge">免费球场</view>
+              <view class="add-venue">+ 添加场地</view>
+            </view>
+          </view>
+        </view>
+      </swiper-item>
+
+      <!-- 第 3 页：指定时间 -->
+      <swiper-item>
+        <view class="guide-slide">
+          <view class="guide-eyebrow">03 · 指定时间</view>
+          <view class="guide-title">精确到你想要的那一刻</view>
+          <view class="guide-desc">具体到某天的几点几分，最长可以预定三个月，过期自动失效。</view>
+          <view class="guide-art art-time">
+            <view class="cal-card">
+              <view class="cal-head">
+                <text class="cal-month">12月</text>
+                <text class="cal-year">2026</text>
+              </view>
+              <view class="cal-week">
+                <text>一</text><text>二</text><text>三</text><text>四</text><text>五</text><text>六</text><text>日</text>
+              </view>
+              <view class="cal-days">
+                <text>15</text><text>16</text><text>17</text><text>18</text><text>19</text><text>20</text><text class="cal-day active">21</text>
+              </view>
+              <view class="time-pill">周六 15:30</view>
+              <view class="cal-tags">
+                <text class="cal-tag">最长可约 3 个月</text>
+                <text class="cal-tag ghost">过期自动失效</text>
+              </view>
+            </view>
+          </view>
+        </view>
+      </swiper-item>
+
+      <!-- 第 4 页：搭子要求 -->
+      <swiper-item>
+        <view class="guide-slide">
+          <view class="guide-eyebrow">04 · 找搭子要求</view>
+          <view class="guide-title">说清要求，来了就不会失望</view>
+          <view class="guide-desc">水平、年龄、性格……把想找的搭子写清楚，匹配更靠谱。</view>
+          <view class="guide-art art-buddy">
+            <view class="buddy-card">
+              <view class="buddy-avatar">
+                <view class="avatar-hair"></view>
+                <view class="avatar-face"></view>
+                <view class="avatar-body"></view>
+              </view>
+              <view class="buddy-info">
+                <text class="buddy-name">理想搭子</text>
+                <view class="buddy-tags">
+                  <text class="buddy-tag">水平 · 中级</text>
+                  <text class="buddy-tag">年龄 · 25-40</text>
+                  <text class="buddy-tag">性格 · 开朗</text>
+                </view>
+              </view>
+              <view class="buddy-match"><view class="match-dot"></view><text>匹配成功</text></view>
+            </view>
+          </view>
+        </view>
+      </swiper-item>
+    </swiper>
+
+    <!-- 底部：进度点 + 不再提示 + 主按钮 -->
+    <view class="guide-foot">
+      <view class="guide-dots">
+        <view
+          wx:for="{{dots}}"
+          wx:key="*this"
+          class="guide-dot {{index === current ? 'active' : ''}}"
+          data-index="{{index}}"
+          catchtap="onDotTap"
+        ></view>
+      </view>
+      <view class="guide-check-row" catchtap="toggleNoMore">
+        <view class="guide-checkbox {{noMore ? 'checked' : ''}}"></view>
+        <text class="guide-check-text">下一次不再提示</text>
+      </view>
+      <view class="guide-cta" catchtap="onNext">{{current === total - 1 ? '开始体验' : '下一步'}}</view>
+    </view>
+
+  </view>
+</view>

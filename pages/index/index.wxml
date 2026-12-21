@@ -14,6 +14,9 @@ module.exports.locText = locText
 </wxs>
 <view class="page">
 
+  <!-- 新手引导：启动视频结束后自动播放四页滑动提示，支持跳过与「下一次不再提示」 -->
+  <guide-overlay wx:if="{{showGuide}}" bind:close="onGuideClose" />
+
   <!-- 启动最上层 welcome 视频：播放完自动关闭进入小程序；点按画面或「跳过」可立即关闭 -->
   <view class="welcome-overlay" wx:if="{{welcomeGate}}" catchtap="onWelcomeOverlayStop">
     <video
