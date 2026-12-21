@@ -1,0 +1,17 @@
+﻿[鏆栧満鎼瓙] 鏆傚瓨闃熷垪鍐欏叆 1 ok= true 鍥炶= true records= 3396 chunks= 17
+node : [鏆栧満鎼瓙] table_buddy 瀹屾暣鍐欏叆澶辫触锛堝崟 key 瓒?1MB 鎴栭厤棰濇弧锛?exceed 1MB 2084371 鏉
+℃暟= 3396
+所在位置 行:672 字符: 185
++ ... ilePath reg8.txt -Encoding utf8; node test_chunk_loss.js 2>&1 | Out-F ...
++                                      ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ([鏆栧満鎼瓙] table_...84371 鏉℃暟= 3396 
+   :String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+GEN {"ok":true,"writeOk":true,"verifyOk":true,"chunks":17,"localOk":true,"localMode":"truncated","localKept":2046,"localTotal":3396}
+REMOVED CHUNKS 17
+[鏆栧満鎼瓙] uploadStaged 寮€濮?{"ready":true,"hintCodes":["1"],"pendingKeys":["warm_buddy_pending_1"],"staged":[],"chunkKeys":[]}
+[鏆栧満鎼瓙] table_buddy 鏈湴浠呯紦瀛?2046/3396 鏉℃殩鍦鸿褰曪紙storage 涓婇檺锛夛紝瀹屾暣鏁版嵁浠ヤ簯绔负鍑?[鏆栧
+満鎼瓙] 鍖椾含 鏆傚瓨鍒嗙墖缂哄け鎴栨崯鍧忥紙搴旀湁 3396 鏉★紝瀹為檯璇诲埌 0 鏉★級 code= 1
+UP {"ok":false,"uploaded":0,"failed":1,"firstError":"鏆傚瓨鍒嗙墖缂哄け鎴栨崯鍧忥紙搴旀湁 3396 鏉★紝瀹為檯璇诲埌 0 鏉★級锛涜閲嶆柊鐢熸垚璇ュ煄甯傜殑鏆栧満鎼瓙","failedCities":["鍖椾含"],"leftPending":0,"leftChunks":0,"pushed":0}
+=== RESULT: PASS ===

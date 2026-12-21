@@ -14,29 +14,60 @@
 
 .gym-topbar {
   position: fixed;
-  left: 24rpx;
-  right: 24rpx;
-  top: 24rpx;
+  left: 0;
+  right: 0;
+  top: 0;
   z-index: 10;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 18rpx 24rpx;
-  border-radius: 18rpx;
-  background: rgba(255, 255, 255, 0.96);
-  box-shadow: 0 8rpx 24rpx rgba(15, 23, 42, 0.14);
+  background: #facc15;
+  padding: 8rpx 24rpx;
 }
 
-.gym-back {
+.gym-entry {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  min-height: 76rpx;
+}
+
+.gym-entry-right {
+  justify-content: flex-end;
+}
+
+.gym-entry-center {
+  justify-content: center;
+}
+
+.gym-entry-main {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.gym-entry-icon {
+  width: 44rpx;
+  height: 44rpx;
+}
+
+.gym-entry-label {
+  margin-top: 2rpx;
+  font-size: 20rpx;
+  color: #000000;
+  white-space: nowrap;
+}
+
+.gym-entry-current {
+  margin-left: 10rpx;
+  min-width: 0;
   font-size: 28rpx;
-  color: #dc2626;
   font-weight: 600;
-}
-
-.gym-title {
-  font-size: 30rpx;
-  font-weight: 700;
   color: #0f172a;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .gym-tip {
@@ -136,19 +167,10 @@
   white-space: nowrap;
 }
 
-.gym-refresh {
-  padding: 8rpx 18rpx;
-  border-radius: 999rpx;
-  background: #2563eb;
-  color: #ffffff;
-  font-size: 24rpx;
-  font-weight: 600;
-}
-
 .gym-sync-tip {
   position: fixed;
   left: 24rpx;
-  top: 110rpx;
+  top: 180rpx;
   z-index: 9;
   max-width: calc(100vw - 48rpx);
   padding: 14rpx 20rpx;
@@ -192,4 +214,106 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* 顶部入口弹层：城市 / 运动项目 */
+.gym-picker-mask {
+  position: fixed;
+  left: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 30;
+  background: rgba(15, 23, 42, 0.45);
+  display: flex;
+  align-items: flex-end;
+}
+
+.gym-picker {
+  width: 100%;
+  max-height: 75vh;
+  display: flex;
+  flex-direction: column;
+  padding: 28rpx 24rpx calc(28rpx + env(safe-area-inset-bottom) / 2);
+  box-sizing: border-box;
+  border-radius: 28rpx 28rpx 0 0;
+  background: #ffffff;
+}
+
+.gym-picker-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 20rpx;
+}
+
+.gym-picker-title {
+  font-size: 30rpx;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.gym-picker-close {
+  font-size: 24rpx;
+  color: #64748b;
+  padding: 8rpx 16rpx;
+}
+
+.gym-picker-city {
+  max-height: 60vh;
+}
+
+.gym-picker-city-item {
+  padding: 22rpx 24rpx;
+  margin-bottom: 12rpx;
+  border-radius: 14rpx;
+  background: #f8fafc;
+  font-size: 28rpx;
+  color: #334155;
+}
+
+.gym-picker-city-item.active {
+  background: #eff6ff;
+  color: #2563eb;
+  font-weight: 700;
+}
+
+.gym-picker-sport {
+  max-height: 60vh;
+}
+
+.gym-picker-sport-grid {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.gym-picker-sport-item {
+  width: 20%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 18rpx 4rpx;
+  box-sizing: border-box;
+}
+
+.gym-picker-sport-item.active {
+  background: #eff6ff;
+  border-radius: 16rpx;
+}
+
+.gym-picker-sport-icon {
+  font-size: 44rpx;
+  line-height: 1.3;
+}
+
+.gym-picker-sport-name {
+  margin-top: 6rpx;
+  font-size: 21rpx;
+  color: #475569;
+  white-space: nowrap;
+}
+
+.gym-picker-sport-item.active .gym-picker-sport-name {
+  color: #2563eb;
+  font-weight: 700;
 }

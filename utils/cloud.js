@@ -3,11 +3,14 @@
  *
  * 云数据库集合（数据表）：
  *   城市相关表一律按 data/city.json 的三位城市序号分表：集合名 = 基础表名 + 城市序号，
- *   如 freeTables + 北京(001) → freeTables001、paidTables + 北京(001) → paidTables001。
- *   freeTables     —— 免费球场（free）运行时新增记录（场地条件压缩为 12 位 venueCode）
- *   paidTables     —— 运动场馆（training）运行时新增记录（同上）
- *   buddy_records    —— 搭子（buddy）运行时新增记录
- *   messages         —— 搭子留言（_id = 留言 id）
+ *   如 poi + 北京(001) → poi001、buddy_records + 北京(001) → buddy_records001。
+ *   poi<code>          —— 所有场馆 / POI 数据的统一集合，行内 collection 字段区分基表
+ *                        （freeTables=免费球场、Tablse=乒乓球馆、fit=健身馆…），
+ *                        用户新增的球场 / 场馆也写这里（collection + source:'client_record'），
+ *                        文档 id = "<基表>_<本地id>"（与 utils/poiLocal.js 一致）；
+ *                        已不再有 freeTables<code> / Tablse<code> 等老分表。
+ *   buddy_records<code> —— 搭子（buddy）运行时记录（文档 id = 本地 id）
+ *   messages<code>      —— 搭子留言（_id = 留言 id）
  *   venue_supplements —— 用户在详情页提交的场馆描述 / 音视频补充表单（status = pending / approved / rejected）
  *   venue_details     —— 管理员审核后写入的正式场馆描述 / 音视频覆盖（_id = 场馆 id）
  *   sync_flags       —— 全局表，按城市分文档的同步标志：doc 'city_<三位城市序号>' =
@@ -22,8 +25,8 @@
  * 云存储：头像 / 语音 / 视频 / 照片等媒体文件（fileID 可直接用于 image / video / audio 组件）
  *
  * 集合权限（云开发控制台手动设置，每个城市分表都要配置）：
- *   freeTables<code> / paidTables<code> / buddy_records<code> / messages<code>：「所有用户可读，仅创建者可写」
- *   —— 本人可读写 / 标记无效自己的记录，别人的记录只能读；admin_config 仅由云函数（服务端）读写。
+ *   poi<code> / buddy_records<code> / messages<code>：「所有用户可读，仅创建者可写」
+ *   —— 本人可读写 / 标记无效自己的记录，别人的记录只能读；admin_config 仅服务端可读写（本地模式不使用）。
  *   venue_supplements<code> / venue_details<code>：「所有用户可读写」（提交补充 / 跨端同步审核结果）。
  *
  * 无效数据（历史数据）策略：
@@ -31,8 +34,8 @@
  *   客户端检索时过滤无效数据，只看到有效数据；
  *   无效数据只有管理员可以处理（统计 / 按分类一键删除，见云函数 admin 的 historyStats / deleteHistory）。
  *
- * 后端管理（cloudfunctions/admin 云函数）：只有 admin（openid 在 openids 名单中，
- * 由管理员登录时用密码换取）可以执行删除他人记录 / 清理过期数据 / 修改管理员密码等操作。
+ * 后端管理：已启用 DISABLE_CLOUD_FUNCTIONS（见下方常量），小程序端不调用任何云函数。
+ * 管理操作一律走客户端直读写 + 本地兜底；cloudfunctions/ 目录保留但不参与小程序运行。
  *
  * 客户端策略：本地 wx.storage 仍是同步渲染的数据源（离线可用）；
  *   首次进入执行 syncAll() 全量同步并缓存到 wx.storage，随后把 cloud_first_sync 置 0；
@@ -42,6 +45,19 @@
 
 /** 云开发环境 ID：在「云开发控制台 - 设置 - 环境设置」查看，替换成自己的环境 ID */
 const CLOUD_ENV = 'cloud1-d4g179qdffd9382ac'
+
+/** 云函数总开关：true = 全项目不发起任何 wx.cloud.callFunction，管理功能一律走客户端直读写 / 本地兜底。
+ *  云函数部署、冷启动、临时密钥、超时都是坑；如需恢复，只改这一处为 false。 */
+const DISABLE_CLOUD_FUNCTIONS = true
+/** 云函数禁用时的统一返回（带 disabled / mode 标记，便于界面区分「本地模式」和「真失败」） */
+function cloudFnDisabled(action) {
+  return {
+    ok: false,
+    disabled: true,
+    mode: 'local',
+    msg: '云函数已禁用（本地模式）' + (action ? '：' + action : '')
+  }
+}
 
 /** 当前使用者所在城市（启动定位后写入 start_city），所有云端读写默认按它归属 */
 function currentCityName() {
@@ -68,6 +84,8 @@ function isSuperAdminClient() {
 const tableMod = require('./table')
 const { encodeVenueCode, decodeVenueCode, venueCodeFields } = tableMod
 const { cityTable, cityCode } = require('../data/venues')
+/** 超级管理员 reset 用场馆种子数据（由 data/venues.json 生成的 JS 模块，小程序端可直接 require） */
+const VENUES_SEED = require('../data/venuesSeed')
 /** 场馆描述 / 音视频补充数据（正式覆盖 + 待审核表单） */
 const venueInfo = require('./venueInfo')
 
@@ -89,10 +107,15 @@ const VENUE_BASE_FIELDS = [
   'locId', 'meetAt', 'meetTs', 'subtitle', 'badge', 'badgeColor', 'bg', 'venueCode'
 ]
 
-/** 三类运行期记录分别写入的云端集合 */
+/** 三类运行期记录对应的云端归属：
+ *  - buddy（搭子）：仍按城市分表 buddy_records<code>；
+ *  - free / training（用户新增的球场、场馆）：所有 POI 数据已统一到 poi<code>，
+ *    行内 collection 字段区分 freeTables / Tablse（与 utils/poiLocal.js 的 POI_BASES 一致），
+ *    不再存在 freeTables<code> / Tablse<code> 这些老分表。 */
 const COL_FREE = 'freeTables'
 const COL_TRAINING = 'Tablse'
 const COL_BUDDY = 'buddy_records'
+const COL_POI = 'poi'
 const RECORD_COLLECTIONS = { free: COL_FREE, training: COL_TRAINING, buddy: COL_BUDDY }
 /** 场馆信息补充：待审核表单（用户提交）与审核通过后的正式覆盖（管理员审核写入） */
 const COL_VENUE_SUPPLEMENTS = 'venue_supplements'
@@ -142,9 +165,22 @@ function recordCategory(row) {
   return m ? m[1] : 'buddy'
 }
 
-/** 分类对应的云端集合（按城市序号分表：freeTables001 / paidTables001 / buddy_records001） */
+/** 运行期记录的云端集合：搭子 → buddy_records<code>；球场 / 场馆 → 统一的 poi<code> */
 function recordCollection(category, city) {
-  return cityTable(RECORD_COLLECTIONS[category] || COL_BUDDY, city || currentCityName())
+  const base = recordBase(category)
+  return cityTable(base === COL_BUDDY ? base : COL_POI, city || currentCityName())
+}
+
+/** 记录分类对应的 POI 基表名（poi<code> 行内 collection 字段） */
+function recordBase(category) {
+  return RECORD_COLLECTIONS[category] || COL_BUDDY
+}
+
+/** 云端文档 id：poi<code> 内按 "<基表>_<本地id>" 命名（与 poiLocal.upsertPois 一致），
+ *  搭子集合仍直接用本地 id。 */
+function recordDocId(id, category) {
+  const base = recordBase(category)
+  return base === COL_BUDDY ? String(id) : base + '_' + String(id)
 }
 
 /** 留言本地缓存 key（与 pages/index/index.js 的 MSG_KEY 一致） */
@@ -686,12 +722,17 @@ function resetDetailSynced(id) {
 }
 
 /** 推送 / 更新一条记录到云端（doc(id).set：存在则覆盖，不存在则创建）；失败打日志便于排查 */
+/** 最近一次 pushRecord 失败的错误文本：供批量上传识别云开发限流（-405015）等平台级错误 */
+let lastPushError = ''
+function getLastPushError() { return lastPushError }
+
 async function pushRecord(row) {
   if (!ready() || !row || !row.id) return false
+  const cat = recordCategory(row)
   try {
     const data = await uploadRowMedia(row)
     data.city = String(row.city || '').trim() || currentCityName()
-    if (row.category !== 'buddy') {
+    if (cat !== 'buddy') {
       const code = encodeVenueCode(row)
       data.venueCode = code
       VENUE_CODE_FIELDS.forEach((key) => { delete data[key] })
@@ -705,15 +746,45 @@ async function pushRecord(row) {
       pointer.forEach((key) => {
         if (optional[key] !== undefined) data[key] = optional[key]
       })
+      // 所有场馆数据统一进 poi<code>：行内 collection 标记基表，本地 id 保留供 POI 链路转 venue
+      data.collection = recordBase(cat)
+      data.source = 'client_record'
+      data.id = row.id
     }
     data.cloudSynced = true
-    const col = recordCollection(recordCategory(row), data.city)
-    await db().collection(col).doc(row.id).set({ data })
+    const col = recordCollection(cat, data.city)
+    await db().collection(col).doc(recordDocId(row.id, cat)).set({ data })
     // 同步过程内部不再 markDirty / 抬远端 rev（避免同步自身触发下一轮同步形成循环）；
     // 其他端的通知由 syncAll 成功后统一 bump 一次
     return true
   } catch (e) {
+    lastPushError = String((e && (e.errMsg || e.message || e.errCode)) || e)
+    console.error('[cloud.pushRecord 失败]', row && row.id, '集合:', recordCollection(cat, String(row && row.city || '')), e)
     return false
+  }
+}
+
+/** 诊断单条写入：返回 { ok, error }，供暖场搭子上传失败时定位具体原因 */
+async function pushRecordDiag(row) {
+  if (!ready()) return { ok: false, error: '云开发未初始化（ready=false）' }
+  if (!row || !row.id) return { ok: false, error: '记录缺少 id' }
+  const cat = recordCategory(row)
+  try {
+    const data = await uploadRowMedia(row)
+    data.city = String(row.city || '').trim() || currentCityName()
+    data.cloudSynced = true
+    if (cat !== 'buddy') {
+      data.collection = recordBase(cat)
+      data.source = 'client_record'
+      data.id = row.id
+    }
+    const col = recordCollection(cat, data.city)
+    await db().collection(col).doc(recordDocId(row.id, cat)).set({ data })
+    return { ok: true, error: '', collection: col }
+  } catch (e) {
+    const err = String((e && (e.errMsg || e.message || e.errCode)) || e)
+    console.error('[cloud.pushRecordDiag 失败]', row && row.id, err, e)
+    return { ok: false, error: err, collection: recordCollection(cat, String(row && row.city || '')) }
   }
 }
 
@@ -725,61 +796,128 @@ function isValidDoc(d) {
   return true
 }
 
-/**
- * 分页拉取整个集合：小程序端单次 get 上限 20 条。
- * 先取第一页：数据少时一次请求即结束；数据多时按 8 页并发推进，
- * 1800 条记录的网络往返由 90 轮压缩到约 12 轮。
- * 拉取失败返回 null（调用方跳过合并，绝不能当作"远端为空"误删本地已同步数据）。
- */
+/** 分页拉取整个集合：小程序端单次 get 上限 20 条。
+ * 先取第一页：数据少时一次请求即结束；数据多时低并发分批推进。
+ * 并发从 8 降到 3 并加轮间间隔：8 并发分页极易触发客户端请求数限流（-405015），
+ * 一旦某一页失败整次 pullAll 返回 null → doSyncAll 直接跳过合并 → 冷启动一条搭子都写不进本地。
+ * 单页失败按限流 / 普通错误分别退避重试，仍失败才放弃（调用方不会把失败当作"远端为空"误删本地）。 */
+const PULL_PAGE = 20
+const PULL_CONCURRENCY = 3
+const PULL_ROUND_GAP_MS = 60
+const PULL_RETRY_MAX = 3
+let _lastPullError = ''
+/** 本会话遇到过「集合不存在」的云端集合名（诊断用；集合不存在 = 该集合 0 条记录，不是同步失败） */
+let _missingCollections = {}
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+/** 云数据库集合尚未创建：get() 会报 COLLECTION_NOT_EXIST / Db or Table not exist。
+ * 这与「拉取失败」语义完全不同——集合不存在即该城市该类记录为 0 条，
+ * 绝不能因此让整个全量同步放弃（旧行为会让三张本地表全部写不进、首次同步永远待完成）。 */
+function isCollectionMissing(msg) {
+  return /COLLECTION_NOT_EXIST|Db or Table not exist|ResourceNotFound|not\s*exist|notexist|不存在|table\s+not\s+found/i
+    .test(String(msg || ''))
+}
+
+function markCollectionMissing(name) {
+  _missingCollections[name] = true
+  // 之前若把该集合记成拉取错误，既然已按空集合处理就清掉，避免诊断一直显示旧错误
+  if (String(_lastPullError).indexOf(name + '：') === 0) _lastPullError = ''
+  console.warn('[cloud.pullAll] 集合不存在，按 0 条记录处理：' + name)
+}
+
 async function pullAll(collectionName) {
-  const PAGE = 20
-  const CONCURRENCY = 8
   const all = []
   const query = (s) =>
-    db().collection(collectionName).orderBy('_id', 'asc').skip(s).limit(PAGE).get()
+    db().collection(collectionName).orderBy('_id', 'asc').skip(s).limit(PULL_PAGE).get()
+  const queryWithRetry = async (s) => {
+    let lastErr = null
+    for (let attempt = 0; attempt < PULL_RETRY_MAX; attempt++) {
+      try {
+        return await query(s)
+      } catch (e) {
+        lastErr = e
+        const msg = String((e && (e.errMsg || e.message)) || e)
+        // 集合不存在重试也不会出现，立即退出，省掉 3 次无谓退避
+        if (isCollectionMissing(msg)) throw e
+        const limited = /-405015|exceed|frequency|throttl|too many|limit/i.test(msg)
+        await sleep(limited ? 600 * (attempt + 1) : 150 * (attempt + 1))
+      }
+    }
+    throw lastErr || new Error('pullAll page failed at ' + s)
+  }
   try {
-    const first = await query(0)
+    const first = await queryWithRetry(0)
     const firstData = (first && first.data) || []
     for (let i = 0; i < firstData.length; i++) all.push(firstData[i])
-    if (firstData.length < PAGE) return all.map((d) => Object.assign({}, d, { id: d._id }))
-    let skip = PAGE
+    if (firstData.length < PULL_PAGE) {
+      _lastPullError = ''
+      return all.map((d) => Object.assign({}, d, { id: d._id }))
+    }
+    let skip = PULL_PAGE
     for (;;) {
       const skips = []
-      for (let i = 0; i < CONCURRENCY; i++) skips.push(skip + i * PAGE)
-      const batches = await Promise.all(skips.map(query))
+      for (let i = 0; i < PULL_CONCURRENCY; i++) skips.push(skip + i * PULL_PAGE)
+      const batches = await Promise.all(skips.map(queryWithRetry))
       let short = false
       batches.forEach((res) => {
         const data = (res && res.data) || []
         for (let i = 0; i < data.length; i++) all.push(data[i])
-        if (data.length < PAGE) short = true
+        if (data.length < PULL_PAGE) short = true
       })
       if (short) break
-      skip += CONCURRENCY * PAGE
-      // 数据量大时每轮并发分页后让出主线程，避免连续大量请求 / 合并造成界面卡顿
-      await yieldToMain()
+      skip += PULL_CONCURRENCY * PULL_PAGE
+      // 轮间让出主线程并控制请求速率，避免连续大量请求阻塞界面 / 触发限流
+      await sleep(PULL_ROUND_GAP_MS)
     }
+    _lastPullError = ''
     return all.map((d) => Object.assign({}, d, { id: d._id }))
   } catch (e) {
+    const msg = String((e && (e.errMsg || e.message)) || e)
+    if (isCollectionMissing(msg)) {
+      markCollectionMissing(collectionName)
+      const empty = []
+      empty.missing = true // 调用方可据此跳过该分类的「远端为空」删除同步
+      return empty
+    }
+    _lastPullError = collectionName + '：' + msg
+    console.error('[cloud.pullAll 失败]', _lastPullError)
     return null
   }
 }
 
-/** 拉取云端全部记录（含历史标记，供多端删除同步；新增合并时再按有效性过滤）
- * 三张记录表分别拉取。 */
+/** 最近一次云端集合分页拉取失败信息（诊断「没有搭子数据」用） */
+function getLastPullError() {
+  return _lastPullError
+}
+
+/** 本会话被判定为「不存在、按空集合处理」的云端集合名列表（诊断用） */
+function getMissingCollections() {
+  return Object.keys(_missingCollections)
+}
+
+/** 拉取云端运行期记录（含历史标记，供多端删除同步；新增合并时再按有效性过滤）。
+ * 场馆类数据已全部并入 poi<code>，由 poiLocal / _loadTabPoiVenues 读取并转成场馆，
+ * 不再存在 freeTables<code> / Tablse<code> 分表；这里只拉搭子集合 buddy_records<code>。
+ * 某一张表失败只跳过该分类，其余照常合并；全部失败才返回 null
+ * （避免把「拉取失败」当成「远端为空」误删本地缓存）。 */
 async function pullRecords() {
   if (!ready()) return null
   const city = currentCityName()
-  const cols = [cityTable(COL_FREE, city), cityTable(COL_TRAINING, city), cityTable(COL_BUDDY, city)]
+  const cols = [cityTable(COL_BUDDY, city)]
   const categoryByCol = {}
-  categoryByCol[cols[0]] = 'free'
-  categoryByCol[cols[1]] = 'training'
-  categoryByCol[cols[2]] = 'buddy'
+  categoryByCol[cols[0]] = 'buddy'
   const all = []
   const seen = {}
   const counts = {}
+  const failedCats = []
+  const missingCats = []
   for (const col of cols) {
     const rows = await pullAll(col)
-    if (!rows) return null // 任一集合拉取失败都不能当作远端为空
+    if (!rows) {
+      failedCats.push(categoryByCol[col])
+      continue
+    }
+    if (rows.missing) missingCats.push(categoryByCol[col])
     counts[col] = rows.length
     rows.forEach((d) => {
       // 集合即分类：写入端已去重，载入时不再校验记录自身 category / source，
@@ -791,15 +929,20 @@ async function pullRecords() {
       }
     })
   }
+  if (failedCats.length === cols.length) return null
+  // 数组附加元信息（不参与 forEach / JSON 序列化），供 doSyncAll 精确跳过受影响分类
+  all.failedCats = failedCats
+  all.missingCats = missingCats
   return all
 }
 
 /** 标记云端记录无效（历史数据保留，不删除；创建者有写权限） */
 async function invalidateRecord(id, category, city) {
   if (!ready() || !id) return false
-  const col = recordCollection(category || recordCategory({ id }), city)
+  const cat = category || recordCategory({ id })
+  const col = recordCollection(cat, city)
   try {
-    await db().collection(col).doc(id).update({ data: { isHistory: true, invalidAt: Date.now() } })
+    await db().collection(col).doc(recordDocId(id, cat)).update({ data: { isHistory: true, invalidAt: Date.now() } })
     // 同步过程内部不再 markDirty / 抬远端 rev（理由同 pushRecord）
     return true
   } catch (e) {
@@ -811,9 +954,10 @@ async function invalidateRecord(id, category, city) {
  * 返回 true = 有效（或无法判定，不阻断操作）；false = 云端已删除 / 标记历史 / 已过期 */
 async function checkRecordValid(id, category, city) {
   if (!ready() || !id) return true
-  const col = recordCollection(category || recordCategory({ id }), city)
+  const cat = category || recordCategory({ id })
+  const col = recordCollection(cat, city)
   try {
-    const res = await db().collection(col).doc(id).get()
+    const res = await db().collection(col).doc(recordDocId(id, cat)).get()
     const d = res && res.data
     if (!d) return false
     if (d.isHistory === true) return false
@@ -838,6 +982,9 @@ function pruneInvalidBuddyLinks() {
       if (row && row.id) venueMap[row.id] = row
     })
   })
+  // 场馆表还没拉到 / 写入失败时不能据此判定「关联场馆丢失」，
+  // 否则会把全部 cloudSynced 搭子一次性从本地删掉（表现为冷启动没有搭子数据）。
+  if (!Object.keys(venueMap).length) return
   const venueValid = (locId) => {
     if (!locId || String(locId).indexOf('u-') !== 0) return true
     const row = venueMap[locId]
@@ -846,6 +993,8 @@ function pruneInvalidBuddyLinks() {
   const rows = readStorage('table_buddy', [])
   if (!Array.isArray(rows)) return
   const kept = rows.filter((r) => !r || !r.id || !r.cloudSynced || venueValid(r.locId))
+  // 兜底：一次要删掉全部搭子时宁可不删，等下次场馆数据齐了再判
+  if (kept.length !== rows.length && kept.length === 0) return
   if (kept.length !== rows.length) {
     writeStorage('table_buddy', kept)
     tableMod.invalidateCache()
@@ -1112,12 +1261,155 @@ function readStorage(key, fallback) {
   }
 }
 
+/**
+ * 本地表缓存的暖场记录保留字段（与 warmBuddyLocal.js 的 WARM_LOCAL_FIELDS 一致）。
+ * 云端拉回的搭子可达数千条，完整字段整包超过 wx.setStorageSync 单 key 1MB 上限；
+ * 大字段 / 媒体在列表展示层都有兜底，可安全丢弃。
+ */
+const SLIM_HOT_FIELDS = [
+  'id', 'category', 'price', 'gender', 'avatar', 'name', 'subtitle', 'sport',
+  'locId', 'venueKey', 'address', 'latitude', 'longitude', 'city',
+  'createdAt', 'updatedAt', 'meetAt', 'meetTs', 'expireAt',
+  'fromHot', 'hotSource', 'warmDay', 'warmSlot', 'cloudSynced', 'isHistory'
+]
+
+let _lastStorageError = ''
+
+/** 最近一次本地缓存写入失败的诊断信息 */
+function getLastStorageError() {
+  return _lastStorageError
+}
+
+function slimHotRow(row) {
+  const out = {}
+  SLIM_HOT_FIELDS.forEach((k) => {
+    const v = row[k]
+    if (v !== '' && v !== null && v !== undefined) out[k] = v
+  })
+  return out
+}
+
+/**
+ * 写本地表缓存（table_* 数组）：完整写入 → 精简暖场字段 → 二分截断暖场记录
+ * → 最后连普通记录也截断，保证任何情况都不会「一条都写不进去」。
+ * 普通用户记录（含媒体字段）优先级最高，只有 fromHot 暖场记录会被精简 / 先截断。
+ */
+function writeTableStorage(key, list) {
+  const write = (rows) => {
+    try {
+      wx.setStorageSync(key, rows)
+      return true
+    } catch (e) {
+      return false
+    }
+  }
+  try {
+    wx.setStorageSync(key, list)
+    _lastStorageError = ''
+    return { ok: true, mode: 'full', kept: list.length, total: list.length }
+  } catch (e) {
+    _lastStorageError = '完整写入失败：' + ((e && (e.errMsg || e.message)) || e)
+    console.error('[cloud] ' + key + ' 写入失败（单 key 超 1MB 或配额满）',
+      (e && (e.errMsg || e.message)) || e, '条数=', list.length)
+  }
+  const others = list.filter((r) => !r || r.fromHot !== true)
+  const hot = list.filter((r) => r && r.fromHot === true).map(slimHotRow)
+  if (write(others.concat(hot))) {
+    console.warn('[cloud] ' + key + ' 精简暖场字段后写入成功，条数=', others.length + hot.length)
+    return { ok: true, mode: 'slim', kept: others.length + hot.length, total: list.length }
+  }
+  // 二分找最大可存条数；最后一次失败不会覆盖上一次成功写入的内容
+  const maxFit = (base, pool) => {
+    let lo = 0
+    let hi = pool.length
+    let kept = 0
+    while (lo < hi) {
+      const mid = Math.ceil((lo + hi) / 2)
+      if (write(base.concat(pool.slice(0, mid)))) {
+        kept = mid
+        lo = mid
+      } else {
+        hi = mid - 1
+      }
+    }
+    return kept
+  }
+  let kept = maxFit(others, hot)
+  if (kept > 0 || write(others)) {
+    _lastStorageError = '本地仅缓存 ' + (others.length + kept) + '/' + list.length + ' 条'
+    console.warn('[cloud] ' + key + ' 仅缓存 ' + kept + '/' + hot.length +
+      ' 条暖场记录（storage 上限），完整数据以云端为准')
+    return { ok: true, mode: 'truncated', kept: others.length + kept, total: list.length }
+  }
+  // 普通记录本身就超限（媒体字段很多）：连普通记录一起截断，仍优先保留最近的记录
+  const recent = others.slice().reverse()
+  const keptOthers = maxFit([], recent)
+  if (keptOthers > 0) {
+    _lastStorageError = '普通记录超限，仅缓存最近 ' + keptOthers + '/' + others.length + ' 条'
+    console.warn('[cloud] ' + key + ' 普通记录超 1MB，仅缓存最近 ' + keptOthers + ' 条')
+    return { ok: true, mode: 'truncated-user', kept: keptOthers, total: list.length }
+  }
+  console.error('[cloud] ' + key + ' 写入彻底失败，本地缓存不可用；云端数据不受影响')
+  return { ok: false, mode: 'failed', kept: 0, total: list.length }
+}
+
 function writeStorage(key, value) {
+  // 三张记录表都是可能超过 1MB 的数组，统一走分级兜底，避免静默丢数据
+  if (/^table_/.test(key) && Array.isArray(value)) {
+    return !!writeTableStorage(key, value).ok
+  }
   try {
     wx.setStorageSync(key, value)
+    _lastStorageError = ''
+    return true
   } catch (e) {
-    /* 忽略 */
+    _lastStorageError = (e && (e.errMsg || e.message)) || String(e)
+    console.error('[cloud] 写入 ' + key + ' 失败：' + _lastStorageError)
+    return false
   }
+}
+
+/**
+ * 本地缓存诊断：三张表条数 / 暖场条数 / 未推云端条数 / 估算字节数，
+ * 加上云开发状态、同步基准与最近一次写入错误。供开发者工具「搭子数据诊断」展示。
+ */
+function getStorageDiagnostics() {
+  const info = {
+    ready: ready(),
+    city: currentCityName(),
+    firstSync: firstSyncNeeded(),
+    dirty: isDirty(),
+    lastError: _lastStorageError || '',
+    lastPullError: _lastPullError || '',
+    collections: {
+      buddy: cityTable(COL_BUDDY, currentCityName()),
+      poi: cityTable(COL_POI, currentCityName()),
+      syncFlag: syncFlagDocId()
+    },
+    missingCollections: getMissingCollections(),
+    keys: {}
+  }
+  TABLE_KEYS.forEach((key) => {
+    const rows = readStorage(key, [])
+    const list = Array.isArray(rows) ? rows : []
+    let hot = 0
+    let unsynced = 0
+    let bytes = -1
+    try { bytes = JSON.stringify(list).length } catch (e) { /* 忽略循环引用 */ }
+    list.forEach((r) => {
+      if (r && r.fromHot === true) hot++
+      if (r && r.cloudSynced === false) unsynced++
+    })
+    info.keys[key] = { count: list.length, hot, unsynced, bytes }
+  })
+  return info
+}
+
+/** 开发者工具「强制全量同步」：以云端为准重新拉全量并重建本地缓存 */
+async function forceFullReload() {
+  const out = await syncAll({ forceFull: true })
+  tableMod.invalidateCache()
+  return out
 }
 
 /** 地址是否为空 / null / 未填写地址 */
@@ -1193,9 +1485,10 @@ async function backfillRemoteAddresses(remote) {
         doc.address = address
         let updated = false
         try {
-          await db().collection(recordCollection(doc.category, doc.city)).doc(doc.id).update({
-            data: { address, updatedAt: Date.now() }
-          })
+          await db().collection(recordCollection(doc.category, doc.city))
+            .doc(recordDocId(doc.id, doc.category)).update({
+              data: { address, updatedAt: Date.now() }
+            })
           updated = true
         } catch (e) {
         }
@@ -1293,6 +1586,7 @@ async function syncAll(options) {
   const out = emptySyncOut()
   if (!ready()) return out
   const syncCity = currentCityName()
+  console.log('[loc][cloud.syncAll] start_city=', syncCity, 'forceFull=', !!(options && options.forceFull))
   const cityChanged = String(readStorage(LAST_CITY_KEY, '') || '') !== syncCity
   const lastRev0 = Number(readStorage(lastRevKey(syncCity), 0)) || 0
   // 本地已有同步基准（lastRev0 > 0）时不再全量：启动先用本地缓存，检测到同步标识变化才增量拉取
@@ -1311,6 +1605,7 @@ async function syncAll(options) {
     let pulledRev = 0
     const forceAdminFull = _forceNextFull
     _forceNextFull = false
+    out.fullSync = !!(full || forceAdminFull)
     if (full || forceAdminFull) {
       // 首次同步 / 切城市 / 管理端直接写云端后：推送本地新增 + 拉取云端合并
       changes = await doSyncAll(out)
@@ -1323,6 +1618,7 @@ async function syncAll(options) {
       const remote = await getRemoteSyncInfo(syncCity)
       if (remote.valid && remote.city === syncCity && remote.rev >= 0 && remote.rev > last) {
         if (remote.scope === 'full') {
+          out.fullSync = true
           changes = await doSyncAll(out)
           if (remoteReady) pulledRev = remote.rev
         } else {
@@ -1564,6 +1860,15 @@ async function doSyncAll(out) {
   if (!remote) {
     return localChanges
   }
+  const failedCats = remote.failedCats || []
+  const missingCats = remote.missingCats || []
+  const keyByCat = { free: 'table_free', training: 'table_training', buddy: 'table_buddy' }
+  // 某个分类本次没拿到可信的远端全量视图（拉取失败 / 集合尚未创建）时，
+  // 跳过该分类的「远端缺失即删本地」，否则会把本地已有数据一次性清光
+  // table_free / table_training 的云端源已迁移到 poi<code>（由 POI 链路负责），
+  // 不能拿空的记录表判定「远端缺失」，否则会误删本机新增的球场 / 场馆
+  const skipKeys = { table_free: true, table_training: true }
+  failedCats.concat(missingCats).forEach((c) => { skipKeys[keyByCat[c] || 'table_buddy'] = true })
   // 场馆地址为空 / null / 未填写地址：用该坐标最近 POI 回填，并写回云端
   out.addressFilled = await backfillRemoteAddresses(remote)
   const remoteMap = {}
@@ -1578,9 +1883,11 @@ async function doSyncAll(out) {
   const dirtyKeys = {}
 
   // 4a. 跨端删除同步：本地已同步的行，远端已标记历史或已物理删除 → 本地移除
-  //     超级管理员客户端：服务器端数据为空（如刚清空重建分表）时不因远端缺失删除本地 storage
-  const keepLocalOnMissing = isSuperAdminClient()
+  //     超级管理员客户端：增量同步时服务器端数据为空则保留本地，避免误删；
+  //     但收到 full 标志（如一键清空数据表）时必须以云端为准清掉本地数据。
+  const keepLocalOnMissing = isSuperAdminClient() && !out.fullSync
   for (const key of TABLE_KEYS) {
+    if (skipKeys[key]) continue
     const rows = tableRows[key]
     const kept = rows.filter((r) => {
       if (!r || !r.id || !r.cloudSynced) return true // 本地新增未推送成功 / 内置示例：保留
@@ -1598,7 +1905,6 @@ async function doSyncAll(out) {
   }
 
   // 4b. 合并远端有效记录（大数据量：预建 id → 表/下标索引，分批处理并让出主线程）
-  const keyByCat = { free: 'table_free', training: 'table_training', buddy: 'table_buddy' }
   const buildLocMap = () => {
     const loc = {}
     for (const key of TABLE_KEYS) {
@@ -1775,7 +2081,7 @@ async function doSyncAll(out) {
         /* 忽略 */
       }
     }
-    out.fullyPulled = true
+    out.fullyPulled = failedCats.length === 0
   }
 
   return localChanges
@@ -1860,7 +2166,8 @@ async function fetchRecordDocs(items, tableRows) {
     const candidates = recordCandidates(item, tableRows)
     for (const cat of candidates.list) {
       try {
-        const res = await db().collection(recordCollection(cat)).doc(id).get()
+        const res = await db().collection(recordCollection(cat))
+          .doc(recordDocId(id, cat)).get()
         const d = res && res.data
         return { ok: true, doc: d ? Object.assign({}, d, { id, category: cat }) : null }
       } catch (e) {
@@ -2147,6 +2454,9 @@ async function applyRemoteChanges(changes, rev, out) {
  * 通过后把当前用户 openid 记入 admin_config.openids 名单 —— 之后即可执行后端管理操作
  */
 function adminLogin(password, name) {
+  // 本地模式：页面 doAdminLogin 已完成本地密码 / 管理员名称校验，这里不再向云端登记 openid。
+  // 返回 ok 让登录流程继续；mode:'local' 让页面跳过「服务端城市绑定」覆盖，保留本地绑定。
+  if (DISABLE_CLOUD_FUNCTIONS) return Promise.resolve({ ok: true, mode: 'local', local: true })
   return new Promise((resolve) => {
     if (!ready()) {
       resolve({ ok: false, msg: '云开发未配置' })
@@ -2180,27 +2490,57 @@ function adminDeleteAccount(name) {
   return callAdmin('deleteAdminAccount', { name: String(name || '').trim() })
 }
 
+/**
+ * 管理端操作「本地优先」：客户端能直写云端就直写（不调用云函数），
+ * 遇到无写权限（记录由他人创建）等失败再回退到云函数 admin。
+ * 与 callAdmin 成功路径保持一致：标脏 + 数据类操作强制下次全量同步。
+ */
+function adminLocalFirst(action, data, localFn) {
+  return (async () => {
+    try {
+      if (await localFn()) {
+        markDirty()
+        if (ADMIN_DATA_ACTIONS[action]) _forceNextFull = true
+        return { ok: true, mode: 'local' }
+      }
+    } catch (e) {
+      /* 客户端直写失败：回退云函数 */
+    }
+    return callAdmin(action, data)
+  })()
+}
+
 /** 管理员把云端任意球场 / 场馆 / 搭子记录标记为历史数据（不删除）
- * category 决定操作哪张云端记录表；缺省时按 id 前缀推断 */
+ * 客户端有写权限时直写 isHistory，不调用云函数 */
 function adminMarkVenueInvalid(id, category) {
-  return callAdmin('markVenueInvalid', { id, category: category || recordCategory({ id }) })
+  const cat = category || recordCategory({ id })
+  return adminLocalFirst('markVenueInvalid', { id, category: cat }, () =>
+    invalidateRecord(id, cat)
+  )
 }
 
 /** 管理员把云端任意搭子记录标记为历史数据（含关联留言标记，不删除） */
-function adminMarkBuddyInvalid(id) {
-  return callAdmin('markMsgsInvalidByBuddy', { buddyId: id }).then(() =>
-    callAdmin('markVenueInvalid', { id, category: 'buddy' })
+async function adminMarkBuddyInvalid(id) {
+  const a = await adminLocalFirst('markMsgsInvalidByBuddy', { buddyId: id }, () =>
+    invalidateMsgsByBuddy(id)
   )
+  const b = await adminLocalFirst('markVenueInvalid', { id, category: 'buddy' }, () =>
+    invalidateRecord(id, 'buddy')
+  )
+  // 与原实现一致：留言标记失败不阻断记录标记，最终以记录结果为准
+  return { ok: !!(b && b.ok), msgs: a, record: b }
 }
 
 /** 管理员把某条搭子关联的全部留言标记为历史数据（不删除） */
 function adminMarkMsgsInvalidByBuddy(buddyId) {
-  return callAdmin('markMsgsInvalidByBuddy', { buddyId })
+  return adminLocalFirst('markMsgsInvalidByBuddy', { buddyId }, () =>
+    invalidateMsgsByBuddy(buddyId)
+  )
 }
 
 /** 管理员把云端任意留言标记为历史数据（不删除） */
 function adminMarkMsgInvalid(id) {
-  return callAdmin('markMsgInvalid', { id })
+  return adminLocalFirst('markMsgInvalid', { id }, () => invalidateMsg(id))
 }
 
 /** 管理员把云端已过期数据标记为历史数据保留（不删除） */
@@ -2218,6 +2558,7 @@ function adminHistoryStats() {
  * 每日最多记录一次；多日未记录时自动补齐缺失日期。不触发本地标脏 / 全量同步。
  */
 function dailyStatsReport() {
+  if (DISABLE_CLOUD_FUNCTIONS) return Promise.resolve(cloudFnDisabled('dailyStatsReport'))
   return new Promise((resolve) => {
     if (!ready()) {
       resolve({ ok: false, msg: '云开发未配置' })
@@ -2272,14 +2613,14 @@ function setBackupInfo(info) {
     if (welcomeFileID) {
       target.welcomeFileID = welcomeFileID
       target.welcomeCloudPath = String(
-        payload.welcomeCloudPath || (city ? 'backup/' + city + '/welcome.mp4' : 'backup/welcome.mp4')
+        payload.welcomeCloudPath || (city ? 'backup/welcome_' + city + '.mp4' : 'backup/welcome.mp4')
       )
       target.welcomeUpdatedAt = now
     }
     if (coverFileID) {
       target.coverFileID = coverFileID
       target.coverCloudPath = String(
-        payload.coverCloudPath || (city ? 'backup/' + city + '/cover.jpg' : 'backup/cover.jpg')
+        payload.coverCloudPath || (city ? 'backup/cover_' + city + '.jpg' : 'backup/cover.jpg')
       )
       target.coverType = String(payload.coverType || 'image')
       target.coverUpdatedAt = now
@@ -2305,6 +2646,7 @@ function setBackupInfo(info) {
       prev = {}
     }
     delete prev._id
+    delete prev._openid
     const now = Date.now()
     const next = Object.assign({}, prev, {
       root:
@@ -2341,6 +2683,277 @@ function setBackupInfo(info) {
   })()
 }
 
+/** 管理员登记欢迎词文本到 sync_flags/backup（按城市绑定；city 为空表示超级管理员通用） */
+function setWelcomeInfo(info) {
+  const payload = info || {}
+  const city = String(payload.city || '').trim()
+  const on = !!payload.on
+  const text = on ? String(payload.text || '').slice(0, 20) : ''
+  if (!ready()) return Promise.resolve({ ok: false, msg: '云开发未配置' })
+  const col = db().collection('sync_flags')
+  return (async () => {
+    let prev = {}
+    try {
+      const old = await col.doc('backup').get()
+      prev = (old && old.data) || {}
+    } catch (e) {
+      if (!isDocNotFound(e)) {
+        return { ok: false, msg: (e && (e.errMsg || e.message)) || '读取备份信息失败' }
+      }
+      prev = {}
+    }
+    delete prev._id
+    delete prev._openid
+    const now = Date.now()
+    const next = Object.assign({}, prev, { updatedAt: now })
+    if (city) {
+      const cities = Object.assign({}, prev.cities || {})
+      const entry = Object.assign({}, cities[city] || {})
+      entry.welcomeOn = on
+      entry.welcomeText = text
+      entry.welcomeUpdatedAt = now
+      cities[city] = entry
+      next.cities = cities
+    } else {
+      next.welcomeOn = on
+      next.welcomeText = text
+      next.welcomeUpdatedAt = now
+    }
+    try {
+      await col.doc('backup').set({ data: next })
+    } catch (e) {
+      return { ok: false, msg: (e && (e.errMsg || e.message)) || '保存欢迎词失败' }
+    }
+    return { ok: true, msg: '欢迎词已保存', city, on, text }
+  })()
+}
+
+/** 清除某项配置（cover/welcome/logo/welcomeText）：city 非空清除城市专属，city 为空清除通用（根字段）。返回被清除的云文件 ID 列表 */
+function clearCityBackupInfo(info) {
+  const payload = info || {}
+  const city = String(payload.city || '').trim()
+  const fields = Array.isArray(payload.fields) ? payload.fields : []
+  if (!fields.length) return Promise.resolve({ ok: false, msg: '参数无效' })
+  if (!ready()) return Promise.resolve({ ok: false, msg: '云开发未配置' })
+  const col = db().collection('sync_flags')
+  return (async () => {
+    let prev = {}
+    try {
+      const old = await col.doc('backup').get()
+      prev = (old && old.data) || {}
+    } catch (e) {
+      if (!isDocNotFound(e)) {
+        return { ok: false, msg: (e && (e.errMsg || e.message)) || '读取备份信息失败' }
+      }
+      prev = {}
+    }
+    delete prev._id
+    delete prev._openid
+    const removedFileIDs = []
+    const applyDelete = (entry, f) => {
+      if (f === 'cover') {
+        if (entry.coverFileID) removedFileIDs.push(entry.coverFileID)
+        delete entry.coverFileID
+        delete entry.coverCloudPath
+        delete entry.coverType
+        delete entry.coverUpdatedAt
+      } else if (f === 'welcome') {
+        if (entry.welcomeFileID) removedFileIDs.push(entry.welcomeFileID)
+        delete entry.welcomeFileID
+        delete entry.welcomeCloudPath
+        delete entry.welcomeUpdatedAt
+      } else if (f === 'logo') {
+        if (Array.isArray(entry.logoFileIDs)) {
+          entry.logoFileIDs.forEach((id) => {
+            if (id) removedFileIDs.push(id)
+          })
+        }
+        delete entry.logoFileIDs
+        delete entry.logoCloudPaths
+        delete entry.logosUpdatedAt
+      } else if (f === 'welcomeText') {
+        delete entry.welcomeOn
+        delete entry.welcomeText
+        delete entry.welcomeUpdatedAt
+      }
+    }
+    const next = Object.assign({}, prev, { updatedAt: Date.now() })
+    if (city) {
+      const cities = Object.assign({}, prev.cities || {})
+      const entry = Object.assign({}, cities[city] || {})
+      fields.forEach((f) => applyDelete(entry, f))
+      cities[city] = entry
+      next.cities = cities
+    } else {
+      fields.forEach((f) => applyDelete(next, f))
+    }
+    try {
+      await col.doc('backup').set({ data: next })
+    } catch (e) {
+      return { ok: false, msg: (e && (e.errMsg || e.message)) || '清除配置失败' }
+    }
+    return { ok: true, msg: '已清除', city, fields, removedFileIDs }
+  })()
+}
+
+/** 登记默认轮播 logo 的 fileID 列表（存 sync_flags/backup.defaultLogoFileIDs，客户端直读，不调云函数） */
+function setDefaultLogos(fileIDs) {
+  const list = Array.isArray(fileIDs)
+    ? fileIDs.map((v) => String(v || '').trim()).filter(Boolean)
+    : []
+  if (!ready()) return Promise.resolve({ ok: false, msg: '云开发未配置' })
+  const col = db().collection('sync_flags')
+  return (async () => {
+    let prev = {}
+    try {
+      const old = await col.doc('backup').get()
+      prev = (old && old.data) || {}
+    } catch (e) {
+      if (!isDocNotFound(e)) {
+        return { ok: false, msg: (e && (e.errMsg || e.message)) || '读取备份信息失败' }
+      }
+      prev = {}
+    }
+    delete prev._id
+    delete prev._openid
+    const next = Object.assign({}, prev, {
+      defaultLogoFileIDs: list,
+      updatedAt: Date.now()
+    })
+    try {
+      await col.doc('backup').set({ data: next })
+    } catch (e) {
+      return { ok: false, msg: (e && (e.errMsg || e.message)) || '保存默认logo失败' }
+    }
+    return { ok: true, msg: '默认logo已保存', defaultLogoFileIDs: list }
+  })()
+}
+
+/**
+ * 开发者从电脑端直接放进云存储的图片清单文件（相对云存储根路径）。
+ * 客户端 wx.cloud 没有列举目录的 API，也不想为此调云函数，于是约定：电脑端上传图片时
+ * 顺带把一份 _index.json 放进 default/logo/，小程序用 downloadFile 读它即可把「无上传记录」
+ * 的文件引进来。格式：{"files":["a.png","sub/b.jpg"]} 或 ["a.png",...] 或每行一个文件名的纯文本。
+ */
+const DEFAULT_LOGO_INDEX_PATH = 'default/logo/_index.json'
+
+/** 解析清单文件内容，返回去重后的云存储 Key 列表 */
+function parseLogoIndex(text) {
+  const raw = String(text || '').trim()
+  if (!raw) return []
+  let names = []
+  if (raw.charAt(0) === '{' || raw.charAt(0) === '[') {
+    try {
+      const obj = JSON.parse(raw)
+      const arr = Array.isArray(obj) ? obj : (obj && Array.isArray(obj.files) ? obj.files : [])
+      names = arr.map((v) => String(v || '').trim())
+    } catch (e) {
+      names = []
+    }
+  }
+  if (!names.length) names = raw.split(/[\r\n,]+/)
+  const seen = {}
+  return names
+    .map((v) => String(v || '').replace(/^\s*['"]|['"]\s*$/g, '').trim())
+    .map((v) => v.replace(/^\/+/, ''))
+    .filter((v) => {
+      if (!v || v.charAt(0) === '#' || /^_index\.json$/i.test(v)) return false
+      if (seen[v]) return false
+      seen[v] = 1
+      return true
+    })
+}
+
+/** 下载 cloud:// 根路径下的清单文件，返回文本；失败返回空串（静默降级） */
+function downloadLogoIndex(prefix) {
+  return new Promise((resolve) => {
+    if (!prefix || !wx.cloud || typeof wx.cloud.downloadFile !== 'function') {
+      resolve('')
+      return
+    }
+    const fileID = prefix + DEFAULT_LOGO_INDEX_PATH
+    try {
+      wx.cloud.downloadFile({
+        fileID,
+        success: (res) => {
+          const path = res && res.tempFilePath
+          if (!path) { resolve(''); return }
+          try {
+            resolve(String(wx.getFileSystemManager().readFileSync(path, 'utf8') || ''))
+          } catch (e) {
+            resolve('')
+          }
+        },
+        fail: () => resolve('')
+      })
+    } catch (e) {
+      resolve('')
+    }
+  })
+}
+
+/**
+ * 读取默认轮播 logo 清单，返回 { fileIDs, enumerated, cloudCount, msg }。全程不调用云函数：
+ *  - 默认直读 sync_flags/backup 的登记清单（覆盖手机相册上传的文件）；
+ *  - options.enumerate = true 时，额外下载默认目录里的 _index.json 清单文件，
+ *    把开发者电脑端直接放进云存储、没有小程序上传记录的文件换算成 fileID 合并进来。
+ * 读不到 / 失败时静默降级，登记清单照常返回，不影响手机上传路径。
+ */
+function listDefaultLogoKeys(options) {
+  const fallback = { fileIDs: [], enumerated: false, cloudCount: 0, msg: '' }
+  if (!ready()) return Promise.resolve(fallback)
+  const needEnum = !!(options && options.enumerate)
+  return (async () => {
+    let ids = []
+    let root = ''
+    try {
+      const res = await db().collection('sync_flags').doc('backup').get()
+      const d = (res && res.data) || {}
+      ids = Array.isArray(d.defaultLogoFileIDs)
+        ? d.defaultLogoFileIDs.map((v) => String(v || '').trim()).filter(Boolean)
+        : []
+      if (!ids.length) {
+        // 兼容旧数据：城市级 logo 登记
+        const entry = d.cities && d.cities[currentCityName()]
+        if (Array.isArray(entry && entry.logoFileIDs)) {
+          ids = entry.logoFileIDs.map((v) => String(v || '').trim()).filter(Boolean)
+        }
+      }
+      root = String(d.root || filePrefixOfId(ids[0] || '') || '').trim()
+    } catch (e) {
+      /* 配置文档缺失 / 权限不足：只走本地已登记清单 */
+    }
+    // 兜底：backupInfo 探测过云存储根路径并缓存在本地
+    if (!root) {
+      try { root = String(wx.getStorageSync('cloud_storage_root') || '').trim() } catch (e) { /* 忽略 */ }
+    }
+    const fileIDs = []
+    const add = (id) => {
+      const s = String(id || '').trim()
+      if (s && fileIDs.indexOf(s) < 0) fileIDs.push(s)
+    }
+    ids.forEach(add)
+    const out = { fileIDs, enumerated: false, cloudCount: 0, msg: '' }
+    if (!needEnum) return out
+    const prefix = root ? (/\/$/.test(root) ? root : root + '/') : ''
+    if (!prefix) {
+      out.msg = '未获取到云存储根路径，无法换算清单文件'
+      return out
+    }
+    const names = parseLogoIndex(await downloadLogoIndex(prefix))
+    names.forEach((key) => {
+      // 已经是完整 fileID 的直接登记；其余按 default/logo/ 目录下的相对路径拼
+      if (/^cloud:\/\//i.test(key)) { add(key); return }
+      add(prefix + (/^default\/logo\//i.test(key) ? key : 'default/logo/' + key))
+    })
+    out.fileIDs = fileIDs
+    out.cloudCount = names.length
+    out.enumerated = names.length > 0
+    if (!names.length) out.msg = '未读到云端清单 ' + DEFAULT_LOGO_INDEX_PATH
+    return out
+  })()
+}
+
 const ADMIN_DATA_ACTIONS = {
   updateVenueRecord: true,
   markVenueInvalid: true,
@@ -2352,29 +2965,47 @@ const ADMIN_DATA_ACTIONS = {
   deleteHistory: true
 }
 
+/** 云函数响应超时（毫秒）：超时后按失败返回，不让管理端界面一直挂起 */
+const ADMIN_CALL_TIMEOUT_MS = 12000
+
 function callAdmin(action, data) {
+  // 所有管理端 action 共用这一入口：开关关闭时一次云函数都不发，直接给本地兜底结果
+  if (DISABLE_CLOUD_FUNCTIONS) return Promise.resolve(cloudFnDisabled(action))
   return new Promise((resolve) => {
     if (!ready()) {
       resolve({ ok: false, msg: '云开发未配置' })
       return
     }
-    wx.cloud.callFunction({
-      name: 'admin',
-      data: Object.assign({ action, city: currentCityName() }, data || {}),
-      success: (res) => {
-        const result = res.result || { ok: false }
-        // 管理端直接写云端：本地标脏并强制下一次全量拉回，兼容云函数未写 sync_flags 的情况
-        if (result.ok) {
-          markDirty()
-          if (ADMIN_DATA_ACTIONS[action]) _forceNextFull = true
-        }
-        resolve(result)
-      },
-      fail: (e) => {
-        const err = (e && (e.errMsg || e.message)) || '未知错误'
-        resolve({ ok: false, msg: '云函数调用失败：' + err })
+    let settled = false
+    let timer = null
+    const finish = (result) => {
+      if (settled) return
+      settled = true
+      if (timer) clearTimeout(timer)
+      // 管理端直接写云端：本地标脏并强制下一次全量拉回，兼容云函数未写 sync_flags 的情况
+      if (result && result.ok) {
+        markDirty()
+        if (ADMIN_DATA_ACTIONS[action]) _forceNextFull = true
       }
-    })
+      resolve(result)
+    }
+    timer = setTimeout(() => {
+      finish({ ok: false, msg: '云函数响应超时，已跳过（本地操作不受影响）' })
+    }, ADMIN_CALL_TIMEOUT_MS)
+    try {
+      wx.cloud.callFunction({
+        name: 'admin',
+        data: Object.assign({ action, city: currentCityName() }, data || {}),
+        success: (res) => finish(res.result || { ok: false }),
+        fail: (e) => {
+          const err = (e && (e.errMsg || e.message)) || '未知错误'
+          finish({ ok: false, msg: '云函数调用失败：' + err })
+        }
+      })
+    } catch (e) {
+      const err = (e && (e.errMsg || e.message)) || '未知错误'
+      finish({ ok: false, msg: '云函数调用异常：' + err })
+    }
   })
 }
 
@@ -2390,14 +3021,15 @@ async function updateVenueAddress(id, category, address) {
   if (category !== 'free' && category !== 'training') return { ok: false, msg: '只支持球场 / 场馆地址回填' }
   const city = currentCityName()
   const col = recordCollection(category, city)
+  const docId = recordDocId(id, category)
   try {
-    const res = await db().collection(col).doc(id).get()
+    const res = await db().collection(col).doc(docId).get()
     const doc = res && res.data
     if (!doc) return { ok: false, msg: '云端记录不存在' }
     const docCity = String(doc.city || '').trim()
     if (docCity && docCity !== city) return { ok: false, msg: '城市不匹配，无权补写该记录' }
     if (!missingVenueAddress(doc.address)) return { ok: true, updated: false }
-    await db().collection(col).doc(id).update({
+    await db().collection(col).doc(docId).update({
       data: { address: addr, city, updatedAt: Date.now() }
     })
     bumpRemoteRev({ records: [{ id, category }] }).catch(() => {})
@@ -2413,26 +3045,37 @@ function updateVenueRecord(id, category, patch) {
 }
 
 /** 超管一键清空数据表：按城市代码分批删除已有城市分表并重建空表 */
-/** 云函数连通性诊断 */
+/** 云开发连通性诊断：直读一条配置文档探测，不调用云函数 */
 function pingAdmin() {
   return new Promise((resolve) => {
     if (!ready()) {
-      resolve({ ok: false, msg: '云开发未配置' })
+      resolve({ ok: false, mode: 'client', msg: '云开发未配置' })
       return
     }
-    wx.cloud.callFunction({
-      name: 'admin',
-      data: { action: 'ping' },
-      success: (res) => resolve((res && res.result) || { ok: false, msg: '云函数无返回' }),
-      fail: (e) => {
-        const err = (e && (e.errMsg || e.message)) || '未知错误'
-        resolve({ ok: false, msg: '云函数调用失败：' + err })
-      }
-    })
+    try {
+      db()
+        .collection('sync_flags')
+        .doc('backup')
+        .get()
+        .then(() => resolve({ ok: true, mode: 'client', envId: CLOUD_ENV, msg: '云数据库连接正常' }))
+        .catch((e) => {
+          const err = (e && (e.errMsg || e.message)) || '未知错误'
+          // 文档不存在也算连通成功（能正常收到数据库响应）
+          if (isDocNotFound(e)) {
+            resolve({ ok: true, mode: 'client', envId: CLOUD_ENV, msg: '云数据库连接正常（暂无配置文档）' })
+          } else {
+            resolve({ ok: false, mode: 'client', msg: '云数据库探测失败：' + err })
+          }
+        })
+    } catch (e) {
+      const err = (e && (e.errMsg || e.message)) || '未知错误'
+      resolve({ ok: false, mode: 'client', msg: '云数据库探测异常：' + err })
+    }
   })
 }
 
 function resetCityCollections(payload) {
+  if (DISABLE_CLOUD_FUNCTIONS) return Promise.resolve(cloudFnDisabled('resetCityCollections'))
   return new Promise((resolve) => {
     if (!ready()) {
       resolve({ ok: false, msg: '云开发未配置' })
@@ -2450,23 +3093,44 @@ function resetCityCollections(payload) {
   })
 }
 
-/** 超级管理员：重置所选城市的场馆数据（清空 poi 中选中集合后按 data/venues.json 回填） */
-function resetCityPoiData(payload) {
-  return new Promise((resolve) => {
-    if (!ready()) {
-      resolve({ ok: false, msg: '云开发未配置' })
-      return
-    }
-    wx.cloud.callFunction({
-      name: 'admin',
-      data: Object.assign({ action: 'resetCityPoiData', city: currentCityName() }, payload || {}),
-      success: (res) => resolve((res && res.result) || { ok: false, msg: '云函数无返回' }),
-      fail: (e) => {
-        const err = (e && (e.errMsg || e.message)) || '未知错误'
-        resolve({ ok: false, msg: '云函数调用失败：' + err })
-      }
-    })
+/** 超级管理员：本地重置所选城市的场馆数据（写缓存 + 异步直写云端，不调用云函数） */
+async function resetCityPoiData(payload) {
+  const data = payload || {}
+  const rawCities = Array.isArray(data.cities) ? data.cities : (data.cities ? [data.cities] : [])
+  const cities = []
+  rawCities.forEach((c) => {
+    const name = String(c || '').trim()
+    if (name && cities.indexOf(name) < 0) cities.push(name)
   })
+  const rawBases = Array.isArray(data.bases) ? data.bases : (data.bases ? [data.bases] : [])
+  const bases = []
+  rawBases.forEach((b) => {
+    const s = String(b || '').trim()
+    const mapped = s === 'free' ? 'freeTables' : (s === 'training' ? 'Tablse' : s)
+    if ((mapped === 'freeTables' || mapped === 'Tablse') && bases.indexOf(mapped) < 0) bases.push(mapped)
+  })
+  if (!cities.length) return { ok: false, msg: '请选择城市' }
+  if (!bases.length) return { ok: false, msg: '请选择场馆数据' }
+  // 城市 × 数据表组合有限并发 2（runBatched 批间让出主线程），
+  // 替代逐组串行 await；并发度保持低位以免触发云开发请求计数上限
+  const jobs = []
+  cities.forEach((city) => bases.forEach((base) => jobs.push({ city, base })))
+  const results = (await runBatched(jobs, 2, async (job) => {
+    const rows = VENUES_SEED.filter((row) => {
+      const rowCity = String((row && row.city) || '北京').trim()
+      const rowBase = String((row && row.category || '').trim()) === 'free' ? 'freeTables' : 'Tablse'
+      return rowCity === job.city && rowBase === job.base
+    })
+    const res = await poiLocal.resetPoi(job.base, rows, job.city)
+    return { city: job.city, base: job.base, created: res.created, failed: res.failed }
+  })).filter(Boolean)
+  const created = results.reduce((n, r) => n + (r.created || 0), 0)
+  const failed = results.reduce((n, r) => n + (r.failed || 0), 0)
+  return {
+    ok: failed === 0,
+    msg: '本地已重置：写入缓存 ' + created + ' 条，后台更新云端中',
+    results
+  }
 }
 
 /** 超级管理员：批量设置数据库集合权限（plan:true 取计划，only:[...] 分批执行） */
@@ -2474,23 +3138,9 @@ function setCollectionAcl(payload) {
   return callAdmin('setCollectionAcl', payload || {})
 }
 
-/** 超级管理员：暖场搭子（读取所选运动场馆 id，随机写入云存储 backup/hot.json 的 id11~id43） */
-function assignHotBuddy(payload) {
-  return new Promise((resolve) => {
-    if (!ready()) {
-      resolve({ ok: false, msg: '云开发未配置' })
-      return
-    }
-    wx.cloud.callFunction({
-      name: 'admin',
-      data: Object.assign({ action: 'assignHotBuddy', city: currentCityName() }, payload || {}),
-      success: (res) => resolve((res && res.result) || { ok: false, msg: '云函数无返回' }),
-      fail: (e) => {
-        const err = (e && (e.errMsg || e.message)) || '未知错误'
-        resolve({ ok: false, msg: '云函数调用失败：' + err })
-      }
-    })
-  })
+/** 超级管理员：批量设置云存储某目录下所有文件的 ACL（public-read，所有用户可读） */
+function setStorageAcl(payload) {
+  return callAdmin('setStorageAcl', payload || {})
 }
 
 /** 推送失败的留言回退 cloudSynced 标记 */
@@ -2708,6 +3358,53 @@ async function upsertPois(collection, records, city) {
   return res
 }
 
+/** 删除指定 POI：本地缓存立即移除，云端通过待上传队列异步删除 */
+async function removePois(collection, ids, city) {
+  const res = await poiLocal.removePois(collection, ids, city || currentCityName())
+  if (res && res.ok && (res.removed || 0) > 0) markDirty()
+  return res
+}
+
+/**
+ * 清空指定城市的本地缓存（超管一键清空数据表后调用）：
+ * 记录 / 留言 / 场馆补充 / POI 缓存 / 待上传队列 / 该城市同步版本号。
+ * 这样即使本机是超级管理员（默认保留远端缺失的本地行），也能立即反映云端清空结果。
+ */
+function clearLocalCityData(cities) {
+  const list = (Array.isArray(cities) ? cities : (cities ? [cities] : []))
+    .map((c) => String(c || '').trim())
+    .filter(Boolean)
+  if (!list.length) return
+  const cityNameOf = (row) => String((row && row.city) || '北京').trim()
+  const dropByCity = (key) => {
+    const rows = readStorage(key, [])
+    if (!Array.isArray(rows) || !rows.length) return
+    const kept = rows.filter((row) => list.indexOf(cityNameOf(row)) < 0)
+    if (kept.length !== rows.length) writeStorage(key, kept)
+  }
+  TABLE_KEYS.forEach(dropByCity)
+  dropByCity(MSG_KEY)
+  dropByCity(venueInfo.SUPPLEMENT_KEY)
+  dropByCity(venueInfo.DETAIL_KEY)
+  list.forEach((city) => {
+    const code = cityCode(city)
+    ;(poiLocal.POI_BASES || []).forEach((base) => {
+      const keys = [
+        'poi_rows_' + city + '_' + base,
+        'poi_meta_' + city + '_' + base,
+        'poi_pending_' + code + '_' + base
+      ]
+      keys.forEach((k) => {
+        try { wx.removeStorageSync(k) } catch (e) { /* 忽略 */ }
+      })
+    })
+    try { wx.removeStorageSync(lastRevKey(city)) } catch (e) { /* 忽略 */ }
+  })
+  _pendingChangeHints = null
+  _forceNextFull = false
+  try { tableMod.invalidateCache() } catch (e) { /* 忽略 */ }
+}
+
 /**
  * 切换城市时清空本地缓存：本地场馆表 / 留言 / 场馆补充信息 / 待处理队列 / 同步标志
  * 都是「当前城市」的数据，不清掉会把旧城市数据（如北京）显示在新城市列表里。
@@ -2763,6 +3460,7 @@ module.exports = {
   init,
   ready,
   syncAll,
+  clearLocalCityData,
   resetCityCache,
   refreshBuddies,
   checkRecordValid,
@@ -2772,6 +3470,14 @@ module.exports = {
   clearDirty,
   onSynced,
   pushRecord,
+  pushRecordDiag,
+  getLastPushError,
+  getLastStorageError,
+  writeTableStorage,
+  getStorageDiagnostics,
+  getLastPullError,
+  getMissingCollections,
+  forceFullReload,
   deleteSupplement,
   fetchUserDetail,
   updateVenueAddress,
@@ -2804,10 +3510,15 @@ module.exports = {
   resetCityCollections,
   resetCityPoiData,
   setCollectionAcl,
-  assignHotBuddy,
+  setStorageAcl,
   setBackupInfo,
+  setWelcomeInfo,
+  clearCityBackupInfo,
+  setDefaultLogos,
+  listDefaultLogoKeys,
   listPois,
   checkPoiSync,
   upsertPois,
+  removePois,
   CLOUD_ENV
 }

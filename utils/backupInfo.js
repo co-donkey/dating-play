@@ -161,26 +161,41 @@ async function _readBackupInfo() {
   if (info) {
     const cityCfg = info.cities && info.cities[city] ? info.cities[city] : null
     if (cityCfg) {
-      // 按城市覆盖启动视频 / 封面 / 轮播 logo
+      // 按城市覆盖启动视频 / 封面 / 轮播 logo（含各自的同步标志 updatedAt）
       if (cityCfg.welcomeFileID) {
         info.welcomeFileID = cityCfg.welcomeFileID
         info.welcomeCloudPath = cityCfg.welcomeCloudPath || ''
+        if (cityCfg.welcomeUpdatedAt) info.welcomeUpdatedAt = cityCfg.welcomeUpdatedAt
       }
       if (cityCfg.coverFileID) {
         info.coverFileID = cityCfg.coverFileID
         info.coverCloudPath = cityCfg.coverCloudPath || ''
         info.coverType = cityCfg.coverType || ''
+        if (cityCfg.coverUpdatedAt) info.coverUpdatedAt = cityCfg.coverUpdatedAt
       }
       if (Array.isArray(cityCfg.logoFileIDs)) {
         info.logoFileIDs = cityCfg.logoFileIDs
         info.logoCloudPaths = Array.isArray(cityCfg.logoCloudPaths) ? cityCfg.logoCloudPaths : []
+        if (cityCfg.logosUpdatedAt) info.logosUpdatedAt = cityCfg.logosUpdatedAt
       }
-    } else if (info.cities && typeof info.cities === 'object' && Object.keys(info.cities).length) {
-      // 已启用按城市配置但没有当前城市：不回退全局媒体字段，避免不同城市资源串台
-      info.welcomeFileID = ''
-      info.coverFileID = ''
-      info.logoFileIDs = []
     }
+    // 没有城市专属配置时，回退到通用（根字段）：超级管理员上传的通用文件兜底
+    // 欢迎词：城市专属 > 通用；都没有则标记未设置
+    let welcomeOn = false
+    let welcomeText = ''
+    let welcomeSet = false
+    if (cityCfg && typeof cityCfg.welcomeOn === 'boolean') {
+      welcomeOn = !!cityCfg.welcomeOn
+      welcomeText = String(cityCfg.welcomeText || '').slice(0, 20)
+      welcomeSet = true
+    } else if (typeof info.welcomeOn === 'boolean') {
+      welcomeOn = !!info.welcomeOn
+      welcomeText = String(info.welcomeText || '').slice(0, 20)
+      welcomeSet = true
+    }
+    info.welcomeOn = welcomeOn
+    info.welcomeText = welcomeText
+    info.welcomeSet = welcomeSet
     // 缺少根路径时从已有 fileID 前缀推导（与云函数 getBackupStorageInfo 逻辑一致）
     if (info.root) {
       // 统一保留末尾斜杠，供 welcomeVideo 等 root + cloudPath 拼接使用
@@ -195,7 +210,14 @@ async function _readBackupInfo() {
     const probed = await probeCloudRoot()
     if (probed) info = Object.assign({}, info || {}, { root: probed })
   }
-  if (info && (info.root || info.welcomeFileID || info.coverFileID || (info.logoFileIDs && info.logoFileIDs.length))) {
+  if (
+    info &&
+    (info.root ||
+      info.welcomeFileID ||
+      info.coverFileID ||
+      (info.logoFileIDs && info.logoFileIDs.length) ||
+      (info.defaultLogoFileIDs && info.defaultLogoFileIDs.length))
+  ) {
     info._city = city
     writeStorage(BACKUP_INFO_KEY, info)
     return info

@@ -499,8 +499,8 @@ module.exports = {
   matchCity,
   VENUES,
   TABS: [
-    { key: 'buddy', label: '附近搭子', color: '#2563eb' },
-    { key: 'free', label: '免费球场', color: '#16a34a' },
-    { key: 'training', label: '运动场馆', color: '#db2777' }
+    { key: 'buddy', label: '附近搭子', color: '#2563eb', icon: 'buddy' },
+    { key: 'free', label: '免费球场', color: '#16a34a', icon: 'free' },
+    { key: 'training', label: '运动场馆', color: '#db2777', icon: 'training' }
   ]
 }

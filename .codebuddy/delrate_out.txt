@@ -1,0 +1,18 @@
+﻿[鏆栧満鎼瓙] 鏆傚瓨闃熷垪鍐欏叆 001 ok= true 鍥炶= true records= 360 chunks= 2
+node : [鏆栧満鎼瓙] 鍒犻櫎瑙﹀彂浜戝紑鍙戣姹傞鐜囬檺鍒讹紝鍐峰嵈 62s 鍚庨噸璇曟湰鎵癸紙绗?1 娆★級 96
+所在位置 行:672 字符: 119
++ ... ation "F:\0元约\.codebuddy"; node test_delete_ratelimit.js 2>&1 | Out-F ...
++                                ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ([鏆栧満鎼瓙] 鍒犻櫎瑙﹀彂...曟湰鎵癸紙绗?1 娆★級 96 
+   :String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+[鏆栧満鎼瓙] 鍒犻櫎瑙﹀彂浜戝紑鍙戣姹傞鐜囬檺鍒讹紝鍐峰嵈 62s 鍚庨噸璇曟湰鎵癸紙绗?2 娆★級 96
+[鏆栧満鎼瓙] 鍒犻櫎瀹屾垚 娓呭崟鏉ユ簮=ids id鏁?360 鍒犻櫎=360 澶辫触=0 宄板€煎苟鍙?16 闄愭祦鍐峰嵈=2 鍓╀綑寰呭垹=0 鏈湴娓呴櫎=360
+[鏆栧満鎼瓙] 鏆傚瓨闃熷垪鍐欏叆 001 ok= true 鍥炶= true records= 360 chunks= 2
+[鏆栧満鎼瓙] 鍒犻櫎瀹屾垚 娓呭崟鏉ユ簮=ids id鏁?360 鍒犻櫎=111 澶辫触=1 宄板€煎苟鍙?16 闄愭祦鍐峰嵈=0 鍓╀綑寰呭垹=249 鏈湴娓呴櫎=360
+[鏆栧満鎼瓙] 妫€娴嬪埌涓婃鍒犻櫎娈嬬暀娓呭崟锛岃嚜鍔ㄧ画鍒?001 249 涓?id
+[鏆栧満鎼瓙] 鍒犻櫎瀹屾垚 娓呭崟鏉ユ簮=ids id鏁?249 鍒犻櫎=249 澶辫触=0 宄板€煎苟鍙?16 闄愭祦鍐峰嵈=0 鍓╀綑寰呭垹=0 鏈湴娓呴櫎=0
+FAIL 鍒犻櫎闄愭祦鍐峰嵈閲嶈瘯 {"ok":true,"removed":360,"remaining":0,"hits":2,"left":0,"getCalls":1,"peak":16}
+FAIL 澶辫触鏂偣缁垹 {"firstOk":false,"remaining":249,"kept":true,"restCount":249,"hasFailId":true,"secondOk":true,"secondRemoved":249,"getCalls":1}
+RESULT FAIL

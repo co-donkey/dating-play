@@ -1,0 +1,22 @@
+﻿[鏆栧満鎼瓙] 鏆傚瓨闃熷垪鍐欏叆 1 ok= true 鍥炶= true records= 360 chunks= 2
+[鏆栧満鎼瓙] uploadStaged 寮€濮?{"ready":true,"hintCodes":[],"pendingKeys":["warm_buddy_pending_1"],"staged":[],"chunkKeys":["warm_buddy_chunk_1_0","warm_buddy_chunk_1_1"]}
+node : [鏆栧満鎼瓙] 瑙﹀彂浜戝紑鍙戣姹傞鐜囬檺鍒讹紝鍐峰嵈 62s 鍚庨噸璇曟湰鎵癸紙绗?1 娆★級 鍖椾含 96
+所在位置 行:672 字符: 271
++ ... Set-Location "F:\0元约\.codebuddy"; node test_ratelimit.js 2>&1 | Out-F ...
++                                       ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ([鏆栧満鎼瓙] 瑙﹀彂浜戝紑...紙绗?1 娆★級 鍖椾含 96 
+   :String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+[鏆栧満鎼瓙] 瑙﹀彂浜戝紑鍙戣姹傞鐜囬檺鍒讹紝鍐峰嵈 62s 鍚庨噸璇曟湰鎵癸紙绗?2 娆★級 鍖椾含 96
+[鏆栧満鎼瓙] 鏆傚瓨闃熷垪鍐欏叆 1 ok= true 鍥炶= true records= 360 chunks= 2
+[鏆栧満鎼瓙] uploadStaged 寮€濮?{"ready":true,"hintCodes":[],"pendingKeys":["warm_buddy_pending_1"],"staged":[],"chunkKeys":["warm_buddy_chunk_1_0","warm_buddy_chunk_1_1"]}
+[鏆栧満鎼瓙] uploadStaged 寮€濮?{"ready":true,"hintCodes":[],"pendingKeys":[],"staged":[],"chunkKeys":[]}
+[鏆栧満鎼瓙] getStagedList: storage 涓病鏈変换浣?warm_buddy_pending_ 寮€澶寸殑 key
+[鏆栧満鎼瓙] 鏆傚瓨闃熷垪鍐欏叆 1 ok= true 鍥炶= true records= 360 chunks= 2
+[鏆栧満鎼瓙] uploadStaged 寮€濮?{"ready":true,"hintCodes":[],"pendingKeys":["warm_buddy_pending_1","warm_buddy_pending_001"],"staged":[],"chunkKeys":["warm_buddy_chunk_1_0","warm_buddy_chunk_1_1"]}
+[鏆栧満鎼瓙] getStagedList: key 瀛樺湪浣嗚鍙?缁撴瀯寮傚父 warm_buddy_pending_001 object
+PASS 闄愭祦鍐峰嵈閲嶈瘯 {"ok":true,"uploaded":360,"failed":0,"hits":2,"unique":360,"total":360}
+FAIL 澶辫触鎵规柇鐐圭画浼?{"before":{"okFalse":false,"queueKept":false},"after":{"ok":true,"uploaded":0,"failed":0},"failIdPushed":false}
+FAIL 姹℃煋闃熷垪骞傜瓑鑷剤 {"ok":true,"uploaded":360,"failed":0}
+RESULT FAIL

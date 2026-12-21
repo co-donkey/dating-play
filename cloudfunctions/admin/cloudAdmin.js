@@ -385,6 +385,61 @@ async function putStorageText(envId, key, text) {
   return await storageRequest(envId, 'PUT', key, text)
 }
 
+/** 设置云存储单个对象的 ACL（如 public-read）：COS PUT Object ?acl */
+async function setObjectAcl(envId, key, acl) {
+  const { secretId, secretKey, token } = getCredential()
+  const info = await getEnvInfo(envId)
+  const storages = Array.isArray(info.Storages) ? info.Storages : []
+  const st = storages[0]
+  if (!st || !st.Bucket || !st.Region) throw new Error('环境信息中缺少云存储 Bucket/Region')
+  const bucket = st.Bucket
+  const region = process.env.TCB_COS_REGION || st.Region
+  const host = bucket + '.cos.' + region + '.myqcloud.com'
+  // 签名用原始（未编码）路径：COS 服务端校验签名时按未编码路径重算 StringToSign，
+  // 中文等非 ASCII 文件名若用 UrlEncode 后的路径签名会报 403 SignatureDoesNotMatch
+  const signPath = '/' + String(key || '').replace(/^\/+/, '')
+  // 实际请求传输用 UrlEncode 后的路径
+  const sendPath = signPath.split('/').map(encodeURIComponent).join('/')
+  const query = { acl: '' }
+  const headers = { host, 'x-cos-acl': acl || 'public-read' }
+  if (token) headers['x-cos-security-token'] = token
+  const authorization = cosAuthorization({
+    method: 'PUT',
+    path: signPath,
+    query,
+    headers,
+    secretId,
+    secretKey
+  })
+  const reqHeaders = Object.assign({
+    Authorization: authorization,
+    'x-cos-acl': acl || 'public-read'
+  }, token ? { 'x-cos-security-token': token } : {})
+  return new Promise((resolve, reject) => {
+    const req = https.request({
+      hostname: host,
+      path: sendPath + '?acl',
+      method: 'PUT',
+      headers: reqHeaders,
+      timeout: 8000
+    }, (res) => {
+      let raw = ''
+      res.setEncoding('utf8')
+      res.on('data', (c) => { raw += c })
+      res.on('end', () => {
+        if (res.statusCode >= 300) {
+          reject(new Error('COS 设置 ACL 失败 HTTP ' + res.statusCode + '：' + raw.slice(0, 200)))
+          return
+        }
+        resolve(true)
+      })
+    })
+    req.on('timeout', () => { req.destroy(new Error('COS 请求超时')) })
+    req.on('error', reject)
+    req.end()
+  })
+}
+
 /** 设置数据库集合安全规则：aclTag 取 READONLY / PRIVATE / ADMINWRITE / ADMINONLY / CUSTOM（配合 rule） */
 async function modifySafeRule(envId, collectionName, aclTag, rule) {
   if (!envId) throw new Error('缺少云开发环境 ID')
@@ -412,5 +467,6 @@ module.exports = {
   listStorageFiles,
   getStorageText,
   putStorageText,
+  setObjectAcl,
   modifySafeRule
 }

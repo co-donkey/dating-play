@@ -1,0 +1,24 @@
+﻿[鏆栧満鎼瓙] 鏆傚瓨闃熷垪鍐欏叆 001 ok= true 鍥炶= true records= 360 chunks= 2
+[鏆栧満鎼瓙] uploadStaged 寮€濮?{"ready":true,"hintCodes":[],"pendingKeys":["warm_buddy_pending_001"],"staged":[],"chunkKeys":["warm_buddy_chunk_001_0","warm_buddy_chunk_001_1"]}
+node : [鏆栧満鎼瓙] 瑙﹀彂浜戝紑鍙戣姹傞鐜囬檺鍒讹紝鍐峰嵈 62s 鍚庨噸璇曟湰鎵癸紙绗?1 娆★級 鍖椾含 96
+所在位置 行:672 字符: 35
++ Set-Location "F:\0元约\.codebuddy"; node test_ratelimit.js 2>&1 | Out-F ...
++                                   ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ([鏆栧満鎼瓙] 瑙﹀彂浜戝紑...紙绗?1 娆★級 鍖椾含 96 
+   :String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+[鏆栧満鎼瓙] 瑙﹀彂浜戝紑鍙戣姹傞鐜囬檺鍒讹紝鍐峰嵈 62s 鍚庨噸璇曟湰鎵癸紙绗?2 娆★級 鍖椾含 96
+[鏆栧満鎼瓙] 鏆傚瓨闃熷垪鍐欏叆 001 ok= true 鍥炶= true records= 360 chunks= 2
+[鏆栧満鎼瓙] uploadStaged 寮€濮?{"ready":true,"hintCodes":[],"pendingKeys":["warm_buddy_pending_001"],"staged":[],"chunkKeys":["warm_buddy_chunk_001_0","warm_buddy_chunk_001_1"]}
+[鏆栧満鎼瓙] 涓婁紶澶辫触: 鍖椾含 cloud:fail -502005 database collection not exists warm-001
+-20261222-9-33
+[鏆栧満鎼瓙] 鏈壒鏈夊け璐ワ紝娓告爣鍋滃湪 104 锛岄槦鍒椾繚鐣欏緟缁紶 鍖椾含
+[鏆栧満鎼瓙] uploadStaged 寮€濮?{"ready":true,"hintCodes":[],"pendingKeys":["warm_buddy_pending_001"],"staged":[],"chunkKeys":["warm_buddy_chunk_001_0","warm_buddy_chunk_001_1"]}
+[鏆栧満鎼瓙] 鏆傚瓨闃熷垪鍐欏叆 001 ok= true 鍥炶= true records= 360 chunks= 2
+[鏆栧満鎼瓙] uploadStaged 寮€濮?{"ready":true,"hintCodes":[],"pendingKeys":["warm_buddy_pending_001"],"staged":[],"chunkKeys":["warm_buddy_chunk_001_0","warm_buddy_chunk_001_1"]}
+[鏆栧満鎼瓙] 妫€娴嬪埌涓婁紶鏈畬鎴愪絾娓告爣宸插埌鏈熬鐨勬畫鐣欓槦鍒楋紝骞傜瓑鍏ㄩ噺琛ヤ紶 001
+PASS 闄愭祦鍐峰嵈閲嶈瘯 {"ok":true,"uploaded":360,"failed":0,"hits":2,"unique":360,"total":360}
+PASS 澶辫触鎵规柇鐐圭画浼?{"before":{"okFalse":true,"queueKept":true,"retryFrom":104,"uploaded":104},"after":{"ok":true,"uploaded":256,"failed":0},"failIdPushed":true}
+PASS 姹℃煋闃熷垪骞傜瓑鑷剤 {"ok":true,"uploaded":360,"failed":0,"repair":true}
+RESULT PASS

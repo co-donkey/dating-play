@@ -1,0 +1,22 @@
+﻿=== generateAndStage ===
+[鏆栧満鎼瓙] 鏆傚瓨闃熷垪鍐欏叆 1 ok= true 鍥炶= true records= 3396 chunks= 17
+node : [鏆栧満鎼瓙] table_buddy 瀹屾暣鍐欏叆澶辫触锛堝崟 key 瓒?1MB 鎴栭厤棰濇弧锛?setStorageSync:fail 
+exceed storage max size 1MB (2080834) 鏉℃暟= 3396
+所在位置 行:672 字符: 35
++ Set-Location "F:\0元约\.codebuddy"; node test_warmbuddy.js 2>&1 | Out-F ...
++                                   ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ([鏆栧満鎼瓙] table_...0834) 鏉℃暟= 3396 
+   :String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+ok= true records= 3396 writeOk= true verifyOk= true chunks= 17 localOk= true
+meta keys= [ 'warm_buddy_pending_1' ] chunk keys= 17 total storage KB= 3169
+largest single key bytes= 1048378
+getStagedList= [{"city":"鍖椾含","code":"1","total":3396,"uploaded":0,"createdAt":1797780459679}]
+=== uploadStaged ===
+[鏆栧満鎼瓙] uploadStaged 寮€濮?{"ready":true,"hintCodes":["1"],"pendingKeys":["warm_buddy_pending_1"],"staged":[],"chunkKeys":["warm_buddy_chunk_1_0","warm_buddy_chunk_1_1","warm_buddy_chunk_1_2","warm_buddy_chunk_1_3","warm_buddy_chunk_1_4","warm_buddy_chunk_1_5","warm_buddy_chunk_1_6","warm_buddy_chunk_1_7","warm_buddy_chunk_1_8","warm_buddy_chunk_1_9","warm_buddy_chunk_1_10","warm_buddy_chunk_1_11","warm_buddy_chunk_1_12","warm_buddy_chunk_1_13","warm_buddy_chunk_1_14","warm_buddy_chunk_1_15","warm_buddy_chunk_1_16"]}
+up.ok= true uploaded= 3396 failed= 0 firstError=  staged= 1
+pushed calls= 3396
+after upload: meta= 0 chunks= 0
+=== RESULT: PASS (writeFailCount=8) ===
+[鏆栧満鎼瓙] table_buddy 鏈湴浠呯紦瀛?2051/3396 鏉℃殩鍦鸿褰曪紙storage 涓婇檺锛夛紝瀹屾暣鏁版嵁浠ヤ簯绔负鍑?

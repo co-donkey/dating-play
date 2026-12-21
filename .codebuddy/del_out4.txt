@@ -1,0 +1,9 @@
+﻿[鏆栧満鎼瓙] 鏆傚瓨闃熷垪鍐欏叆 001 ok= true 鍥炶= true records= 360 chunks= 2
+[鏆栧満鎼瓙] uploadStaged 寮€濮?{"ready":true,"hintCodes":["001"],"pendingKeys":["warm_buddy_pending_001"],"staged":[],"chunkKeys":["warm_buddy_chunk_001_0","warm_buddy_chunk_001_1"]}
+[鏆栧満鎼瓙] 鍒犻櫎瀹屾垚 娓呭崟鏉ユ簮=ids id鏁?360 鍒犻櫎=360 澶辫触=0 宄板€煎苟鍙?32 鏈湴娓呴櫎=360
+IDS_PATH {"ok":true,"mode":"ids","removed":360,"getCalls":0,"verifyGetCalls":1,"removeCalls":360,"maxConcurrentRemove":32,"leftCloud":0,"hasIds":true,"idsAfterUpload":true,"idsKeyCleared":true}
+[鏆栧満鎼瓙] 鏆傚瓨闃熷垪鍐欏叆 001 ok= true 鍥炶= true records= 360 chunks= 2
+[鏆栧満鎼瓙] uploadStaged 寮€濮?{"ready":true,"hintCodes":["001"],"pendingKeys":["warm_buddy_pending_001"],"staged":[],"chunkKeys":["warm_buddy_chunk_001_0","warm_buddy_chunk_001_1"]}
+[鏆栧満鎼瓙] 鍒犻櫎瀹屾垚 娓呭崟鏉ユ簮=cloud id鏁?360 鍒犻櫎=360 澶辫触=0 宄板€煎苟鍙?32 鏈湴娓呴櫎=0
+FALLBACK {"ok":true,"mode":"cloud","removed":360,"getCalls":24,"verifyGetCalls":1,"removeCalls":360,"maxConcurrentRemove":32,"leftCloud":0}
+=== RESULT: FAIL ===

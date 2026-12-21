@@ -1,5 +1,52 @@
 const poi = require('../../utils/poi.js')
 const cloudSync = require('../../utils/cloud.js')
+const { CITIES, CITY_NAMES } = require('../../data/venues')
+
+/** 运动卡片（与首页 SPORT_CARDS 一致，logo 为 emoji） */
+const SPORT_CARDS = [
+  { name: '乒乓球', logo: '🏓' },
+  { name: '羽毛球', logo: '🏸' },
+  { name: '网球', logo: '🎾' },
+  { name: '高尔夫球', logo: '⛳' },
+  { name: '桌球', logo: '🎱' },
+  { name: '游泳', logo: '🏊' },
+  { name: '撸铁', logo: '🏋️' },
+  { name: '养生', logo: '🧘' },
+  { name: 'K歌', logo: '🎤' },
+  { name: '酒吧', logo: '🍻' },
+  { name: '咖啡馆', logo: '☕' },
+  { name: '茶室', logo: '🍵' },
+  { name: '跳舞', label: '舞蹈', logo: '💃' },
+  { name: '骑行', logo: '🚴' },
+  { name: '郊游', logo: '🏕️' },
+  { name: '棋牌室', logo: '🎴' },
+  { name: '麻将馆', logo: '🀄' },
+  { name: '图书馆', logo: '📚' },
+  { name: '博物馆', logo: '🏛️' }
+]
+
+/** 运动 → POI 关键词 / 集合 / 标题（与首页 SPORT_POI_CONFIG 一致） */
+const SPORT_POI_CONFIG = {
+  乒乓球: { keyword: '乒乓球馆', collection: 'Tablse', label: '乒乓球馆' },
+  羽毛球: { keyword: '羽毛球', collection: 'badminton', label: '羽毛球馆' },
+  网球: { keyword: '网球', collection: 'tennis', label: '网球馆' },
+  高尔夫球: { keyword: '高尔夫', collection: 'golf', label: '高尔夫球场' },
+  桌球: { keyword: '台球', collection: 'billiards', label: '桌球馆' },
+  游泳: { keyword: '游泳', collection: 'swim', label: '游泳馆' },
+  撸铁: { keyword: '健身', collection: 'fit', label: '健身馆' },
+  养生: { keyword: '养生', collection: 'health', label: '养生馆' },
+  K歌: { keyword: 'KTV', collection: 'KTV', label: 'KTV' },
+  酒吧: { keyword: '酒吧', collection: 'bar', label: '酒吧' },
+  咖啡馆: { keyword: '咖啡馆', collection: 'cafe', label: '咖啡馆' },
+  茶室: { keyword: '茶室', collection: 'tea', label: '茶室' },
+  棋牌室: { keyword: '棋牌室', collection: 'puke', label: '棋牌室' },
+  麻将馆: { keyword: '麻将馆', collection: 'mahjong', label: '麻将馆' },
+  图书馆: { keyword: '图书馆', collection: 'library', label: '图书馆' },
+  博物馆: { keyword: '博物馆', collection: 'museum', label: '博物馆' },
+  骑行: { keyword: '骑行', collection: 'custom', label: '骑行' },
+  郊游: { keyword: '郊游', collection: 'custom', label: '郊游' },
+  跳舞: { keyword: '公园', collection: 'park', label: '舞蹈' }
+}
 
 /**
  * 通用关键词 POI 地图页（由原「撸铁 → 健身馆地图」推广而来）。
@@ -19,7 +66,13 @@ Page({
     selected: null,
     loading: true,
     syncing: false,
-    syncTip: ''
+    syncTip: '',
+    cityName: '',
+    sportLogo: '',
+    sportCards: SPORT_CARDS,
+    cityNames: CITY_NAMES,
+    showCityPicker: false,
+    showSportPicker: false
   },
 
   onLoad(options) {
@@ -33,7 +86,12 @@ Page({
       latitude: q.lat ? Number(decodeURIComponent(q.lat)) : 0,
       longitude: q.lng ? Number(decodeURIComponent(q.lng)) : 0
     }
-    this.setData({ city, keyword, collection, label, sport })
+    const card = SPORT_CARDS.find((c) => c.name === sport)
+    this.setData({
+      city, keyword, collection, label, sport,
+      cityName: city,
+      sportLogo: card ? (card.logo || '🏅') : '🏅'
+    })
     wx.setNavigationBarTitle({ title: label })
 
     // 第一步：先加载该关键词对应的云数据库内容并地图显示
@@ -49,7 +107,7 @@ Page({
 
   /** 从云数据库读取该关键词集合的有效 POI */
   _loadCloud() {
-    return cloudSync.listPois(this.data.collection)
+    return cloudSync.listPois(this.data.collection, this.data.city)
       .then((res) => {
         const list = (res && res.ok && Array.isArray(res.list)) ? res.list : []
         const patch = { list, markers: poi.toMarkers(list), loading: false }
@@ -98,7 +156,7 @@ Page({
       this.setData({ syncTip: '当前为只读模式：仅显示云端已同步的 POI 数据' })
       return
     }
-    cloudSync.checkPoiSync(this.data.collection, this._fetchLoc)
+    cloudSync.checkPoiSync(this.data.collection, this._fetchLoc, this.data.city)
       .then((res) => {
         if (!res || !res.ok) {
           this.setData({ syncTip: '云端校验失败，跳过本次联网同步' })
@@ -130,7 +188,7 @@ Page({
           this.setData({ syncing: false, syncTip: '暂未搜索到相关 POI' })
           return null
         }
-        return cloudSync.upsertPois(collection, list).then((res) => {
+        return cloudSync.upsertPois(collection, list, city).then((res) => {
           const tip = res && res.ok
             ? '云端更新：新增 ' + (res.created || 0) + '、更新 ' + (res.updated || 0) + '、跳过 ' + (res.skipped || 0)
             : '云端同步失败：' + ((res && res.msg) || '未知错误')
@@ -193,6 +251,72 @@ Page({
   closeDetail() {
     this.setData({ selected: null })
   },
+
+  /** 顶部：选择城市 */
+  onCityTap() {
+    this.setData({ showCityPicker: true })
+  },
+
+  onCityCancel() {
+    this.setData({ showCityPicker: false })
+  },
+
+  onCityPick(e) {
+    const name = String((e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.city) || '').trim()
+    if (!name) return
+    const cityObj = CITIES.find((c) => c.name === name)
+    this.setData({
+      showCityPicker: false,
+      city: name,
+      cityName: name,
+      selected: null,
+      loading: true,
+      syncTip: '',
+      center: cityObj
+        ? { latitude: cityObj.latitude, longitude: cityObj.longitude }
+        : this.data.center
+    })
+    // 同步到首页当前城市，保证返回后首页一致
+    try { wx.setStorageSync('start_city', name) } catch (err) { /* 忽略 */ }
+    this._loadCloud().then(() => this._locateThenCheck())
+  },
+
+  /** 顶部：选择项目（运动卡片） */
+  onSportTap() {
+    this.setData({ showSportPicker: true })
+  },
+
+  onSportCancel() {
+    this.setData({ showSportPicker: false })
+  },
+
+  onSportPick(e) {
+    const name = String((e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.name) || '').trim()
+    const cfg = SPORT_POI_CONFIG[name]
+    if (!cfg) return
+    const card = SPORT_CARDS.find((c) => c.name === name)
+    this.setData({
+      showSportPicker: false,
+      sport: name,
+      keyword: cfg.keyword,
+      collection: cfg.collection,
+      label: cfg.label,
+      sportLogo: card ? (card.logo || '🏅') : '🏅',
+      selected: null,
+      loading: true,
+      syncTip: ''
+    })
+    wx.setNavigationBarTitle({ title: cfg.label })
+    this._loadCloud().then(() => this._locateThenCheck())
+  },
+
+  /** 顶部：联系信息 → 回首页打开信息页 */
+  onInfoTap() {
+    try { wx.setStorageSync('gymmap_open_inbox', '1') } catch (err) { /* 忽略 */ }
+    wx.navigateBack()
+  },
+
+  onPickerStop() { /* 阻止冒泡 */ },
 
   onBack() {
     wx.navigateBack()

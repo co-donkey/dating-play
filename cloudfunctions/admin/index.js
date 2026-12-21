@@ -89,53 +89,6 @@ const CITY_TABLE_BASES = [
   'training_records',
   'custom'
 ]
-/** 暖场搭子：运动类别（小程序 SPORT_CARDS）→ poi<code> 表内 collection 基础名 */
-const SPORT_COLLECTION_MAP = {
-  乒乓球: 'Tablse',
-  free: 'freeTables',
-  羽毛球: 'badminton',
-  网球: 'tennis',
-  高尔夫球: 'golf',
-  桌球: 'billiards',
-  游泳: 'swim',
-  撸铁: 'fit',
-  养生: 'health',
-  K歌: 'KTV',
-  酒吧: 'bar',
-  咖啡馆: 'cafe',
-  茶室: 'tea',
-  棋牌室: 'puke',
-  麻将馆: 'mahjong',
-  图书馆: 'library',
-  博物馆: 'museum',
-  骑行: 'custom',
-  郊游: 'custom',
-  跳舞: 'park'
-}
-/** 暖场搭子：运动集合基础名 → 展示用运动名 */
-const BASE_SPORT_LABEL = {
-  Tablse: '乒乓球',
-  freeTables: '乒乓球',
-  badminton: '羽毛球',
-  tennis: '网球',
-  golf: '高尔夫球',
-  billiards: '桌球',
-  swim: '游泳',
-  fit: '撸铁',
-  health: '养生',
-  KTV: 'K歌',
-  bar: '酒吧',
-  cafe: '咖啡馆',
-  tea: '茶室',
-  puke: '棋牌室',
-  mahjong: '麻将馆',
-  library: '图书馆',
-  museum: '博物馆',
-  custom: '定制',
-  park: '跳舞',
-  training_records: '训练'
-}
-
 function pad2(n) {
   return n < 10 ? '0' + n : '' + n
 }
@@ -171,40 +124,6 @@ function diffDaysStr(from, to) {
   return Math.round((b - a) / 86400000)
 }
 
-/** 北京时间当天 19:00 的时间戳（暖场搭子默认约会时间） */
-function meetTsOfDate(dateStr) {
-  const t = parseDateStr(dateStr)
-  if (!isFinite(t)) return 0
-  return t + (19 - 8) * 3600 * 1000
-}
-
-function normalizeGenderText(v) {
-  const s = String(v == null ? '' : v).trim().toLowerCase()
-  if (!s) return ''
-  if (s === '男' || s === 'male' || s === 'm' || s === '1') return 'male'
-  if (s === '女' || s === 'female' || s === 'f' || s === '2') return 'female'
-  return ''
-}
-
-function pickHotField(row, keys) {
-  for (let i = 0; i < keys.length; i++) {
-    const v = row && row[keys[i]]
-    if (v != null && String(v).trim() !== '') return String(v).trim()
-  }
-  return ''
-}
-
-/** 解析 hot json：支持数组或 { list/data/records/items/hot: [...] } 包装 */
-function extractHotList(parsed) {
-  if (Array.isArray(parsed)) return parsed
-  if (parsed && typeof parsed === 'object') {
-    const wrapperKeys = ['list', 'data', 'records', 'items', 'hot']
-    for (let i = 0; i < wrapperKeys.length; i++) {
-      if (Array.isArray(parsed[wrapperKeys[i]])) return parsed[wrapperKeys[i]]
-    }
-  }
-  return null
-}
 /** 每日统计日志：云端文件名 / admin_config 配置文档 id */
 const DATING_LOG_NAME = 'dating.log'
 const DATING_LOG_DOC = 'dating_log'
@@ -697,6 +616,44 @@ async function writeCitySyncFlag(city, changes) {
       })
     } catch (e2) {
       /* 标志写入失败不影响本次业务操作 */
+    }
+  }
+}
+
+/** 清空城市 POI 数据后，更新 poi_meta 与独立 POI 同步标志，让客户端重新拉取并清掉本地 POI 缓存 */
+async function markPoiCleared(cities, now) {
+  const list = (Array.isArray(cities) ? cities : (cities ? [cities] : []))
+    .map((c) => String(c || '').trim())
+    .filter(Boolean)
+  if (!list.length) return
+  try {
+    await ensureCollection('poi_meta')
+  } catch (e) { /* 忽略 */ }
+  for (const city of list) {
+    const code = cityCode(city)
+    await Promise.all(POI_BASES.map((base) =>
+      db.collection('poi_meta').doc(base + code).set({
+        data: {
+          collection: 'poi' + code,
+          base,
+          city,
+          latitude: 0,
+          longitude: 0,
+          fetchedAt: now,
+          count: 0,
+          updatedAt: now
+        }
+      }).catch(() => null)))
+    try {
+      await db.collection(COL_SYNC_FLAGS).doc('poi').update({
+        data: { rev: _.inc(1), at: now, city, code }
+      })
+    } catch (e) {
+      try {
+        await db.collection(COL_SYNC_FLAGS).doc('poi').set({
+          data: { rev: 1, at: now, city, code }
+        })
+      } catch (e2) { /* 忽略 */ }
     }
   }
 }
@@ -1366,6 +1323,20 @@ async function listBackupFiles() {
   }
 }
 
+/** 列出 default/logo/ 目录下的所有图片 Key（供管理员同步默认轮播图清单） */
+async function listDefaultLogos() {
+  try {
+    const cloudAdmin = require('./cloudAdmin')
+    const files = await cloudAdmin.listStorageFiles(currentEnvId(), 'default/logo/')
+    const imgs = (Array.isArray(files) ? files : []).filter((f) =>
+      /\.(png|jpe?g|webp|gif|bmp)$/i.test(String(f || ''))
+    )
+    return { ok: true, files: imgs }
+  } catch (e) {
+    return { ok: false, files: [], msg: String((e && e.message) || e) }
+  }
+}
+
 /* ---------------- 数据备份（按所选分类导出 JSON 到云端存储） ---------------- */
 
 const DATA_BACKUP_SPORT_LABELS = {
@@ -1572,6 +1543,11 @@ async function handle(event) {
   // backup/ 目录文件列表：供小程序检索 city.json（所有用户首次启动都需要读取）
   if (action === 'listBackupFiles') {
     return await listBackupFiles()
+  }
+
+  // default/logo/ 目录图片列表：管理员同步默认轮播图清单时调用
+  if (action === 'listDefaultLogos') {
+    return await listDefaultLogos()
   }
 
   // 连通性 / 运行环境诊断（不依赖数据库）
@@ -1800,444 +1776,6 @@ async function handle(event) {
         logoFileIDs: resultEntry.logoFileIDs || []
       }
     }
-    case 'assignHotBuddy': {
-      // 超级管理员「暖场搭子」：分阶段执行，避免单个云函数 3 秒超时。
-      //   init    —— 读模板 / 旧文件、计算四天窗口，创建计划（sync_flags 中 warmplan_* 文档）
-      //   confirm —— 用户确认重跑（不重复读云存储）
-      //   pool    —— 每次只读取一个运动集合的一批场馆（默认 400 条），客户端循环到 done
-      //   build   —— 由已读场馆池生成搭子记录草稿，存回计划文档
-      //   write   —— 每次只写一批搭子记录（默认 60 条），客户端循环到 done
-      //   finish  —— 写云存储结果文件、刷新同步标志、清理计划
-      //   cancel  —— 清理计划
-      if (!auth.super) return { ok: false, msg: '仅超级管理员可操作' }
-      const city = normalizeCity(event.city)
-      if (!isKnownCity(city)) return { ok: false, msg: '城市无效：' + String(event.city || '') }
-      const stage = String(event.stage || 'init')
-      const token = String(event.token || '').trim()
-      const code = cityCode(city)
-      const planId = 'warmplan_' + token
-      const POOL_PAGE = 400
-      const WRITE_PAGE = 60
-      const cloudAdmin = require('./cloudAdmin')
-
-      const loadPlan = async () => {
-        if (!token) return null
-        try {
-          const res = await db.collection(COL_SYNC_FLAGS).doc(planId).get()
-          const p = (res && res.data) || null
-          if (!p || p.token !== token || p.city !== city) return null
-          return p
-        } catch (e) {
-          return null
-        }
-      }
-      const savePlan = async (patch) => {
-        await db.collection(COL_SYNC_FLAGS).doc(planId).update({ data: patch })
-      }
-      const removePlan = async () => {
-        try { await db.collection(COL_SYNC_FLAGS).doc(planId).remove() } catch (e) { /* 已删除 */ }
-      }
-      const planResult = (p, extra) => Object.assign({
-        ok: true,
-        stage,
-        token,
-        city,
-        bases: (p.baseList || []).length,
-        days: p.dayDates || [],
-        startDate: p.startDate || '',
-        endDate: (p.dayDates || [])[3] || '',
-        file: p.fileName || ''
-      }, extra || {})
-
-      const cleanExpired = async () => {
-        try {
-          const res = await db.collection(COL_SYNC_FLAGS)
-            .where({ planCity: city, createdAt: _.lt(Date.now() - 3600 * 1000) })
-            .field({ _id: true })
-            .limit(20)
-            .get()
-          const docs = (res && res.data) || []
-          if (docs.length) {
-            await mapLimit(docs, 5, async (d) => {
-              try { await db.collection(COL_SYNC_FLAGS).doc(d._id).remove() } catch (e) { /* 忽略 */ }
-            })
-          }
-        } catch (e) { /* 忽略清理失败 */ }
-      }
-
-      if (stage === 'init') {
-        await cleanExpired()
-        const sports = (Array.isArray(event.sports) ? event.sports : [])
-          .map((s) => String(s || '').trim())
-          .filter(Boolean)
-        if (!sports.length) return { ok: false, msg: '请选择运动类别' }
-        const baseList = []
-        sports.forEach((s) => {
-          const key = s.toLowerCase() === 'k歌' ? 'K歌' : s
-          const base = SPORT_COLLECTION_MAP[key] || SPORT_COLLECTION_MAP[s] || ''
-          if (base && baseList.indexOf(base) < 0) baseList.push(base)
-        })
-        if (!baseList.length) return { ok: false, msg: '所选运动类别无对应场馆集合' }
-        const fileName = 'backup/hot-' + city + '.json'
-        const envId = currentEnvId()
-        const [tplRead, oldRead] = await Promise.all([
-          cloudAdmin.getStorageText(envId, 'backup/hot.json').then((t) => ({ ok: true, text: t })).catch((e) => ({ ok: false, err: e })),
-          cloudAdmin.getStorageText(envId, fileName).then((t) => ({ ok: true, text: t })).catch(() => ({ ok: false, text: '' }))
-        ])
-        if (!tplRead.ok) {
-          return { ok: false, msg: '读取云存储 backup/hot.json 失败：' + String((tplRead.err && (tplRead.err.message || tplRead.err.errMsg)) || tplRead.err || '') }
-        }
-        let parsed = null
-        try {
-          parsed = JSON.parse(tplRead.text)
-        } catch (e) {
-          return { ok: false, msg: '云存储 backup/hot.json 不是有效的 JSON' }
-        }
-        const tplList = extractHotList(parsed)
-        if (!tplList) return { ok: false, msg: 'backup/hot.json 格式不支持（应为数据对象数组）' }
-        let oldParsed = null
-        if (oldRead.ok && oldRead.text) {
-          try { oldParsed = JSON.parse(oldRead.text) } catch (e) { oldParsed = null }
-        }
-        const oldList = oldParsed ? extractHotList(oldParsed) : null
-        let oldWin = null
-        if (oldList) {
-          for (let i = 0; i < oldList.length; i++) {
-            const o = oldList[i]
-            if (!o || typeof o !== 'object' || Array.isArray(o)) continue
-            if (!isFinite(parseDateStr(o.day11)) || !isFinite(parseDateStr(o.day41))) continue
-            const d1 = dateStrOf(parseDateStr(o.day11))
-            const d4 = dateStrOf(parseDateStr(o.day41))
-            if (d4 >= d1) { oldWin = { start: d1, end: d4 }; break }
-          }
-        }
-        const today = beijingTodayStr()
-        let within = false
-        let currentDay = 0
-        if (oldWin && today >= oldWin.start && today <= oldWin.end) {
-          within = true
-          currentDay = diffDaysStr(oldWin.start, today) + 1
-        }
-        let startDate = today
-        if (oldWin) {
-          const after = addDaysStr(oldWin.end, 1)
-          if (after && after > today) startDate = after
-        }
-        const dayDates = []
-        for (let d = 1; d <= 4; d++) dayDates.push(addDaysStr(startDate, d - 1))
-        const canRotate = !!(within && oldList && oldList.some((o) => o && typeof o === 'object' && (o.id11 || o.id21 || o.id31 || o.id41)))
-        const rotateOffset = canRotate ? (currentDay - 1) : 0
-        const t = Date.now().toString(36) + Math.random().toString(36).slice(2, 6)
-        const newToken = code + '_' + t
-        const planIdNew = 'warmplan_' + newToken
-        const plan = {
-          token: newToken,
-          planCity: city,
-          city,
-          code,
-          sports,
-          baseList,
-          fileName,
-          envId,
-          parsed,
-          oldList: oldList || [],
-          within,
-          currentDay,
-          startDate,
-          dayDates,
-          canRotate,
-          rotateOffset,
-          venueMap: {},
-          poolBaseIdx: 0,
-          poolSkip: 0,
-          records: [],
-          writeSkip: 0,
-          outListCount: 0,
-          createdAt: Date.now()
-        }
-        await db.collection(COL_SYNC_FLAGS).doc(planIdNew).set({ data: plan })
-        return {
-          ok: true,
-          stage: 'init',
-          token: newToken,
-          city,
-          needConfirm: !!(within && !event.confirm),
-          existing: within,
-          currentDay,
-          sports,
-          bases: baseList.length,
-          file: fileName,
-          startDate,
-          endDate: dayDates[3],
-          days: dayDates,
-          msg: '计划已创建，共 ' + baseList.length + ' 个运动集合待分批读取'
-        }
-      }
-
-      const plan = await loadPlan()
-      if (!plan) return { ok: false, msg: '暖场搭子计划不存在或已过期，请重新初始化' }
-
-      if (stage === 'confirm') {
-        return planResult(plan, {
-          needConfirm: false,
-          msg: '已确认，今天是第' + (Number(plan.currentDay) || 1) + '天'
-        })
-      }
-
-      if (stage === 'pool') {
-        const baseList = plan.baseList || []
-        const base = baseList[Number(plan.poolBaseIdx) || 0]
-        if (!base) {
-          return planResult(plan, {
-            done: true,
-            read: 0,
-            pool: Object.keys(plan.venueMap || {}).length,
-            msg: '场馆池读取完成'
-          })
-        }
-        const venueMap = plan.venueMap || {}
-        const collection = 'poi' + code
-        let rows = []
-        let errMsg = ''
-        try {
-          const res = await db.collection(collection)
-            .where({ collection: base, isHistory: _.neq(true) })
-            .field({ id: true, name: true, address: true, latitude: true, longitude: true })
-            .skip(Number(plan.poolSkip) || 0)
-            .limit(POOL_PAGE)
-            .get()
-          rows = (res && res.data) || []
-        } catch (e) {
-          errMsg = String((e && (e.message || e.errMsg)) || e || '')
-        }
-        rows.forEach((r) => {
-          const id = String((r && r.id) || '').trim()
-          if (!id) return
-          const key = base + '_' + id
-          if (!venueMap[key]) {
-            venueMap[key] = {
-              key,
-              rawId: id,
-              base,
-              name: String((r && r.name) || '').trim(),
-              address: String((r && r.address) || '').trim(),
-              latitude: Number(r && r.latitude) || 0,
-              longitude: Number(r && r.longitude) || 0
-            }
-          }
-        })
-        let nextIdx = Number(plan.poolBaseIdx) || 0
-        let nextSkip = (Number(plan.poolSkip) || 0) + rows.length
-        let baseDone = false
-        if (errMsg) {
-          if (!/not exist|notexist|不存在|collection/i.test(errMsg)) {
-            return { ok: false, msg: '读取场馆池失败：' + errMsg }
-          }
-          baseDone = true
-        } else if (rows.length < POOL_PAGE) {
-          baseDone = true
-        }
-        if (baseDone) { nextIdx++; nextSkip = 0 }
-        const done = nextIdx >= baseList.length
-        await savePlan({ venueMap, poolBaseIdx: nextIdx, poolSkip: nextSkip })
-        return planResult(plan, {
-          done,
-          base,
-          read: rows.length,
-          skipped: !!errMsg,
-          pool: Object.keys(venueMap).length,
-          basesDone: nextIdx,
-          basesTotal: baseList.length,
-          msg: done
-            ? ('场馆池读取完成，共 ' + Object.keys(venueMap).length + ' 个场馆')
-            : ('已读取 ' + base + ' ' + rows.length + ' 条，继续下一批')
-        })
-      }
-
-      if (stage === 'build') {
-        const venueMap = plan.venueMap || {}
-        const venueIds = Object.keys(venueMap)
-        if (!venueIds.length) {
-          await removePlan()
-          return { ok: false, msg: '所选运动类别在「' + city + '」暂无场馆 id，请先同步 POI 数据' }
-        }
-        const pool = venueIds.slice()
-        const shuffle = () => {
-          for (let i = pool.length - 1; i > 0; i--) {
-            const j = Math.floor(Math.random() * (i + 1))
-            const tmp = pool[i]
-            pool[i] = pool[j]
-            pool[j] = tmp
-          }
-        }
-        const dayDates = plan.dayDates || []
-        const canRotate = !!plan.canRotate
-        const oldList = plan.oldList || []
-        const rotateOffset = Number(plan.rotateOffset) || 0
-        const tplList = extractHotList(plan.parsed) || []
-        const outList = []
-        let updated = 0
-        tplList.forEach((tpl, idx) => {
-          if (!tpl || typeof tpl !== 'object' || Array.isArray(tpl)) return
-          const obj = tpl
-          const oldObj = canRotate && oldList[idx] && typeof oldList[idx] === 'object' ? oldList[idx] : null
-          for (let d = 1; d <= 4; d++) {
-            const oldDay = canRotate ? (((rotateOffset + d - 1) % 4) + 1) : 0
-            for (let s = 1; s <= 3; s++) {
-              const key = 'id' + d + s
-              if (canRotate && oldObj && oldObj['id' + oldDay + s]) obj[key] = oldObj['id' + oldDay + s]
-              obj['day' + d + s] = dayDates[d - 1]
-            }
-          }
-          let pos = 0
-          let shuffled = false
-          for (let d = 1; d <= 4; d++) {
-            for (let s = 1; s <= 3; s++) {
-              const key = 'id' + d + s
-              if (obj[key]) continue
-              if (!shuffled) { shuffle(); pos = 0; shuffled = true }
-              if (pos >= pool.length) { shuffle(); pos = 0 }
-              obj[key] = pool[pos++]
-            }
-          }
-          outList.push(obj)
-          updated++
-        })
-        const now = Date.now()
-        const startDate = plan.startDate || dayDates[0] || beijingTodayStr()
-        const records = []
-        outList.forEach((obj, idx) => {
-          const tplName = pickHotField(obj, ['昵称', 'nickname', 'nick', 'name']) || '搭子'
-          const tplGender = normalizeGenderText(pickHotField(obj, ['性别', 'gender', 'sex']))
-          const tplIntro = pickHotField(obj, ['简介', 'intro', 'subtitle', 'desc'])
-          const tplAvatar = pickHotField(obj, ['头像', 'avatar'])
-          for (let d = 1; d <= 4; d++) {
-            const dateStr = dayDates[d - 1]
-            const meetTs = meetTsOfDate(dateStr)
-            for (let s = 1; s <= 3; s++) {
-              const prefixed = String(obj['id' + d + s] || '')
-              const venue = venueMap[prefixed] || null
-              if (!venue) continue
-              const docId = 'warm-' + code + '-' + startDate.replace(/-/g, '') + '-' + (idx + 1) + '-' + d + s
-              records.push({
-                id: docId,
-                category: 'buddy',
-                price: '',
-                gender: tplGender,
-                avatar: tplAvatar,
-                voice: '',
-                voiceDuration: 0,
-                video: '',
-                videoThumb: '',
-                name: tplName,
-                subtitle: tplIntro,
-                desc: '',
-                sport: BASE_SPORT_LABEL[venue.base] || '',
-                locId: venue.rawId,
-                venueKey: prefixed,
-                address: venue.address || venue.name || '',
-                latitude: venue.latitude,
-                longitude: venue.longitude,
-                city,
-                images: [],
-                createdAt: now,
-                updatedAt: now,
-                meetAt: dateStr + ' 19:00',
-                meetTs,
-                expireAt: meetTs + 2 * 3600 * 1000,
-                fromHot: true,
-                hotSource: 'warm',
-                warmDay: d,
-                warmSlot: s,
-                isHistory: false
-              })
-            }
-          }
-        })
-        await savePlan({ parsed: plan.parsed, records, writeSkip: 0, outListCount: updated })
-        return planResult(plan, {
-          records: records.length,
-          msg: '已生成 ' + records.length + ' 条搭子草稿，待分批写入'
-        })
-      }
-
-      if (stage === 'write') {
-        const records = plan.records || []
-        const skip = Number(plan.writeSkip) || 0
-        if (skip >= records.length) {
-          return planResult(plan, {
-            done: true, written: skip, total: records.length, msg: '写入完成'
-          })
-        }
-        const batch = records.slice(skip, skip + WRITE_PAGE)
-        const buddyCol = 'buddy_records' + code
-        if (skip === 0) {
-          const colState = await ensureCollection(buddyCol)
-          if (String(colState).indexOf('failed') === 0) {
-            return { ok: false, msg: '创建搭子表 ' + buddyCol + ' 失败：' + colState }
-          }
-        }
-        let failed = 0
-        let firstErr = ''
-        await mapLimit(batch, 20, async (rec) => {
-          try {
-            await db.collection(buddyCol).doc(rec.id).set({ data: rec })
-          } catch (e) {
-            failed++
-            if (!firstErr) firstErr = String((e && (e.message || e.errMsg)) || e)
-          }
-        })
-        if (failed > 0) {
-          return { ok: false, msg: '写入搭子记录失败 ' + failed + ' 条：' + firstErr }
-        }
-        const written = skip + batch.length
-        await savePlan({ writeSkip: written })
-        return planResult(plan, {
-          done: written >= records.length,
-          written,
-          total: records.length,
-          msg: '已写入 ' + written + '/' + records.length
-        })
-      }
-
-      if (stage === 'finish') {
-        const fileName = plan.fileName || ('backup/hot-' + city + '.json')
-        try {
-          await cloudAdmin.putStorageText(plan.envId || currentEnvId(), fileName, JSON.stringify(plan.parsed))
-        } catch (e) {
-          return { ok: false, msg: '写入云存储 ' + fileName + ' 失败：' + String((e && (e.message || e.errMsg)) || e) }
-        }
-        try { await touchSyncFlags(null, [city]) } catch (e) { /* 忽略同步标志失败 */ }
-        const result = {
-          ok: true,
-          stage: 'finish',
-          token,
-          updated: Number(plan.outListCount) || 0,
-          pool: Object.keys(plan.venueMap || {}).length,
-          records: (plan.records || []).length,
-          keys: ['id11', 'id12', 'id13', 'id21', 'id22', 'id23', 'id31', 'id32', 'id33', 'id41', 'id42', 'id43'],
-          city,
-          sports: plan.sports || [],
-          collections: plan.baseList || [],
-          file: fileName,
-          days: plan.dayDates || [],
-          startDate: plan.startDate || '',
-          endDate: (plan.dayDates || [])[3] || '',
-          rotated: !!plan.canRotate,
-          currentDay: plan.within ? (Number(plan.currentDay) || 0) : 0,
-          msg: '已生成 ' + fileName + '（' + (plan.startDate || '') + ' ~ ' + ((plan.dayDates || [])[3] || '') + '），写入搭子记录 ' + (plan.records || []).length + ' 条'
-        }
-        await removePlan()
-        return result
-      }
-
-      if (stage === 'cancel') {
-        await removePlan()
-        return { ok: true, stage: 'cancel', token, city, msg: '已取消暖场搭子生成' }
-      }
-
-      return { ok: false, msg: '未知阶段：' + stage }
-    }
     case 'setCollectionAcl': {
       // 超级管理员：批量设置数据库集合权限（云函数环境自动注入临时密钥调用 ModifySafeRule）
       //   plan: true —— 列出所有集合并按用途分类（敏感集合自动排除）
@@ -2283,6 +1821,35 @@ async function handle(event) {
         }
       })
       return { ok: true, processed, failed, total: items.length }
+    }
+    case 'setStorageAcl': {
+      // 超级管理员：批量把云存储某目录下所有文件的 ACL 设为 public-read（所有用户可读）
+      //   prefix: 目录前缀，如 default/logo/ 或 backup/（不填则拒绝，避免误改整个桶）
+      if (!auth.super) return { ok: false, msg: '仅超级管理员可操作' }
+      const cloudAdmin = require('./cloudAdmin')
+      const envId = currentEnvId()
+      const prefix = String(event.prefix || '').trim().replace(/^\/+/, '')
+      if (!prefix) return { ok: false, msg: '请填写目录（如 default/logo/）' }
+      let keys = []
+      try {
+        keys = await cloudAdmin.listStorageFiles(envId, prefix)
+      } catch (e) {
+        return { ok: false, msg: '列目录失败：' + String((e && (e.message || e.code)) || e) }
+      }
+      if (!Array.isArray(keys) || !keys.length) {
+        return { ok: false, msg: '目录下未找到文件（' + prefix + '）' }
+      }
+      let processed = 0
+      const failed = []
+      await mapLimit(keys, 5, async (k) => {
+        try {
+          await cloudAdmin.setObjectAcl(envId, k, 'public-read')
+          processed++
+        } catch (e) {
+          failed.push({ name: k, msg: String((e && (e.message || e.errMsg || e.code)) || e) })
+        }
+      })
+      return { ok: true, processed, failed, total: keys.length }
     }
     case 'resetCityPoiData': {
       // 超级管理员重置所选城市的场馆数据：
@@ -2495,6 +2062,7 @@ async function handle(event) {
           if (touchedCities.length) {
             try {
               await touchSyncFlags(null, touchedCities)
+              await markPoiCleared(touchedCities, Date.now())
             } catch (e) {
               /* 标志写入失败不影响结果 */
             }
@@ -2659,8 +2227,19 @@ async function handle(event) {
           }
         }))
         const bad = checked.filter((x) => !x.empty)
+        const ok = bad.length === 0
+        if (ok) {
+          // 全部校验通过后再补抬一次城市同步标志：确保客户端在清空结束后一定收到 full 通知
+          const flagCities = codes.map((c) => cityNameOfCode(c)).filter(Boolean)
+          try {
+            await touchSyncFlags(null, flagCities)
+            await markPoiCleared(flagCities, Date.now())
+          } catch (e) {
+            /* 标志写入失败不影响清空结果 */
+          }
+        }
         return {
-          ok: bad.length === 0,
+          ok,
           codes,
           tables: checked,
           msg: bad.length
@@ -2761,6 +2340,7 @@ async function handle(event) {
         const resetCities = codes.map((c) => cityNameOfCode(c)).filter(Boolean)
         try {
           await touchSyncFlags(null, resetCities)
+          await markPoiCleared(resetCities, Date.now())
         } catch (e) {
           /* 标志写入失败不影响结果 */
         }
@@ -3312,7 +2892,7 @@ async function handle(event) {
   }
 }
 
-/** 统一入口：任何未捕获异常都转成结构化失败结果，避免客户端只看到“云函数调用失败” */
+/** 统一入口：任何未捕获异常都转成结构化失败结果，避免客户端只看到"云函数调用失败" */
 exports.main = async (event) => {
   try {
     return await handle(event)

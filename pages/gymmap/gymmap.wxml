@@ -11,9 +11,69 @@
   ></map>
 
   <view class="gym-topbar">
-    <view class="gym-back" bindtap="onBack">‹ 返回</view>
-    <view class="gym-title">{{label}} · {{list.length}} 家</view>
-    <view class="gym-refresh" bindtap="onRefresh">刷新</view>
+    <view class="gym-entry" bindtap="onCityTap">
+      <view class="gym-entry-main">
+        <image class="gym-entry-icon" src="/assets/map/map_city.png" mode="aspectFit" />
+        <text class="gym-entry-label">选择城市</text>
+      </view>
+      <text class="gym-entry-current">{{cityName || '北京'}}</text>
+    </view>
+    <view class="gym-entry gym-entry-center" bindtap="onSportTap">
+      <view class="gym-entry-main">
+        <image class="gym-entry-icon" src="/assets/map/map_sport.png" mode="aspectFit" />
+        <text class="gym-entry-label">选择项目</text>
+      </view>
+      <text class="gym-entry-current">{{sportLogo}} {{label}}</text>
+    </view>
+    <view class="gym-entry gym-entry-right" bindtap="onInfoTap">
+      <view class="gym-entry-main">
+        <image class="gym-entry-icon" src="/assets/map/map_info.png" mode="aspectFit" />
+        <text class="gym-entry-label">联系信息</text>
+      </view>
+    </view>
+  </view>
+
+  <!-- 城市选择弹层 -->
+  <view class="gym-picker-mask" wx:if="{{showCityPicker}}" bindtap="onCityCancel">
+    <view class="gym-picker" catchtap="onPickerStop">
+      <view class="gym-picker-head">
+        <text class="gym-picker-title">选择城市</text>
+        <text class="gym-picker-close" bindtap="onCityCancel">关闭</text>
+      </view>
+      <scroll-view class="gym-picker-city" scroll-y>
+        <view
+          class="gym-picker-city-item {{cityName === item ? 'active' : ''}}"
+          wx:for="{{cityNames}}"
+          wx:key="*this"
+          data-city="{{item}}"
+          bindtap="onCityPick"
+        >{{item}}</view>
+      </scroll-view>
+    </view>
+  </view>
+
+  <!-- 运动项目选择弹层 -->
+  <view class="gym-picker-mask" wx:if="{{showSportPicker}}" bindtap="onSportCancel">
+    <view class="gym-picker" catchtap="onPickerStop">
+      <view class="gym-picker-head">
+        <text class="gym-picker-title">选择项目</text>
+        <text class="gym-picker-close" bindtap="onSportCancel">关闭</text>
+      </view>
+      <scroll-view class="gym-picker-sport" scroll-y>
+        <view class="gym-picker-sport-grid">
+          <view
+            class="gym-picker-sport-item {{sport === item.name ? 'active' : ''}}"
+            wx:for="{{sportCards}}"
+            wx:key="name"
+            data-name="{{item.name}}"
+            catchtap="onSportPick"
+          >
+            <text class="gym-picker-sport-icon">{{item.logo}}</text>
+            <text class="gym-picker-sport-name">{{item.label || item.name}}</text>
+          </view>
+        </view>
+      </scroll-view>
+    </view>
   </view>
 
   <view wx:if="{{loading}}" class="gym-tip">正在读取{{city}}{{label}}云端数据…</view>

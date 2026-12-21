@@ -1,0 +1,12 @@
+﻿CLOUD_PATH {"ok":true,"mode":"cloud","removed":205,"getCalls":0,"removeCalls":0,"cloudFnCalls":1}
+node : [鏆栧満鎼瓙] 浜戝嚱鏁版壒閲忓垹闄や笉鍙敤锛屽洖閫€瀹㈡埛绔苟鍙戝垹闄わ細 浜戝嚱鏁拌皟鐢ㄥけ璐ワ細FunctionName param
+eter could not be found
+所在位置 行:672 字符: 35
++ Set-Location "F:\0元约\.codebuddy"; node test_delete.js 2>&1 | Out-File ...
++                                   ~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ([鏆栧満鎼瓙] 浜戝嚱鏁版壒...ld not be found 
+   :String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+FALLBACK {"ok":true,"mode":"client","removed":205,"getCalls":16,"removeCalls":205,"maxConcurrentRemove":16,"leftRows":0,"before":205}
+=== RESULT: FAIL ===

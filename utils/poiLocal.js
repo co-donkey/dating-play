@@ -292,6 +292,11 @@ async function listPois(base, city, opts) {
   const cachedList = Array.isArray(cached) ? cached : []
   const localMeta = readStorage(metaKey(name, base), null)
 
+  // 本地 reset 后云端尚未追平：这段时间直接用本地缓存，避免把旧云端数据重新合并回来
+  if (!options.force && cachedList.length && localMeta && localMeta.pendingReset) {
+    return { ok: true, list: cachedList, cached: true, pendingReset: true }
+  }
+
   // ① 优先本地缓存：检测到同步标识变化才同步云端，且只做增量
   if (!options.force && cachedList.length) {
     const cloudMeta = await readCloudMeta(base, name)
@@ -342,8 +347,23 @@ async function listPois(base, city, opts) {
     else rows = null
   }
   if (!rows || !rows.length) {
-    // 直读失败 / 为空：本地有缓存先返回缓存，避免列表空白；无缓存时返回错误由下次重试
-    if (cachedList.length) return { ok: true, list: cachedList, cached: true, msg: directErr }
+    // 云端 meta 明确 count=0（如超管清空数据表）：清掉本地缓存，返回空列表
+    if (cachedList.length) {
+      const clearedMeta = await readCloudMeta(base, name)
+      if (!directErr && clearedMeta && Number(clearedMeta.count) === 0) {
+        writeStorage(rowsKey(name, base), [])
+        writeStorage(metaKey(name, base), {
+          stamp: Number(clearedMeta.updatedAt || clearedMeta.fetchedAt || 0),
+          maxUpdatedAt: Number(clearedMeta.updatedAt || 0),
+          count: 0,
+          cloudCount: 0,
+          at: Date.now()
+        })
+        return { ok: true, list: [], cached: false, cleared: true }
+      }
+      // 直读失败 / 未知原因空：本地有缓存先返回缓存，避免列表空白
+      return { ok: true, list: cachedList, cached: true, msg: directErr }
+    }
     if (directErr) return { ok: false, msg: '读取云端 POI 失败：' + directErr, list: [] }
     return { ok: true, list: [], cached: false }
   }
@@ -413,17 +433,73 @@ async function bumpSyncRev(code, city) {
 
 const uploading = {}
 
-/** 后台分批上传一个待上传队列 */
+/** 异步清空云端 poi<code> 中指定集合的数据（直读直删，不调用云函数）
+ * 分页读取改为每轮 4 路并发（原本逐页串行 await），删除仍按 WRITE_BATCH 分批 */
+const CLEAR_READ_CONCURRENCY = 4
+const CLEAR_READ_PAGE = 100
+async function clearPoiCollection(collection, base) {
+  const where = { collection: base }
+  const ids = []
+  let skip = 0
+  for (;;) {
+    const skips = []
+    for (let i = 0; i < CLEAR_READ_CONCURRENCY; i++) skips.push(skip + i * CLEAR_READ_PAGE)
+    let got = []
+    try {
+      got = await Promise.all(skips.map((s) =>
+        db().collection(collection).where(where).skip(s).limit(CLEAR_READ_PAGE)
+          .field({ _id: true }).get().catch(() => null)))
+    } catch (e) {
+      if (isCollectionNotExist(errText(e))) return 0
+      break
+    }
+    let short = false
+    let anyOk = false
+    got.forEach((res) => {
+      if (!res) return
+      anyOk = true
+      const rows = (res && res.data) || []
+      rows.forEach((r) => { if (r && r._id) ids.push(String(r._id)) })
+      if (rows.length < CLEAR_READ_PAGE) short = true
+    })
+    if (!anyOk || short) break
+    skip += CLEAR_READ_CONCURRENCY * CLEAR_READ_PAGE
+    await new Promise((r) => setTimeout(r, 0))
+  }
+  for (let i = 0; i < ids.length; i += WRITE_BATCH) {
+    await Promise.all(ids.slice(i, i + WRITE_BATCH).map((id) =>
+      db().collection(collection).doc(id).remove().catch(() => null)))
+    await new Promise((r) => setTimeout(r, 0))
+  }
+  return ids.length
+}
+
+/** 后台分批上传一个待上传队列（reset 队列先清空云端旧数据，再写入新数据） */
 async function flushPending(code, base) {
   const key = pendingKey(code, base)
   if (uploading[key]) return uploading[key]
   const task = (async () => {
     const pending = readStorage(key, null)
-    if (!pending || !Array.isArray(pending.records) || !pending.records.length) return
+    if (!pending) return
+    const records = Array.isArray(pending.records) ? pending.records : []
+    const removeIds = Array.isArray(pending.removeIds) ? pending.removeIds : []
+    if (!records.length && !pending.clear && !removeIds.length) return
     const collection = 'poi' + code
-    let cursor = Math.min(Number(pending.uploaded) || 0, pending.records.length)
-    while (cursor < pending.records.length) {
-      const batch = pending.records.slice(cursor, cursor + WRITE_BATCH)
+    if (pending.clear && !pending.clearDone) {
+      await clearPoiCollection(collection, base)
+      pending.clearDone = true
+      writeStorage(key, pending)
+    }
+    if (removeIds.length && !pending.removeDone) {
+      await Promise.all(removeIds.map((id) =>
+        db().collection(collection).doc(String(base) + '_' + String(id)).remove().catch(() => null)))
+      pending.removeDone = true
+      writeStorage(key, pending)
+      await new Promise((r) => setTimeout(r, 0))
+    }
+    let cursor = Math.min(Number(pending.uploaded) || 0, records.length)
+    while (cursor < records.length) {
+      const batch = records.slice(cursor, cursor + WRITE_BATCH)
       const results = await Promise.all(batch.map(async (poi) => {
         const docId = String(base) + '_' + String(poi.id)
         try {
@@ -441,19 +517,18 @@ async function flushPending(code, base) {
       writeStorage(key, pending)
       await new Promise((r) => setTimeout(r, 0))
     }
-    if (cursor >= pending.records.length) {
-      // 写更新时间地点戳（与云函数一致）
-      const first = pending.records[0] || {}
+    if (cursor >= records.length) {
+      const first = records[0] || {}
       const cityName = pending.city || '北京'
       const now = Date.now()
-      const metaData = {
+      const metaData = pending.meta || {
         collection,
         base,
         city: cityName,
         latitude: Number(first.fetchLat) || 0,
         longitude: Number(first.fetchLng) || 0,
         fetchedAt: now,
-        count: pending.records.length,
+        count: records.length,
         updatedAt: now
       }
       try {
@@ -542,6 +617,129 @@ async function upsertPois(base, records, city) {
   return result
 }
 
+/** venues.json 数据没有 id：按名称 / 地址 / 坐标生成稳定 id（与 utils/poi.js 规则一致） */
+function seedPoiId(row) {
+  const raw = [
+    String((row && row.name) || '').trim(),
+    String((row && row.address) || '').trim(),
+    row && row.latitude,
+    row && row.longitude
+  ].join('|')
+  let h = 0
+  for (let i = 0; i < raw.length; i++) {
+    h = ((h << 5) - h + raw.charCodeAt(i)) | 0
+  }
+  return 'poi-' + Math.abs(h).toString(36) + '-' + String(raw.length)
+}
+
+/**
+ * 本地重置：用给定数据整表替换本地缓存（不是合并），并暂存待上传队列异步清空 + 写入云端。
+ * 界面立即读本地缓存，后续由 flushPending 直读直写云数据库，不调用云函数。
+ */
+async function resetPoi(base, records, city) {
+  const list = Array.isArray(records) ? records : []
+  const name = String(city || '').trim() || '北京'
+  const code = cityCode(name)
+  const now = Date.now()
+  const map = {}
+  let failed = 0
+  list.forEach((row) => {
+    const withId = row && row.id ? row : Object.assign({}, row, { id: seedPoiId(row) })
+    const poi = normalizePoi(withId, now, base, name)
+    if (!poi) { failed++; return }
+    map[String(poi.id)] = Object.assign({}, poi, { createdAt: now })
+  })
+  const rows = Object.keys(map).map((id) => map[id])
+  // 整表替换：旧数据不合并进缓存
+  writeStorage(rowsKey(name, base), rows)
+  const first = rows[0] || {}
+  const meta = {
+    collection: poiTable(base, name),
+    base,
+    city: name,
+    latitude: Number(first.fetchLat) || 0,
+    longitude: Number(first.fetchLng) || 0,
+    fetchedAt: now,
+    count: rows.length,
+    updatedAt: now
+  }
+  // 标记 pendingReset：云端追平前 listPois 直接返回本地缓存
+  writeStorage(metaKey(name, base), {
+    stamp: now,
+    maxUpdatedAt: now,
+    count: rows.length,
+    cloudCount: rows.length,
+    at: Date.now(),
+    pendingReset: true
+  })
+  writeStorage(pendingKey(code, base), {
+    code,
+    base,
+    city: name,
+    records: rows,
+    uploaded: 0,
+    clear: true,
+    clearDone: false,
+    meta
+  })
+  setTimeout(() => { flushPending(code, base) }, 200)
+  return { ok: true, created: rows.length, failed, msg: '本地已更新，后台更新云端中' }
+}
+
+/**
+ * 删除指定 POI：本地缓存立即移除，云端通过待上传队列异步删除（不调用云函数）。
+ * 若同集合已有待上传写入任务，合并删除任务，避免丢失尚未上传的记录。
+ */
+async function removePois(base, ids, city) {
+  const list = (Array.isArray(ids) ? ids : (ids ? [ids] : []))
+    .map((id) => String(id || '').trim())
+    .filter(Boolean)
+  if (!list.length) return { ok: true, removed: 0 }
+  const name = String(city || '').trim() || '北京'
+  const code = cityCode(name)
+  const key = pendingKey(code, base)
+  const rows = readStorage(rowsKey(name, base), [])
+  const kept = (Array.isArray(rows) ? rows : []).filter((row) => list.indexOf(String(row && row.id)) < 0)
+  const removed = (Array.isArray(rows) ? rows.length : 0) - kept.length
+  writeStorage(rowsKey(name, base), kept)
+  const first = kept[0] || {}
+  const meta = {
+    collection: poiTable(base, name),
+    base,
+    city: name,
+    latitude: Number(first.fetchLat) || 0,
+    longitude: Number(first.fetchLng) || 0,
+    fetchedAt: Date.now(),
+    count: kept.length,
+    updatedAt: Date.now()
+  }
+  writeStorage(metaKey(name, base), {
+    stamp: meta.updatedAt,
+    maxUpdatedAt: meta.updatedAt,
+    count: kept.length,
+    cloudCount: kept.length,
+    at: Date.now(),
+    pendingReset: true
+  })
+  const old = readStorage(key, null)
+  const existingIds = (old && Array.isArray(old.removeIds)) ? old.removeIds : []
+  const removeIds = list.concat(existingIds.filter((id) => list.indexOf(id) < 0))
+  writeStorage(key, {
+    code,
+    base,
+    city: name,
+    records: (old && Array.isArray(old.records)) ? old.records : [],
+    uploaded: (old && Number(old.uploaded)) || 0,
+    clear: false,
+    clearDone: false,
+    removeIds,
+    removeDone: false,
+    meta
+  })
+  setTimeout(() => { flushPending(code, base) }, 200)
+  return { ok: true, removed, msg: '本地已移除，后台更新云端中' }
+}
+
 /** 待上传队列概览（调试 / 页面提示用） */
 function pendingList() {
   const out = []
@@ -561,6 +759,8 @@ module.exports = {
   listPois,
   checkPoiSync,
   upsertPois,
+  resetPoi,
+  removePois,
   pendingList,
   flushPending,
   rowsKey,

@@ -1,0 +1,4 @@
+﻿[鏆栧満鎼瓙] 鏆傚瓨闃熷垪鍐欏叆 1 ok= true 鍥炶= true records= 360 chunks= 2
+[鏆栧満鎼瓙] uploadStaged 寮€濮?{"ready":true,"hintCodes":["1"],"pendingKeys":["warm_buddy_pending_1"],"staged":[],"chunkKeys":["warm_buddy_chunk_1_0","warm_buddy_chunk_1_1"]}
+{"total":360,"ok":true,"uploaded":360,"failed":0,"pushed":360,"maxInFlight":8,"progressCalls":4,"elapsedMs":1519,"serialEstimateMs":7200,"speedup":"4.7"}
+=== RESULT: PASS ===
