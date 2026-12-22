@@ -1199,6 +1199,135 @@ async function userLogout() {
   }
 }
 
+/* ---------------- 留言已读游标 ---------------- */
+
+/** 在线判定窗口：最近 5 分钟内有登录 / 活动视为在线 */
+const PRESENCE_WINDOW = 5 * 60 * 1000
+
+/** 由登录文档计算在线状态：{ online, lastActiveAt }；无文档返回 null */
+function presenceFromDoc(d) {
+  if (!d) return null
+  const sessions = Array.isArray(d.sessions) ? d.sessions : []
+  const last = sessions.length ? sessions[sessions.length - 1] : null
+  // 最后一次活动：会话已退出取 exitAt，未退出（在线或异常退出）取 loginAt
+  const lastActive = last
+    ? (Number(last.exitAt) || Number(last.loginAt) || 0)
+    : (Number(d.lastLoginAt) || Number(d.updatedAt) || Number(d.createdAt) || 0)
+  return {
+    online: !!lastActive && (Date.now() - lastActive) < PRESENCE_WINDOW,
+    lastActiveAt: lastActive || 0
+  }
+}
+
+/** 拉取对方的登录文档（ulog-<peer>），判定在线状态：{ online, lastActiveAt }；拉不到返回 null */
+async function pullPeerPresence(peer) {
+  if (!ready() || !peer) return null
+  try {
+    const res = await db().collection('user').doc(userSessionDocId(peer)).get()
+    return presenceFromDoc((res && res.data) || null)
+  } catch (e) {
+    return null
+  }
+}
+
+/**
+ * 批量拉取多个对方的登录文档，判定在线状态。
+ * 一次 where(_id in) 查询取回所有文档，返回 { '<peer>': { online, lastActiveAt } | null }。
+ */
+async function pullPeerPresences(peers) {
+  const list = (peers || []).map((p) => String(p || '').trim()).filter(Boolean)
+  const out = {}
+  if (!ready() || !list.length) return out
+  list.forEach((p) => { out[p] = null })
+  try {
+    const ids = list.map(userSessionDocId)
+    const res = await db().collection('user').where({ _id: cmd().in(ids) }).get()
+    const arr = (res && res.data) || []
+    const map = {}
+    arr.forEach((d) => { if (d && d._id) map[d._id] = d })
+    list.forEach((p) => { out[p] = presenceFromDoc(map[userSessionDocId(p)] || null) })
+  } catch (e) {
+    // 拉取失败：保持 null，页面按离线处理
+  }
+  return out
+}
+
+/**
+ * 已读游标：每条留言不再逐个维护 seen，改为按「会话」记一个最后读到的时间戳。
+ * 游标写进用户自己的登录文档（ulog-<昵称>）的 msgRead 字段：
+ *   msgRead: { '<encodeURIComponent(peer)>': <最后读到的 sentAt 时间戳>, ... }
+ * 用户是 ulog-<昵称> 文档的创建者，天然有写权限（留言集合「仅创建者可写」管不到这里），
+ * 因此已读状态可以真正落云端；游标只增不减，合并时取 max，天然幂等。
+ */
+
+/** 写一条已读游标到云端（读-合并-写）；失败返回 false（本地游标仍生效，跨端同步下次再试） */
+async function pushMsgReadCursor(nick, peer, at) {
+  if (!ready() || !nick || !peer || !at) return false
+  const docId = userSessionDocId(nick)
+  const key = encodeURIComponent(String(peer).trim())
+  try {
+    let msgRead = {}
+    try {
+      const res = await db().collection('user').doc(docId).get()
+      msgRead = (res && res.data && res.data.msgRead) || {}
+    } catch (e) {
+      if (isDocNotFound(e)) return false // 登录文档尚未建立：放弃本次云同步，本地游标仍生效
+      return false
+    }
+    msgRead[key] = Math.max(Number(at) || 0, Number(msgRead[key]) || 0)
+    await db().collection('user').doc(docId).update({ data: { msgRead, updatedAt: Date.now() } })
+    return true
+  } catch (e) {
+    return false
+  }
+}
+
+/** 拉取自己的已读游标（从登录文档 msgRead）；失败返回 null（调用方跳过） */
+async function pullMsgRead(nick) {
+  if (!ready() || !nick) return null
+  const docId = userSessionDocId(nick)
+  try {
+    const res = await db().collection('user').doc(docId).get()
+    const raw = (res && res.data && res.data.msgRead) || null
+    if (!raw) return {}
+    const out = {}
+    Object.keys(raw).forEach((k) => {
+      let name = k
+      try {
+        name = decodeURIComponent(k)
+      } catch (e) {
+        name = k
+      }
+      out[name] = Number(raw[k]) || 0
+    })
+    return out
+  } catch (e) {
+    return null
+  }
+}
+
+/** 标为未读：把云端已读游标重置为 0（下次拉取合并后本机也回到未读）；失败返回 false */
+async function resetMsgReadCursor(nick, peer) {
+  if (!ready() || !nick || !peer) return false
+  const docId = userSessionDocId(nick)
+  const key = encodeURIComponent(String(peer).trim())
+  try {
+    let msgRead = {}
+    try {
+      const res = await db().collection('user').doc(docId).get()
+      msgRead = (res && res.data && res.data.msgRead) || {}
+    } catch (e) {
+      if (isDocNotFound(e)) return false // 登录文档尚未建立：跳过，本地游标已重置
+      return false
+    }
+    msgRead[key] = 0
+    await db().collection('user').doc(docId).update({ data: { msgRead, updatedAt: Date.now() } })
+    return true
+  } catch (e) {
+    return false
+  }
+}
+
 /* ---------------- 留言 ---------------- */
 
 async function pushMsg(msg) {
@@ -1303,22 +1432,31 @@ function writeTableStorage(key, list) {
       return false
     }
   }
-  try {
-    wx.setStorageSync(key, list)
+  // 前置预估：体积安全直接完整写入，省掉「先写满 1MB 失败」这一次探测开销
+  if (tableMod.estimateStorageSize(list) <= tableMod.STORAGE_SAFE && write(list)) {
     _lastStorageError = ''
     return { ok: true, mode: 'full', kept: list.length, total: list.length }
-  } catch (e) {
-    _lastStorageError = '完整写入失败：' + ((e && (e.errMsg || e.message)) || e)
-    console.error('[cloud] ' + key + ' 写入失败（单 key 超 1MB 或配额满）',
-      (e && (e.errMsg || e.message)) || e, '条数=', list.length)
   }
+  // 超限：普通用户记录完整保留 + 暖场记录精简字段
   const others = list.filter((r) => !r || r.fromHot !== true)
   const hot = list.filter((r) => r && r.fromHot === true).map(slimHotRow)
   if (write(others.concat(hot))) {
+    _lastStorageError = hot.length ? '暖场记录已精简 ' + hot.length + ' 条' : ''
     console.warn('[cloud] ' + key + ' 精简暖场字段后写入成功，条数=', others.length + hot.length)
-    return { ok: true, mode: 'slim', kept: others.length + hot.length, total: list.length }
+    return { ok: true, mode: hot.length ? 'slim' : 'full', kept: others.length + hot.length, total: list.length }
   }
-  // 二分找最大可存条数；最后一次失败不会覆盖上一次成功写入的内容
+  // 精简后仍超限：按体积估算直接算出暖场最多保留条数（最近优先），替代二分试错
+  const othersSize = tableMod.estimateStorageSize(others)
+  const hotSize = tableMod.estimateStorageSize(hot)
+  const perHot = hot.length ? hotSize / hot.length : 0
+  const keep = perHot > 0 ? Math.max(0, Math.floor((tableMod.STORAGE_SAFE - othersSize) / perHot)) : 0
+  const keptHot = hot.slice(Math.max(0, hot.length - keep))
+  if (write(others.concat(keptHot))) {
+    _lastStorageError = '本地仅缓存 ' + (others.length + keptHot.length) + '/' + list.length + ' 条'
+    console.warn('[cloud] ' + key + ' 超限，本地仅缓存 ' + (others.length + keptHot.length) + '/' + list.length + ' 条（完整数据以云端为准）')
+    return { ok: true, mode: 'truncated', kept: others.length + keptHot.length, total: list.length }
+  }
+  // 估算不准等原因仍失败：回退二分（固定普通记录先截暖场，再不行才截普通记录）
   const maxFit = (base, pool) => {
     let lo = 0
     let hi = pool.length
@@ -1334,16 +1472,15 @@ function writeTableStorage(key, list) {
     }
     return kept
   }
-  let kept = maxFit(others, hot)
+  const kept = maxFit(others, hot)
   if (kept > 0 || write(others)) {
     _lastStorageError = '本地仅缓存 ' + (others.length + kept) + '/' + list.length + ' 条'
     console.warn('[cloud] ' + key + ' 仅缓存 ' + kept + '/' + hot.length +
       ' 条暖场记录（storage 上限），完整数据以云端为准')
     return { ok: true, mode: 'truncated', kept: others.length + kept, total: list.length }
   }
-  // 普通记录本身就超限（媒体字段很多）：连普通记录一起截断，仍优先保留最近的记录
-  const recent = others.slice().reverse()
-  const keptOthers = maxFit([], recent)
+  // 普通记录本身超限（媒体字段很多）：二分截断普通记录（最近优先）
+  const keptOthers = maxFit([], others.slice().reverse())
   if (keptOthers > 0) {
     _lastStorageError = '普通记录超限，仅缓存最近 ' + keptOthers + '/' + others.length + ' 条'
     console.warn('[cloud] ' + key + ' 普通记录超 1MB，仅缓存最近 ' + keptOthers + ' 条')
@@ -2797,6 +2934,148 @@ function clearCityBackupInfo(info) {
 }
 
 /** 登记默认轮播 logo 的 fileID 列表（存 sync_flags/backup.defaultLogoFileIDs，客户端直读，不调云函数） */
+/**
+ * 管理员 / 超级管理员：按城市保存广播计划（存 sync_flags 的 broadcast doc 的 byCity 字段）。
+ * plan = { items: [{id,text,images,video,videoThumb,voice,voiceDuration,mode}], durationDays, perDay, intervalMin, startAt }
+ * 媒体的本地临时路径会先上传云端换成 fileID，保证所有用户跨设备可见。
+ * 只写 byCity[city]，不同城市的广播互不覆盖。
+ */
+async function saveCityBroadcastPlan(city, plan) {
+  if (!ready()) return { ok: false, msg: '云开发未配置' }
+  const key = String(city || '').trim()
+  if (!key) return { ok: false, msg: '未选择发布城市' }
+  const src = plan || {}
+  const items = Array.isArray(src.items) ? src.items : []
+  const col = db().collection('sync_flags')
+  try {
+    // 逐条上传媒体（图片/视频/语音/封面）
+    const uploaded = []
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i] || {}
+      const row = await uploadRowMedia({
+        images: Array.isArray(it.images) ? it.images : [],
+        video: it.video || '',
+        videoThumb: it.videoThumb || '',
+        voice: it.voice || ''
+      })
+      uploaded.push({
+        id: String(it.id || ('bc' + i)),
+        text: String(it.text || ''),
+        images: row.images || [],
+        video: row.video || '',
+        videoThumb: row.videoThumb || '',
+        voice: row.voice || '',
+        voiceDuration: Number(it.voiceDuration) || 0,
+        mode: it.mode === 'message' ? 'message' : 'popup',
+        // 发布者标记：缺省按超级管理员发布处理，普通管理员不能增删改超管广播
+        owner: String(it.owner || 'super')
+      })
+    }
+    const one = {
+      items: uploaded,
+      durationDays: Number(src.durationDays) || 0,
+      perDay: Math.min(99, Math.max(0, Number(src.perDay) || 0)),
+      intervalMin: Math.min(1440, Math.max(0, Number(src.intervalMin) || 0)),
+      startAt: Number(src.startAt) || Date.now(),
+      updatedAt: Date.now()
+    }
+    const field = 'byCity.' + key
+    const data = { updatedAt: Date.now() }
+    data[field] = one
+    try {
+      await col.doc('broadcast').update({ data })
+    } catch (e) {
+      // 文档还不存在：创建后再写入该城市
+      if (!isDocNotFound(e)) throw e
+      const byCity = {}
+      byCity[key] = one
+      await col.doc('broadcast').set({ data: { byCity: byCity, updatedAt: Date.now() } })
+    }
+    return { ok: true, msg: '广播计划已保存', items: uploaded.length, city: key, plan: one }
+  } catch (e) {
+    return { ok: false, msg: (e && (e.errMsg || e.message)) || '保存广播计划失败' }
+  }
+}
+
+/**
+ * 超级管理员：保存「全局广播信息」（旧格式，broadcast 文档直接存 items）。
+ * 全局广播随每个城市的计划一起下发给用户端（globalItems），不写入 byCity，
+ * 因此不会被普通管理员按城市发布时覆盖或丢失。
+ * 只更新 items / updatedAt 两个字段，byCity 各城市计划保持原样。
+ */
+async function saveGlobalBroadcastPlan(items) {
+  if (!ready()) return { ok: false, msg: '云开发未配置' }
+  const src = Array.isArray(items) ? items : []
+  const col = db().collection('sync_flags')
+  try {
+    const uploaded = []
+    for (let i = 0; i < src.length; i++) {
+      const it = src[i] || {}
+      const row = await uploadRowMedia({
+        images: Array.isArray(it.images) ? it.images : [],
+        video: it.video || '',
+        videoThumb: it.videoThumb || '',
+        voice: it.voice || ''
+      })
+      uploaded.push({
+        id: String(it.id || ('bcg' + i)),
+        text: String(it.text || ''),
+        images: row.images || [],
+        video: row.video || '',
+        videoThumb: row.videoThumb || '',
+        voice: row.voice || '',
+        voiceDuration: Number(it.voiceDuration) || 0,
+        mode: it.mode === 'message' ? 'message' : 'popup',
+        owner: String(it.owner || 'super')
+      })
+    }
+    const data = { items: uploaded, updatedAt: Date.now() }
+    try {
+      await col.doc('broadcast').update({ data })
+    } catch (e) {
+      // 文档还不存在：新建（带上空的 byCity，不影响后续按城市发布）
+      if (!isDocNotFound(e)) throw e
+      await col.doc('broadcast').set({ data: Object.assign({ byCity: {} }, data) })
+    }
+    return { ok: true, msg: '全局广播信息已保存', items: uploaded.length }
+  } catch (e) {
+    return { ok: false, msg: (e && (e.errMsg || e.message)) || '保存全局广播信息失败' }
+  }
+}
+
+/** 兼容旧调用：从 plan.city 取城市后按城市保存 */
+async function saveBroadcastPlan(plan) {
+  return saveCityBroadcastPlan(String((plan && plan.city) || '').trim(), plan)
+}
+
+/**
+ * 拉取广播计划：
+ * - 传 city：只返回该城市的计划（供用户端播放 / 管理员编辑），无该城市计划返回空 items 标记
+ * - 不传 city：返回整个文档（含 byCity，仅供超级管理员查看所有城市广播）
+ * 旧格式（文档直接存 items 的「全局广播」）作为 globalItems 附带下发给城市：
+ * 用户端合并进播放队列（不进管理员编辑区、不参与城市保存），避免按城市发布后全局广播丢失。
+ */
+async function pullBroadcastPlan(city) {
+  if (!ready()) return null
+  try {
+    const res = await db().collection('sync_flags').doc('broadcast').get()
+    const doc = (res && res.data) || null
+    if (!doc) return null
+    const key = String(city || '').trim()
+    if (!key) return doc
+    const byCity = doc.byCity && typeof doc.byCity === 'object' ? doc.byCity : null
+    // 旧格式（文档直接存 items）的全局广播：单独作为 globalItems 附带返回，
+    // 供用户端合并播放；不混进 items，管理员编辑区 / 城市保存仍只认 items，权限边界不变。
+    // 普通管理员按城市发布后 byCity 非空，全局广播也不能因此丢失。
+    const globalItems = Array.isArray(doc.items) ? doc.items : []
+    // 该城市暂无计划时返回空 items 标记，方便客户端清掉本地旧缓存
+    if (byCity) return Object.assign({}, byCity[key] || { items: [], city: key }, { city: key, globalItems: globalItems })
+    return { items: [], city: key, globalItems: globalItems }
+  } catch (e) {
+    return null
+  }
+}
+
 function setDefaultLogos(fileIDs) {
   const list = Array.isArray(fileIDs)
     ? fileIDs.map((v) => String(v || '').trim()).filter(Boolean)
@@ -3486,6 +3765,11 @@ module.exports = {
   invalidateMsg,
   invalidateMsgsByBuddy,
   pushMsg,
+  pushMsgReadCursor,
+  pullMsgRead,
+  resetMsgReadCursor,
+  pullPeerPresence,
+  pullPeerPresences,
   markRecordInvalid,
   markMsgInvalid,
   adminLogin,
@@ -3516,6 +3800,10 @@ module.exports = {
   clearCityBackupInfo,
   setDefaultLogos,
   listDefaultLogoKeys,
+  saveBroadcastPlan,
+  saveCityBroadcastPlan,
+  saveGlobalBroadcastPlan,
+  pullBroadcastPlan,
   listPois,
   checkPoiSync,
   upsertPois,

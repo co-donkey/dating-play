@@ -1,6 +1,16 @@
 /**app.wxss**/
+/** 暖色调主题变量：奶油底 + 暖棕文字 + 陶土色强调，统一全站基调 */
 page {
-  background: #f2f5f7;
+  --warm-bg: #faf4ec;
+  --warm-bg-soft: #f6efe4;
+  --warm-surface: #fffdf9;
+  --warm-border: #e8dac6;
+  --warm-text: #3f2d24;
+  --warm-text-sub: #8d7463;
+  --warm-text-muted: #a9917f;
+  --warm-accent: #ea7c3c;
+  --warm-accent-deep: #d1552b;
+  background: var(--warm-bg);
   font-size: 28rpx;
-  color: #0f172a;
+  color: var(--warm-text);
 }

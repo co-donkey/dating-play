@@ -440,28 +440,10 @@ function hasVenueData(sports, city) {
   }
 }
 
-/** 暖场记录本地缓存保留字段（空值/冗余媒体字段可安全丢弃，展示层均有兜底） */
-const WARM_LOCAL_FIELDS = [
-  'id', 'category', 'price', 'gender', 'avatar', 'name', 'subtitle', 'sport',
-  'locId', 'venueKey', 'address', 'latitude', 'longitude', 'city',
-  'createdAt', 'updatedAt', 'meetAt', 'meetTs', 'expireAt',
-  'fromHot', 'hotSource', 'warmDay', 'warmSlot', 'cloudSynced', 'isHistory'
-]
-
-function slimWarmRow(row) {
-  const out = {}
-  WARM_LOCAL_FIELDS.forEach((k) => {
-    const v = row[k]
-    if (v !== '' && v !== null && v !== undefined) out[k] = v
-  })
-  return out
-}
-
 /**
  * 把生成的搭子记录合并写入本地 table_buddy storage，当前端立即能看到。
- * 注意：wx.setStorageSync 单 key 上限 1MB，3000+ 条暖场记录会写入失败（原来静默 return false）。
- * 这里分三级兜底：完整写入 → 精简字段写入 → 二分截断到能存下的最大条数，
- * 并明确打日志，完整数据始终以云端上传队列为准。
+ * 统一走 table.writeTableRowsDetailed 的分级写入（前置预估 + 主动精简/截断），
+ * 完整数据始终以云端上传队列为准。
  */
 function mergeToLocalBuddy(records) {
   let stored = []
@@ -474,45 +456,9 @@ function mergeToLocalBuddy(records) {
     if (index[row.id] >= 0) list[index[row.id]] = row
     else { index[row.id] = list.length; list.push(row) }
   })
-  try {
-    wx.setStorageSync('table_buddy', list)
-    table.invalidateCache()
-    return { ok: true, kept: list.length, total: list.length, mode: 'full' }
-  } catch (e) {
-    console.error('[暖场搭子] table_buddy 完整写入失败（单 key 超 1MB 或配额满）',
-      (e && (e.errMsg || e.message)) || e, '条数=', list.length)
-  }
-  // 精简字段后重试
-  const others = list.filter((r) => !r || r.fromHot !== true)
-  const warm = list.filter((r) => r && r.fromHot === true).map(slimWarmRow)
-  try {
-    wx.setStorageSync('table_buddy', others.concat(warm))
-    table.invalidateCache()
-    console.warn('[暖场搭子] table_buddy 精简字段后写入成功，条数=', others.length + warm.length)
-    return { ok: true, kept: others.length + warm.length, total: list.length, mode: 'slim' }
-  } catch (e) { /* 继续截断 */ }
-  // 二分找最大可存条数；最后一次失败不会覆盖上一次成功写入的内容
-  let lo = 0
-  let hi = warm.length
-  let kept = 0
-  while (lo < hi) {
-    const mid = Math.ceil((lo + hi) / 2)
-    try {
-      wx.setStorageSync('table_buddy', others.concat(warm.slice(0, mid)))
-      kept = mid
-      lo = mid
-    } catch (e) {
-      hi = mid - 1
-    }
-  }
-  if (kept > 0) {
-    table.invalidateCache()
-    console.warn('[暖场搭子] table_buddy 本地仅缓存 ' + kept + '/' + warm.length +
-      ' 条暖场记录（storage 上限），完整数据以云端为准')
-    return { ok: true, kept: others.length + kept, total: list.length, mode: 'truncated' }
-  }
-  console.error('[暖场搭子] table_buddy 写入彻底失败，本地缓存不可用；云端上传不受影响')
-  return { ok: false, kept: 0, total: list.length, mode: 'failed' }
+  const res = table.writeTableRowsDetailed('table_buddy', list)
+  table.invalidateCache()
+  return res
 }
 
 /**

@@ -186,6 +186,10 @@ function toVenue(row) {
     sport: row.sport || '',
     // 搭子：关联的球场 / 场馆 id（约定位置选了球场或场馆时记录）
     locId: row.locId || '',
+    // 搭子：发布地点（发布找搭子信息时的实际位置，含逆地理编码回填的地址文本），与约定地点区分
+    publishLocation: row.publishLocation || null,
+    // 定制关键词搭子：选择的约定位置（坐标 + 文本 + 关联场馆 id）
+    selectedLocation: row.selectedLocation || null,
     // 搭子：约定时间（显示文本 + 时间戳，用于排序）
     meetAt: row.meetAt || '',
     meetTs: Number(row.meetTs) || 0,
@@ -238,6 +242,115 @@ function allVenues() {
 /** 外部（云端同步合并等）直接写表 storage 后调用：清空 allVenues 缓存 */
 function invalidateCache() {
   cache = null
+}
+
+/**
+ * 表记录分级写入（与 utils/cloud.js 的 writeTableStorage 同策略）：
+ * 写入前按体积预估，超限就主动精简 / 截断，避免「先写满 1MB 失败」再兜底重试的开销。
+ * 云端拉回的搭子可达数千条，整包超过 wx.setStorageSync 单 key 1MB 上限；
+ * 直接 setStorageSync 会抛异常中断保存流程（邀请搭子点确定无反应的根因）。
+ * 普通用户记录优先级最高，只有 fromHot 暖场记录会被精简 / 先截断。
+ */
+const SLIM_HOT_FIELDS = [
+  'id', 'category', 'price', 'gender', 'avatar', 'name', 'subtitle', 'sport',
+  'locId', 'venueKey', 'address', 'latitude', 'longitude', 'city',
+  'createdAt', 'updatedAt', 'meetAt', 'meetTs', 'expireAt',
+  'fromHot', 'hotSource', 'warmDay', 'warmSlot', 'cloudSynced', 'isHistory'
+]
+
+/** 序列化体积安全阈值（微信 storage 单 key 1MB，预留序列化 / UTF-8 放大余量） */
+const STORAGE_SAFE = 900 * 1024
+
+function slimHotRow(row) {
+  const out = {}
+  SLIM_HOT_FIELDS.forEach((k) => {
+    const v = row[k]
+    if (v !== '' && v !== null && v !== undefined) out[k] = v
+  })
+  return out
+}
+
+/** 估算序列化体积（UTF-16 码元数，近似 storage 单 key 1MB 上限；序列化失败视为超限） */
+function estimateStorageSize(rows) {
+  try {
+    return JSON.stringify(rows).length
+  } catch (e) {
+    return Number.MAX_SAFE_INTEGER
+  }
+}
+
+/**
+ * 表记录分级写入（详细结果版）：返回 { ok, kept, total, mode }。
+ * 前置按体积预估，超限主动精简 / 截断，避免「先写满 1MB 失败」再兜底重试的开销。
+ * 供外部（如 warmBuddyLocal.mergeToLocalBuddy）复用，统一写入策略。
+ */
+function writeTableRowsDetailed(storageKey, list) {
+  const write = (rows) => {
+    try {
+      wx.setStorageSync(storageKey, rows)
+      return true
+    } catch (e) {
+      return false
+    }
+  }
+  // 前置预估：体积安全直接完整写入，省掉「先写满 1MB 失败」这一次探测开销
+  if (estimateStorageSize(list) <= STORAGE_SAFE && write(list)) {
+    return { ok: true, kept: list.length, total: list.length, mode: 'full' }
+  }
+
+  // 超限：普通用户记录完整保留 + 暖场记录精简字段
+  const others = list.filter((r) => !r || r.fromHot !== true)
+  const hot = list.filter((r) => r && r.fromHot === true).map(slimHotRow)
+  if (write(others.concat(hot))) {
+    console.warn('[table] ' + storageKey + ' 精简暖场字段后写入成功，条数=', others.length + hot.length)
+    return { ok: true, kept: others.length + hot.length, total: list.length, mode: 'slim' }
+  }
+
+  // 精简后仍超限：按体积估算直接算出暖场最多保留条数（最近优先），替代二分试错
+  const othersSize = estimateStorageSize(others)
+  const hotSize = estimateStorageSize(hot)
+  const perHot = hot.length ? hotSize / hot.length : 0
+  const keep = perHot > 0 ? Math.max(0, Math.floor((STORAGE_SAFE - othersSize) / perHot)) : 0
+  const keptHot = hot.slice(Math.max(0, hot.length - keep))
+  if (write(others.concat(keptHot))) {
+    console.warn('[table] ' + storageKey + ' 超限，本地仅缓存 ' + (others.length + keptHot.length) + '/' + list.length + ' 条（完整数据以云端为准）')
+    return { ok: true, kept: others.length + keptHot.length, total: list.length, mode: 'truncated' }
+  }
+
+  // 估算不准等原因仍失败：回退二分（固定普通记录先截暖场，再不行才截普通记录）
+  const maxFit = (base, pool) => {
+    let lo = 0
+    let hi = pool.length
+    let kept = 0
+    while (lo < hi) {
+      const mid = Math.ceil((lo + hi) / 2)
+      if (write(base.concat(pool.slice(0, mid)))) {
+        kept = mid
+        lo = mid
+      } else {
+        hi = mid - 1
+      }
+    }
+    return kept
+  }
+  const kept = maxFit(others, hot)
+  if (kept > 0 || write(others)) {
+    console.warn('[table] ' + storageKey + ' 仅缓存 ' + (others.length + kept) + '/' + list.length + ' 条（storage 上限），完整数据以云端为准')
+    return { ok: true, kept: others.length + kept, total: list.length, mode: 'truncated' }
+  }
+  // 普通记录本身超限（媒体字段很多）：二分截断普通记录（最近优先）
+  const keptOthers = maxFit([], others.slice().reverse())
+  if (keptOthers > 0) {
+    console.warn('[table] ' + storageKey + ' 普通记录超限，仅缓存最近 ' + keptOthers + '/' + others.length + ' 条')
+    return { ok: true, kept: keptOthers, total: list.length, mode: 'truncated-user' }
+  }
+  console.error('[table] ' + storageKey + ' 写入彻底失败，本地缓存不可用；云端数据不受影响')
+  return { ok: false, kept: 0, total: list.length, mode: 'failed' }
+}
+
+/** 表记录分级写入（布尔版）：内部调用 writeTableRowsDetailed */
+function writeTableRows(storageKey, list) {
+  return writeTableRowsDetailed(storageKey, list).ok
 }
 
 /** 追加一条记录到指定表格 */
@@ -302,7 +415,7 @@ function add(category, data) {
     expireAt: Number(data.expireAt) || 0
   }
   list.push(row)
-  wx.setStorageSync(t.storageKey, list)
+  writeTableRows(t.storageKey, list)
   cache = null
   return row
 }
@@ -320,11 +433,7 @@ function removeByName(category, name) {
   const key = String(name || '').trim()
   const kept = stored.filter((r) => !r || String(r.name || '').trim() !== key)
   if (kept.length === stored.length) return false
-  try {
-    wx.setStorageSync(t.storageKey, kept)
-  } catch (e) {
-    return false
-  }
+  if (!writeTableRows(t.storageKey, kept)) return false
   cache = null
   return true
 }
@@ -343,11 +452,7 @@ function removeById(category, id) {
   if (!key) return false
   const kept = stored.filter((r) => !r || String(r.id || '') !== key)
   if (kept.length === stored.length) return false
-  try {
-    wx.setStorageSync(t.storageKey, kept)
-  } catch (e) {
-    return false
-  }
+  if (!writeTableRows(t.storageKey, kept)) return false
   cache = null
   return true
 }
@@ -380,11 +485,7 @@ function purgeExpired(category, maxAge) {
     return valid
   })
   if (!removedRows.length) return []
-  try {
-    wx.setStorageSync(t.storageKey, kept)
-  } catch (e) {
-    return []
-  }
+  if (!writeTableRows(t.storageKey, kept)) return []
   cache = null
   return removedRows
 }
@@ -412,11 +513,7 @@ function updateByName(category, name, data) {
   if (idx < 0) return false
   // 更新后打上未同步标记：下次云端同步时把新内容推送到远端
   stored[idx] = Object.assign({}, stored[idx], data || {}, { updatedAt: Date.now(), cloudSynced: false })
-  try {
-    wx.setStorageSync(t.storageKey, stored)
-  } catch (e) {
-    return false
-  }
+  if (!writeTableRows(t.storageKey, stored)) return false
   cache = null
   return true
 }
@@ -437,11 +534,7 @@ function updatePosition(category, id, latitude, longitude) {
   stored[idx].longitude = Number(longitude)
   // 位置更新后重新推送云端
   stored[idx].cloudSynced = false
-  try {
-    wx.setStorageSync(t.storageKey, stored)
-  } catch (e) {
-    return false
-  }
+  if (!writeTableRows(t.storageKey, stored)) return false
   cache = null
   return true
 }
@@ -459,11 +552,7 @@ function updateById(category, id, data) {
   const idx = stored.findIndex((r) => r && r.id === id)
   if (idx < 0) return false
   stored[idx] = Object.assign({}, stored[idx], data || {}, { updatedAt: Date.now(), cloudSynced: false })
-  try {
-    wx.setStorageSync(t.storageKey, stored)
-  } catch (e) {
-    return false
-  }
+  if (!writeTableRows(t.storageKey, stored)) return false
   cache = null
   return true
 }
@@ -481,11 +570,7 @@ function markSynced(category, id) {
   const idx = stored.findIndex((r) => r && r.id === id)
   if (idx < 0) return false
   stored[idx].cloudSynced = true
-  try {
-    wx.setStorageSync(t.storageKey, stored)
-  } catch (e) {
-    return false
-  }
+  if (!writeTableRows(t.storageKey, stored)) return false
   cache = null
   return true
 }
@@ -631,5 +716,9 @@ module.exports = {
   updateById,
   markSynced,
   updateByName,
-  updatePosition
+  updatePosition,
+  estimateStorageSize,
+  STORAGE_SAFE,
+  writeTableRows,
+  writeTableRowsDetailed
 }

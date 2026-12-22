@@ -65,7 +65,7 @@
       </view>
     </view>
     <text class="nick-tip" wx:if="{{phoneTip}}">{{phoneTip}}</text>
-    <text class="card-tip">电话支持手机号、座机及 +86 前缀；微信可直接填写微信号</text>
+    <!-- <text class="card-tip">电话支持手机号、座机及 +86 前缀；微信可直接填写微信号</text> -->
   </view>
 
   <!-- 个人简介 -->
@@ -85,5 +85,5 @@
     <text class="remember-label">记住我</text>
   </label>
   <view class="btn primary" bindtap="save">{{isNew ? '完成注册' : '保存修改'}}</view>
-  <text class="foot-tip">注册后，「等搭子来」描述页将自动填入以上资料，可随时修改</text>
+  <!-- <text class="foot-tip">注册后，「等搭子来」描述页将自动填入以上资料，可随时修改</text> -->
 </view>
