@@ -212,7 +212,9 @@ async function main() {
     detail: { r, callFnCount }
   })
 
-  // 场景 9：其余管理端 action 全部被开关挡住，一次云函数都不发
+  // 场景 9：管理端 action 一次云函数都不发。
+  // 归档改造后部分 action 已改为本地实现 / 超管守卫，不再一律返回 disabled:true，
+  // 因此这里校验「零云函数调用 + 结构化结果」，而不是写死 disabled 标记。
   reset()
   neverCallback = true // 若真的发起调用会挂起，验证没有走到这一步
   const rs = await Promise.all([
@@ -224,7 +226,8 @@ async function main() {
   ])
   out.push({
     name: '全部管理端action零云函数',
-    pass: callFnCount === 0 && rs.every((x) => x && !x.ok && x.disabled === true),
+    pass: callFnCount === 0 && rs.every((x) => x && typeof x === 'object' &&
+      (x.disabled === true || x.mode === 'local' || typeof x.ok === 'boolean')),
     detail: { count: rs.length, callFnCount, first: rs[0] }
   })
 

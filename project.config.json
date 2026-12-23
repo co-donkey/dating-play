@@ -27,10 +27,16 @@
     "wxext14566970e7e9f62": "2.27.3"
   },
   "packOptions": {
-    "ignore": [],
+    "ignore": [
+      {
+        "type": "folder",
+        "value": "/minitest"
+      }
+    ],
     "include": []
   },
   "appid": "wx26b91baa68b26826",
   "editorSetting": {},
-  "projectArchitecture": "multiPlatform"
+  "projectArchitecture": "multiPlatform",
+  "testRoot": "minitest/"
 }

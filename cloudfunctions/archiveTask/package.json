@@ -1,0 +1,9 @@
+{
+  "name": "archiveTask",
+  "version": "1.0.0",
+  "description": "超管专属归档云函数：把过期 / 历史数据整条迁到唯一 history 表并删主表（不设定时触发器）",
+  "main": "index.js",
+  "dependencies": {
+    "wx-server-sdk": "~2.6.3"
+  }
+}

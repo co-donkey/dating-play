@@ -1933,6 +1933,9 @@ page {
   line-height: 28rpx;
   text-align: center;
   color: #fffdf9;
+  /* 未选中白底，白色 ✓ 不可见（空框）；选中时被 .bt-check.on 蓝色覆盖。
+     避免在「附近搭子」theme-buddy 浅蓝行背景上白 ✓ 透出，造成默认全选的视觉假象 */
+  background: #fffdf9;
   box-sizing: border-box;
 }
 
@@ -4294,6 +4297,14 @@ page {
   font-size: 26rpx;
   font-weight: 600;
   color: #dc2626;
+}
+
+/* 超管「过期归档」：待归档累计提醒文案 */
+.archive-pending-tip {
+  padding: 16rpx 0 4rpx;
+  font-size: 23rpx;
+  line-height: 1.5;
+  color: #b45309;
 }
 
 /* 用户管理：用户列表行（勾选框 + 昵称） */
@@ -11181,3 +11192,89 @@ page {
   box-shadow: 0 8rpx 20rpx rgba(224, 123, 57, 0.28);
 }
 
+
+/* 超级管理员：过期归档模块（「开发者工具」之后的第 6 个功能选项） */
+.super-tab-icon-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.super-tab-badge {
+  position: absolute;
+  top: -6rpx;
+  right: -18rpx;
+  min-width: 28rpx;
+  height: 28rpx;
+  padding: 0 6rpx;
+  box-sizing: border-box;
+  border-radius: 14rpx;
+  background: #e5484d;
+  color: #ffffff;
+  font-size: 19rpx;
+  font-weight: 700;
+  line-height: 28rpx;
+  text-align: center;
+}
+
+.super-reset-btn.disabled {
+  opacity: 0.6;
+}
+
+.archive-pending-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 20rpx 24rpx;
+  margin-bottom: 8rpx;
+  border-radius: 16rpx;
+  background: #fbf8f2;
+  border: 1rpx solid #f4ece0;
+}
+
+.archive-pending-label {
+  font-size: 26rpx;
+  font-weight: 600;
+  color: #3f2d24;
+}
+
+.archive-pending-value {
+  font-size: 28rpx;
+  font-weight: 700;
+  color: #b45309;
+}
+
+.archive-hint {
+  margin: 18rpx 0 6rpx;
+  font-size: 22rpx;
+}
+
+.archive-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10rpx;
+  margin-top: 18rpx;
+}
+
+.archive-stat-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 16rpx 4rpx;
+  border-radius: 14rpx;
+  background: #fffdf9;
+  border: 1rpx solid #f4ece0;
+}
+
+.archive-stat-label {
+  font-size: 21rpx;
+  color: #8d7463;
+}
+
+.archive-stat-value {
+  margin-top: 8rpx;
+  font-size: 30rpx;
+  font-weight: 700;
+  color: #3f2d24;
+}

@@ -920,9 +920,7 @@ function getStagedList() {
   try {
     const keys = wx.getStorageInfoSync().keys || []
     const hitKeys = keys.filter((key) => key.indexOf(PENDING_KEY_PREFIX) === 0)
-    if (!hitKeys.length) {
-      console.warn('[暖场搭子] getStagedList: storage 中没有任何 warm_buddy_pending_ 开头的 key')
-    }
+    // 没有待上传队列属正常情况（无暖场数据需要补传），不再打印警告
     hitKeys.forEach((key) => {
       const p = readStorage(key, null)
       // 新格式：meta + 分片；兼容旧格式（整包 records，正常写不进，仅防御）

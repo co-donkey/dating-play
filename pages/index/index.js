@@ -460,9 +460,9 @@ Page({
     splashCoverSrc: '',
     splashCoverType: '',
     // 启动最上层 welcome 视频播放窗口
-    // welcomeGate：欢迎视频阶段开关。冷启动先播 welcome 视频、隐藏欢迎页；
-    // 视频结束 / 跳过 / 无视频时置 false，露出欢迎页（顺序：先视频后欢迎页）
-    welcomeGate: true,
+    // welcomeGate：欢迎视频阶段开关。冷启动直接露出欢迎页（不再先黑屏等待视频解析）；
+    // 解析到欢迎视频后再覆盖播放，视频结束 / 跳过 / 无视频时保持 false
+    welcomeGate: false,
     showWelcomeOverlay: false,
     welcomeOverlaySrc: '',
     // 欢迎页底部轮播 logo 地址（云端临时地址）与单个卡片宽度（rpx）、是否铺满模式
@@ -565,6 +565,11 @@ Page({
     historyStats: null,
     historySel: {},
     historySelCount: 0,
+    // 待归档累计提醒：只做提示，不触发归档；超管面板「过期归档」手动执行一次后复位
+    archivePending: 0,
+    archivePendingText: '',
+    archivePendingTip: '',
+    archiveRunning: false,
     // 管理员备份：下载完成后暂存本地路径，下一次点击由用户手势触发转发/保存
     backupFilePath: '',
     // 超级管理员：一键清空数据表 —— 城市选择弹窗（单选 / 多选）
@@ -2553,7 +2558,7 @@ console.log('onSportTap', name, card)
         // 1) 云端 user 表：只在本次登录的那条登录文档上追加注销标记与注销时间（不新建文档）
         cloudSync.markDeregister()
         // 2) 云端级联：该用户发布的搭子 / 球场 / 场馆记录标记历史（自己创建的有写权限）；
-        //    未同步过的记录先入待标记队列，syncAll 推送后再打 isHistory
+        //    未同步过的记录先入待归档队列，syncAll 推送后迁入历史表并从云端主表清除
         table.allVenues().forEach((v) => {
           if (String(v.loginNick || '').trim() === nick) {
             cloudSync.markRecordInvalid(v.id, v.category)
@@ -2587,7 +2592,7 @@ console.log('onSportTap', name, card)
           profileAvatar: '',
           userList: this._registeredUsers()
         })
-        // 立即同步一次：推送未同步记录 → 待标记队列全部落到云端（isHistory）
+        // 立即同步一次：推送未同步记录 → 待归档队列全部落到云端历史表
         cloudSync.syncAll().catch(() => {})
         // 程序内部信息更改 → 标志位置 true，30 秒监测各端重新加载
         if (cloudSync.markDirty) cloudSync.markDirty()
@@ -5003,6 +5008,7 @@ console.log('onSportTap', name, card)
     if (!this._guardAdminCity()) return
     this._openAdminSub(ADMIN_SUB.HISTORY, { historyStats: null })
     this._loadHistoryStats()
+    this._loadArchivePending()
   },
 
   /** 历史数据：返回管理员菜单 */
@@ -5032,21 +5038,59 @@ console.log('onSportTap', name, card)
     })
   },
 
-  /** 历史数据：把云端已过期数据标记为历史数据（保留不删除，普通用户不再检索到） */
-  onHistoryMark() {
-    if (!this._guardAdminCity()) return
+  /** 待归档累计提醒：读全局 sync_flags/archive_pending，只做展示，不触发任何归档 */
+  _loadArchivePending() {
+    cloudSync.getArchivePending().then((r) => {
+      const count = Math.max(0, Number(r && r.count) || 0)
+      const last = Number(r && r.lastArchiveAt) || 0
+      let lastText = ''
+      if (last) {
+        const d = new Date(last)
+        const p = (v) => (v < 10 ? '0' + v : '' + v)
+        lastText = p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes())
+      }
+      this.setData({
+        archivePending: count,
+        archivePendingText: count > 0 ? '归档过期数据 (' + count + ')' : '归档过期数据',
+        archivePendingTip: count > 0
+          ? '点下方按钮执行一次归档，成功后计数复位为 0'
+          : (lastText ? '上次归档 ' + lastText : '暂无待归档数据')
+      })
+    }).catch(() => {})
+  },
+
+  /** 超管面板「过期归档」模块：仅超级管理员可触发归档云函数（云端服务端权限转移） */
+  onArchiveRun() {
+    if (!this.data.isSuperAdmin) {
+      wx.showToast({ title: '仅超级管理员可执行归档', icon: 'none' })
+      return
+    }
+    if (this.data.archiveRunning) return
     wx.showModal({
-      title: '标记历史数据',
-      content: '将把云端已过期的搭子 / 留言标记为历史数据保留（不删除）',
+      title: '归档过期数据',
+      content: '由云端把所有城市的过期 / 历史数据迁入 history 并从主表清除，成功后待归档计数复位',
       success: (res) => {
         if (!res.confirm) return
+        this.setData({ archiveRunning: true })
+        wx.showLoading({ title: '正在归档', mask: true })
         cloudSync.adminMarkExpired().then((r) => {
-          wx.showToast({ title: (r && r.msg) || (r && r.ok ? '已标记' : '标记失败'), icon: 'none' })
+          wx.hideLoading()
+          this.setData({ archiveRunning: false })
+          wx.showToast({ title: (r && r.msg) || (r && r.ok ? '已归档' : '归档失败'), icon: 'none' })
+          // 归档成功后云函数会把累计计数复位为 0，这里刷新提醒与统计
+          if (r && r.ok) this._loadArchivePending()
           this._loadHistoryStats()
+        }).catch(() => {
+          wx.hideLoading()
+          this.setData({ archiveRunning: false })
+          wx.showToast({ title: '归档失败，请稍后重试', icon: 'none' })
         })
       }
     })
   },
+
+  /** 兼容旧入口：归档按钮已迁到超管面板「过期归档」模块 */
+  onHistoryMark() { this.onArchiveRun() },
 
   /** 历史数据：按分类一键删除（data-cat = free / training / buddy / message / all / selected） */
   onHistoryDelete(e) {
@@ -6603,6 +6647,8 @@ console.log('onSportTap', name, card)
       adminNameList: this._adminNameTags()
     }, this._initResetOptData()), () => {
       this._refreshAdminDeleteList()
+      // 进入超管面板即刷新待归档计数（「过期归档」tab 角标），只读取提示、不触发归档
+      this._loadArchivePending()
       // 切换子页后滚回顶部
       try { wx.pageScrollTo({ scrollTop: 0, duration: 0 }) } catch (e) { /* 忽略 */ }
     })
@@ -6648,6 +6694,11 @@ console.log('onSportTap', name, card)
     }
     if (tab === 'globalLogo') {
       this._loadSuperDefaultLogos()
+    }
+    if (tab === 'archive') {
+      // 进入「过期归档」：刷新待归档累计提醒与历史表统计（只读，不触发任何归档）
+      this._loadArchivePending()
+      this._loadHistoryStats()
     }
     this.setData(patch)
   },
@@ -8319,14 +8370,22 @@ console.log('onSportTap', name, card)
         let greetText = ''
         if (scope.isSuper) {
           coverOn = !!(info && info.coverFileID)
-          videoOn = !!(info && info.welcomeFileID)
+          // 欢迎视频开关：通用层级（welcomeVideoOn），未设置默认启用
+          videoOn = !(info && info.welcomeVideoOn === false)
           logoOn = !!(info && Array.isArray(info.logoFileIDs) && info.logoFileIDs.length)
           greetOn = !!(info && info.welcomeOn)
           greetText = greetOn ? String(info.welcomeText || '') : ''
         } else {
           const cityCfg = info && info.cities && info.cities[scope.city]
           coverOn = !!(cityCfg && cityCfg.coverFileID)
-          videoOn = !!(cityCfg && cityCfg.welcomeFileID)
+          // 欢迎视频开关：城市专属 > 通用，未设置默认启用
+          let videoSwitch = true
+          if (cityCfg && typeof cityCfg.welcomeVideoOn === 'boolean') {
+            videoSwitch = !!cityCfg.welcomeVideoOn
+          } else if (info && typeof info.welcomeVideoOn === 'boolean') {
+            videoSwitch = !!info.welcomeVideoOn
+          }
+          videoOn = videoSwitch
           logoOn = !!(cityCfg && Array.isArray(cityCfg.logoFileIDs) && cityCfg.logoFileIDs.length)
           greetOn = !!(cityCfg && cityCfg.welcomeOn)
           greetText = greetOn ? String(cityCfg.welcomeText || '') : ''
@@ -8361,11 +8420,11 @@ console.log('onSportTap', name, card)
     } else {
       jobs.push(named('程序封面', this._clearCityCover(scope)))
     }
-    // 欢迎视频
+    // 欢迎视频：开启（上传新视频或仅启用）、关闭（禁用播放，含默认欢迎视频）
     if (this.data.switchVideoOn) {
-      if (this.data.switchVideoPath) jobs.push(named('欢迎视频', this._uploadWelcomeVideoFile(scope, this.data.switchVideoPath)))
+      jobs.push(named('欢迎视频', this._enableWelcomeVideo(scope, this.data.switchVideoPath)))
     } else {
-      jobs.push(named('欢迎视频', this._clearCityVideo(scope)))
+      jobs.push(named('欢迎视频', this._disableWelcomeVideo(scope)))
     }
     // 商业logo
     if (this.data.switchLogoOn) {
@@ -8487,6 +8546,9 @@ console.log('onSportTap', name, card)
       }
       welcomeVideo.removeCoverLocal()
       welcomeVideo.clearCoverCache()
+      // 清除后刷新本地缓存：避免退出再登录时云端读取失败回退到旧缓存，导致开关仍显示「开」
+      await backupInfo.getBackupInfo().catch(() => null)
+      this.setData({ switchCoverOn: false, switchCoverPath: '', switchCoverType: '' })
       if (this.data.showSplash) {
         this._startupMediaResolved = false
         this.setData({ splashCoverSrc: '', splashCoverType: '' }, () => this._prepareStartupMedia(true))
@@ -8524,6 +8586,46 @@ console.log('onSportTap', name, card)
     }
   },
 
+  /** 关闭欢迎视频：禁用欢迎视频播放（启动时不播放欢迎视频，也不播放默认欢迎视频） */
+  async _disableWelcomeVideo(scope) {
+    try {
+      const reg = await cloudSync.setVideoOn({ city: scope.city, on: false })
+      if (!reg || !reg.ok) throw new Error((reg && reg.msg) || '关闭欢迎视频失败')
+      welcomeVideo.removeLocal()
+      welcomeVideo.clearCachedFileID()
+      if (this.data.showSplash) {
+        this._startupMediaResolved = false
+        this._welcomeOverlayDone = true
+        this.setData(
+          { showWelcomeOverlay: false, welcomeOverlaySrc: '' },
+          () => this._prepareStartupMedia(true)
+        )
+      }
+      return { ok: true, msg: '欢迎视频已关闭' }
+    } catch (e) {
+      return { ok: false, msg: (e && (e.message || e.errMsg)) || '关闭欢迎视频失败' }
+    }
+  },
+
+  /** 开启欢迎视频：选了新视频则上传（上传即启用）；未选新视频则仅设置开关启用（播放默认/通用视频） */
+  async _enableWelcomeVideo(scope, filePath) {
+    if (filePath) {
+      return this._uploadWelcomeVideoFile(scope, filePath)
+    }
+    try {
+      const reg = await cloudSync.setVideoOn({ city: scope.city, on: true })
+      if (!reg || !reg.ok) throw new Error((reg && reg.msg) || '开启欢迎视频失败')
+      if (this.data.showSplash) {
+        this._startupMediaResolved = false
+        this._welcomeOverlayDone = false
+        this.setData({ showWelcomeOverlay: false, welcomeOverlaySrc: '' }, () => this._prepareStartupMedia(true))
+      }
+      return { ok: true, msg: '欢迎视频已开启' }
+    } catch (e) {
+      return { ok: false, msg: (e && (e.message || e.errMsg)) || '开启欢迎视频失败' }
+    }
+  },
+
   /** 清除logo：管理员清除城市专属回退通用，超管清除通用回退默认 */
   async _clearCityLogo(scope) {
     try {
@@ -8535,6 +8637,9 @@ console.log('onSportTap', name, card)
           wx.cloud.deleteFile({ fileList: fids, success: resolve, fail: resolve })
         })
       }
+      // 清除后刷新本地缓存：避免退出再登录时云端读取失败回退到旧缓存，导致开关仍显示「开」
+      await backupInfo.getBackupInfo().catch(() => null)
+      this.setData({ switchLogoOn: false, switchLogoList: [] })
       this._prepareSplashLogos(true)
       return { ok: true, msg: scope.isSuper ? '商业logo已清除，使用默认' : '商业logo已切换为通用' }
     } catch (e) {
@@ -13033,6 +13138,8 @@ console.log('onSportTap', name, card)
       
       this._refreshReviewList()
       this._refreshCityReadOnly()
+      // 登录不自动执行归档：新增只在超管面板「归档过期数据」累计提醒，
+      // 完全由超管手动点一次执行一次，避免登录频繁或标志更新引发转移。
       // 管理员身份即当前用户：超级管理员昵称 admin，普通管理员保留登录名称（保留原头像）
       this._saveProfile({
         nickname: isSuperAdmin ? ADMIN_NAME : loginName,
@@ -13063,8 +13170,7 @@ console.log('onSportTap', name, card)
         }
         // 后台生成逐日统计报表：追加写入 dating.log 并同步云端（每日最多一次，缺失日期自动补齐）
         this._runDailyStatsReport()
-        // 顺带把云端已过期的搭子 / 留言标记为历史数据（不删除，普通用户不再检索到）
-        cloudSync.adminMarkExpired().catch(() => {})
+        // 过期数据归档已由上面的超管登录专属云函数触发，这里不再重复调用
         // 管理员登录时拉取云端待审核资料：审核时机由管理员登录决定，不依赖提交端
         cloudSync.syncAll()
           .then(() => this._refreshReviewList())
@@ -15222,7 +15328,7 @@ console.log('onSportTap', name, card)
     const kept = this._readMsgs().filter((m) => m.buddyId !== buddyId)
     this._saveMsgs(kept)
     this._pruneReadCursors()
-    // 云端：全部改为标记无效（isHistory），失败的（他人留言）留在队列由管理员后续处理
+    // 云端：全部入待归档队列，失败的（权限 / 网络）留在队列下次重试
     removed.forEach((m) => {
       cloudSync.markMsgInvalid(m.id)
     })

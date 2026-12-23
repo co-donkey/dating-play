@@ -14,18 +14,25 @@
  *   --env <环境ID>        默认 cloud1-d4g179qdffd9382ac（与 utils/cloud.js 的 CLOUD_ENV 一致）
  *   --acl <标签>          默认 READONLY；可选 PRIVATE / ADMINWRITE / ADMINONLY / READWRITE
  *                         READWRITE = 所有用户可读写（自定义安全规则 {"read": true, "write": true}）
+ *   --only <名字列表>      逗号分隔；精确匹配云端实际存在的集合名
  *   --secret-id <id>      也可用环境变量 TENCENTCLOUD_SECRETID
  *   --secret-key <key>    也可用环境变量 TENCENTCLOUD_SECRETKEY
  *   --token <token>       临时密钥 Token，可选
  *   --concurrency <n>     并发数，默认 5
  *
  * 说明：
- *   - 使用腾讯云 API ModifySafeRule（tcb 服务）逐个设置集合安全规则，幂等可重复执行；
+ *   - 先用 flexdb ListTables 列出云端「实际存在」的集合，再用腾讯云 API ModifySafeRule（tcb 服务）
+ *     逐个设置集合安全规则，幂等可重复执行；不带 --only 即覆盖所有业务集合（默认排除敏感集合）。
  *   - 默认排除 admin_config / admin_auth / admin_web_tokens / user，避免管理员密码等敏感数据被公开读取；
  *   - 注意：sync_flags（多端同步标志）需要所有用户可读写，请单独执行：
  *       node tools/set-collection-acl.js --only sync_flags --acl READWRITE
  *   - 注意：poi<code>、poi_meta 若继续由客户端直写（utils/poiLocal.js），旧文档由云函数创建、没有 _openid，
  *     设为 READONLY 后客户端无法覆盖更新；可设为 READWRITE 或保持云函数写入。
+ *   - 注意：历史数据表只有一个全局集合 history（不按城市分表），需先在云开发控制台创建
+ *     （脚本只改权限、不建集合）；所有城市 poi / buddy_records / messages 的过期与历史行都写入这一张表，
+ *     行内 sourceCollection / cityCode 区分来源。物理转移由超管专属云函数 archiveTask 以服务端权限执行，
+ *     因此主表保持「所有用户可读，仅创建者可写」即可，不需要放宽为 READWRITE。
+ *     history 由云函数写入；管理员统计 / 清理若要在客户端读它，可单独设为 READWRITE。
  */
 const crypto = require('crypto')
 const https = require('https')

@@ -13,6 +13,11 @@
  *   messages<code>      —— 搭子留言（_id = 留言 id）
  *   venue_supplements —— 用户在详情页提交的场馆描述 / 音视频补充表单（status = pending / approved / rejected）
  *   venue_details     —— 管理员审核后写入的正式场馆描述 / 音视频覆盖（_id = 场馆 id）
+ *   history          —— 全局唯一的历史数据表（不按城市分表）：过期 / 成为历史的整条文档从主表迁来，
+ *                        文档 id = "<来源集合名(含code)>_<原云端 _id>"（如 buddy_records001_b-1、messages002_m-1），
+ *                        行内用 sourceCollection / sourceBase / cityCode / city / sourceDocId 区分来自哪个 code 的主表，
+ *                        另有 category(free/training/buddy/message) / archiveReason / archivedAt；
+ *                        仅在归档写入、管理员统计与清理时访问，不参与客户端同步拉取。
  *   sync_flags       —— 全局表，按城市分文档的同步标志：doc 'city_<三位城市序号>' =
  *                        { city: 城市名, code: 三位序号, rev: 自增版本号, at: 最近更改时间,
  *                          scope: 'incremental' | 'full', changes: { ... } }
@@ -24,23 +29,40 @@
  *   user             —— 全局表，用户账号 / 登录文档（doc 上带 city 字段）
  * 云存储：头像 / 语音 / 视频 / 照片等媒体文件（fileID 可直接用于 image / video / audio 组件）
  *
- * 集合权限（云开发控制台手动设置，每个城市分表都要配置）：
- *   poi<code> / buddy_records<code> / messages<code>：「所有用户可读，仅创建者可写」
+ * 集合权限（云开发控制台手动设置）：
+ *   poi<code> / buddy_records<code> / messages<code>：「所有用户可读，仅创建者可写」即可
  *   —— 本人可读写 / 标记无效自己的记录，别人的记录只能读；admin_config 仅服务端可读写（本地模式不使用）。
+ *   物理删除主表由超管云函数以服务端权限执行，不需要把主表放宽为「所有用户可读写」。
  *   venue_supplements<code> / venue_details<code>：「所有用户可读写」（提交补充 / 跨端同步审核结果）。
+ *   history：全局唯一历史数据表（单表，不按城市分表），由云函数写入，不参与客户端常规同步拉取。
  *
  * 无效数据（历史数据）策略：
- *   普通用户的删除 / 不找了 / 数据过期 → 云端只打 isHistory 标记（保留数据，不硬删除）；
- *   客户端检索时过滤无效数据，只看到有效数据；
- *   无效数据只有管理员可以处理（统计 / 按分类一键删除，见云函数 admin 的 historyStats / deleteHistory）。
+ *   poi<code> / buddy_records<code> / messages<code> 三类主表一视同仁：一旦判定过期（expireAt <= now）
+ *   或成为历史（isHistory），整条写入唯一的 history 集合
+ *   （行内 sourceCollection / sourceBase / cityCode / city / sourceDocId / category / archivedAt 标明来源、
+ *    城市序号与分类，文档 id 也带来源集合名，保证不同 code 主表同名文档不冲突）。
+ *   执行权集中在超级管理员：普通用户会话只做「本地清除 + sync_flags removed* 通知 + 打 isHistory 标记」，
+ *   不删云端主表、一次云函数都不发；归档由 archiveTask 云函数以服务端权限
+ *   扫全部城市主表的无效行 → 写 history → 删主表。history 不参与任何客户端常规拉取。
+ *   这样普通客户端不承担云函数报错 / 超时 / 权限不足风险，也不额外消耗读请求配额。
  *
- * 后端管理：已启用 DISABLE_CLOUD_FUNCTIONS（见下方常量），小程序端不调用任何云函数。
- * 管理操作一律走客户端直读写 + 本地兜底；cloudfunctions/ 目录保留但不参与小程序运行。
+ * 归档触发时机（提示与执行解耦，避免多端频发转移）：
+ *   sync_flags 的 removed* 变化只用来通知各端「有新增」，同时在全局单文档 sync_flags/archive_pending
+ *   里原子累计 count（getArchivePending 读取）。该计数仅作超管面板「归档过期数据」的提醒，
+ *   不触发任何归档任务；没有定时触发器、没有登录自动执行、没有闲时自动清理，
+ *   归档完全由超管在面板手动点一次执行一次，成功后由云函数复位为 0；
+ *   超管一直不操作时计数持续累计提醒，主表无效行也一直保留（各端仍按 isHistory / expireAt 过滤，不影响使用）。
+ *
+ * 后端管理：已启用 DISABLE_CLOUD_FUNCTIONS（见下方常量），常规管理操作不调用云函数，
+ * 一律走客户端直读写 + 本地兜底；唯一例外是超管专属的 archiveTask 归档云函数
+ * （由 callSuperAdminArchive 单独守卫，只有超管会话且手动操作时才发请求）。
  *
  * 客户端策略：本地 wx.storage 仍是同步渲染的数据源（离线可用）；
  *   首次进入执行 syncAll() 全量同步并缓存到 wx.storage，随后把 cloud_first_sync 置 0；
  *   运行期间 syncAll() 只推送本地未同步数据，30 秒轮询只读 sync_flags 的变化标志，
  *   看到场馆 / 搭子等增改删时按变化 id 增量拉取并更新本地缓存，避免频繁全表扫描。
+ *   读请求配额用尽（LimitExceeded.OutOfReadRequestQuota）时全局熔断云端读取，冷却期内只用本地缓存、
+ *   仍可推送本地变化，配额恢复后自动继续同步，避免重复全量拉取把配额越用越超。
  */
 
 /** 云开发环境 ID：在「云开发控制台 - 设置 - 环境设置」查看，替换成自己的环境 ID */
@@ -83,7 +105,7 @@ function isSuperAdminClient() {
 /** 表格模块：云端合并直接写表 storage 后调用 invalidateCache() 失效 allVenues 缓存 */
 const tableMod = require('./table')
 const { encodeVenueCode, decodeVenueCode, venueCodeFields } = tableMod
-const { cityTable, cityCode } = require('../data/venues')
+const { cityTable, cityCode, cityByCode } = require('../data/venues')
 /** 超级管理员 reset 用场馆种子数据（由 data/venues.json 生成的 JS 模块，小程序端可直接 require） */
 const VENUES_SEED = require('../data/venuesSeed')
 /** 场馆描述 / 音视频补充数据（正式覆盖 + 待审核表单） */
@@ -186,9 +208,9 @@ function recordDocId(id, category) {
 /** 留言本地缓存 key（与 pages/index/index.js 的 MSG_KEY 一致） */
 const MSG_KEY = 'buddy_messages'
 /**
- * 待标记无效（历史数据）的云端记录 / 留言 id 队列：
- * 普通用户的删除 / 不找了 / 过期都不再硬删除云端数据，只打 isHistory 标记；
- * 标记失败的（如权限不足）留在队列中，下次同步重试；只有管理员可最终处理。
+ * 待归档（历史数据）的云端记录 / 留言 id 队列：
+ * 普通用户的删除 / 不找了 / 过期会把整条文档迁入唯一的 history 表并从主表删除；
+ * 归档失败的（如权限不足 / 网络异常）留在队列中，下次同步重试。
  */
 const PENDING_INVALIDS = 'cloud_pending_invalids'
 const PENDING_MSG_INVALIDS = 'cloud_pending_msg_invalids'
@@ -211,6 +233,53 @@ function lastRevKey(city) {
 /** 数据同步标志文档 id：sync_flags 按城市分文档（city_<三位城市序号>），客户端只读取当前城市的标志 */
 function syncFlagDocId(city) {
   return 'city_' + cityCode(city || currentCityName())
+}
+
+/**
+ * 待归档提醒：sync_flags 里的全局单文档 archive_pending（不按城市分），
+ * { count: 累计新增无效行提示数, lastArchiveAt: 最近一次归档时间, updatedAt }。
+ * 只累计「提示有新增」，绝不作为触发归档的依据：多端快速更新这个数字也只是原子 inc，
+ * 不会引发任何云函数调用或数据转移；由超管面板展示，操作后复位。
+ */
+const ARCHIVE_PENDING_DOC = 'archive_pending'
+const ARCHIVE_PENDING_COLLECTION = 'sync_flags'
+
+/** 本次变化里的新增无效行数（removedRecords + removedMessages） */
+function pendingArchiveCount(changes) {
+  const c = normalizeChanges(changes)
+  const records = Array.isArray(c.removedRecords) ? c.removedRecords.length : 0
+  const msgs = Array.isArray(c.removedMessages) ? c.removedMessages.length : 0
+  return records + msgs
+}
+
+/** 累计待归档提示：原子 inc，多端并发安全；失败静默，不影响同步与界面 */
+function noteArchivePending(n) {
+  const count = Number(n) || 0
+  if (count <= 0 || !ready() || readQuotaBlocked()) return
+  try {
+    const doc = db().collection(ARCHIVE_PENDING_COLLECTION).doc(ARCHIVE_PENDING_DOC)
+    doc.update({ data: { count: db().command.inc(count), updatedAt: Date.now() } })
+      .catch((e) => {
+        // 首次新增时文档还不存在：创建它。并发创建以最后一个为准，
+        // count 只是提醒量级、不要求绝对精确；非「文档不存在」的失败一律静默跳过
+        if (!isDocNotFound(e)) return
+        doc.set({ data: { count, lastArchiveAt: 0, updatedAt: Date.now() } }).catch(() => {})
+      })
+  } catch (e) { /* 提示写失败不影响同步 */ }
+}
+
+/** 读取待归档累计提示（超管面板展示；文档不存在视为 0） */
+async function getArchivePending() {
+  const empty = { ok: false, count: 0, lastArchiveAt: 0 }
+  if (!ready() || readQuotaBlocked()) return empty
+  try {
+    const res = await db().collection(ARCHIVE_PENDING_COLLECTION).doc(ARCHIVE_PENDING_DOC).get()
+    const d = (res && res.data) || {}
+    return { ok: true, count: Math.max(0, Number(d.count) || 0), lastArchiveAt: Number(d.lastArchiveAt) || 0 }
+  } catch (e) {
+    if (isReadQuotaError(e)) noteReadQuotaError(e)
+    return isDocNotFound(e) ? { ok: true, count: 0, lastArchiveAt: 0 } : empty
+  }
 }
 /** 首次同步标志：默认 1 = 需要全量同步云端并缓存；成功后写 0 */
 const FIRST_SYNC_KEY = 'cloud_first_sync'
@@ -265,6 +334,57 @@ function init() {
   } catch (e) {
     if (!_initFailLogged) _initFailLogged = true
     return false
+  }
+}
+
+/* ---------------- 云数据库「读请求数」配额熔断 ---------------- */
+
+/**
+ * 云开发环境读请求套餐额度用尽时，任何 get() 都返回
+ * [LimitExceeded.OutOfReadRequestQuota] Read overrun（EXCEED REQUEST LIMIT）。
+ * 这类错误重试 / 并发拉全表只会继续消耗配额并刷屏；且首次同步标记不会置 0，
+ * 每次冷启动都会重新全量拉 4 个集合，形成「越超配额越拉、越拉越超」的循环。
+ * 策略：一次命中即全局熔断所有云端读取，冷却期内只用本地缓存（推送写操作不受影响），
+ * 冷却结束自动恢复探测；配额恢复后下一次同步自然补齐，不会把失败当成「远端为空」误删本地数据。
+ */
+const READ_QUOTA_COOLDOWN_MS = 30 * 60 * 1000
+let _readQuotaBlockedUntil = 0
+let _readQuotaMsg = ''
+
+function isReadQuotaError(e) {
+  const msg = String((e && (e.errMsg || e.message)) || e || '')
+  return /OutOfReadRequestQuota|READ_REQUEST_QUOTA|EXCEED REQUEST LIMIT|读请求.*(超出|用尽|超限)|读取.*配额/i.test(msg)
+}
+
+/** 记录一次配额超限：只打一条清晰提示，后续集合静默跳过，不再逐条 console.error 刷屏 */
+function noteReadQuotaError(e) {
+  if (_readQuotaBlockedUntil > Date.now()) return
+  _readQuotaMsg = String((e && (e.errMsg || e.message)) || e || '')
+  _readQuotaBlockedUntil = Date.now() + READ_QUOTA_COOLDOWN_MS
+  console.warn(
+    '[cloud] 云开发「读请求数」配额已用尽，' + Math.round(READ_QUOTA_COOLDOWN_MS / 60000) +
+    ' 分钟内暂停所有云端读取，改用本地缓存；配额恢复后自动重试。' +
+    '可在云开发控制台查看用量 / 调整套餐：https://docs.cloudbase.net/error-code/basic/EXCEED_REQUEST_LIMIT',
+    _readQuotaMsg
+  )
+}
+
+/** 是否处于读配额熔断（到期自动解除，解除后下一次读取即为恢复探测） */
+function readQuotaBlocked() {
+  if (!_readQuotaBlockedUntil) return false
+  if (Date.now() < _readQuotaBlockedUntil) return true
+  _readQuotaBlockedUntil = 0
+  console.warn('[cloud] 读配额冷却结束，恢复云端读取')
+  return false
+}
+
+/** 诊断用：当前熔断状态、冷却截止与剩余时间、最后一次错误文本 */
+function getReadQuotaState() {
+  return {
+    blocked: readQuotaBlocked(),
+    until: _readQuotaBlockedUntil,
+    remainingMs: Math.max(0, _readQuotaBlockedUntil - Date.now()),
+    msg: _readQuotaMsg
   }
 }
 
@@ -447,8 +567,11 @@ function bumpRemoteRevForCity(city, changes) {
     db().collection('sync_flags').doc(docId).set({
       data: Object.assign({ rev: 1 }, base)
     })
+  // 只在真正抬了 sync_flags 后累计一次「有新增」提示；bumpRev 已做并发合并，
+  // 多端极端情况下也只是原子 inc 计数，不会触发任何归档动作
+  const pendingCount = pendingArchiveCount(changes)
   return update()
-    .then(() => { finish(true); return true })
+    .then(() => { noteArchivePending(pendingCount); finish(true); return true })
     .catch((e) => {
       // 只有「文档不存在」才创建；网络 / 权限失败不能 set，否则会把 rev 重置为 1
       if (!isDocNotFound(e)) {
@@ -457,7 +580,7 @@ function bumpRemoteRevForCity(city, changes) {
         return false
       }
       return create()
-        .then(() => { finish(true); return true })
+        .then(() => { noteArchivePending(pendingCount); finish(true); return true })
         .catch(() => {
           if (!_bumpWarned) _bumpWarned = true
           finish(false)
@@ -474,7 +597,7 @@ async function getRemoteSyncInfo(city) {
   const wantCity = String(city || '').trim() || currentCityName()
   const code = cityCode(wantCity)
   const invalid = { rev: -1, at: 0, scope: 'full', changes: null, city: wantCity, code, valid: false }
-  if (!ready()) return invalid
+  if (!ready() || readQuotaBlocked()) return invalid
   try {
     const res = await db().collection('sync_flags').doc(syncFlagDocId(wantCity)).get()
     const d = (res && res.data) || {}
@@ -497,6 +620,7 @@ async function getRemoteSyncInfo(city) {
       valid: true
     }
   } catch (e) {
+    if (isReadQuotaError(e)) noteReadQuotaError(e)
     return invalid
   }
 }
@@ -545,7 +669,7 @@ function startWatcher() {
 }
 
 async function pollRemoteChanges() {
-  if (!ready() || _syncing || Date.now() < _retryNotBefore) return
+  if (!ready() || _syncing || Date.now() < _retryNotBefore || readQuotaBlocked()) return
   if (firstSyncNeeded() && !hasLocalTableCache()) {
     syncAll({ forceFull: true }).catch(() => {})
     return
@@ -788,12 +912,367 @@ async function pushRecordDiag(row) {
   }
 }
 
-/** 普通用户只检索有效数据：排除历史标记与已过期记录 */
+/** 普通用户只检索有效数据：排除历史标记与已过期记录（无效行会被归档到历史表） */
 function isValidDoc(d) {
   if (!d) return false
   if (d.isHistory === true) return false
   if (d.expireAt && Number(d.expireAt) <= Date.now()) return false
   return true
+}
+
+/* ---------------- 无效数据归档（全局唯一历史数据表 history） ---------------- */
+
+/**
+ * 主表只保留有效数据：一旦判定过期（expireAt <= now）或成为历史（isHistory），
+ * 就把整条文档写入唯一的 history 集合，再从主表物理删除。
+ * history 全局单表、不按城市分表：文档 id 前缀与行内 sourceCollection / sourceBase /
+ * cityCode / city / sourceDocId 都标明来自哪张 <code> 主表，管理员可按 cityCode 分城市统计 / 清理。
+ * history 不参与任何客户端常规拉取（全量 / 增量 / 30 秒轮询都不读它），
+ * 只在归档写入、管理员统计 / 清理、主动归档过期数据时访问；
+ * 主表体积不再随历史数据无限增长，全量分页次数与读请求数随之下降。
+ *
+ * 归档顺序为「先写历史表，再删主表」：写成功但删除失败时主表保留该行，
+ * 下次执行重试（历史表 set 幂等覆盖），不会丢数据。
+ *
+ * 执行权：物理转移统一由超管面板手动操作的 archiveTask 云函数（服务端权限）执行；
+ * 下方 archiveCloudDoc / archiveInvalidEntries / archivePoiInvalidDocs 等客户端归档函数
+ * 已不再由同步链路调用，仅作为超管会话内的兼容 / 降级通道（archiveCloudDoc 有会话守卫）。
+ * 普通用户同步只走 noticeInvalidEntries：写 sync_flags removed* 通知各端，不删主表。
+ */
+const HISTORY_COLLECTION = 'history'
+const ARCHIVE_BATCH_SIZE = 8
+let _lastArchiveError = ''
+
+/** 来源集合名末尾的三位城市序号；无序号时按当前城市兜底 */
+function collectionCityCode(collectionName) {
+  const m = String(collectionName || '').match(/(\d{3})$/)
+  return m ? m[1] : cityCode(currentCityName())
+}
+
+/** 诊断：最近一次客户端兼容归档的失败原因、历史表集合名与当前城市序号
+ *  （超管云函数的结果另见 getSuperAdminArchiveState） */
+function getArchiveDiagnostics() {
+  return { lastError: _lastArchiveError, collection: HISTORY_COLLECTION, cityCode: cityCode(currentCityName()) }
+}
+
+function invalidReason(d) {
+  if (!d) return ''
+  if (d.isHistory === true) return 'history'
+  if (d.expireAt && Number(d.expireAt) <= Date.now()) return 'expired'
+  return ''
+}
+
+/** 历史表行的分类（管理员统计 / 按分类清理用：free / training / buddy / message） */
+function archiveCategory(collectionName, doc) {
+  const base = String(collectionName || '').replace(/\d{3}$/, '')
+  if (base === 'messages') return 'message'
+  if (base === 'buddy_records') return 'buddy'
+  if (base === 'poi') {
+    const c = doc && (doc.collection || doc.category)
+    if (c === 'freeTables' || c === 'free') return 'free'
+    if (c === 'Tablse' || c === 'training') return 'training'
+  }
+  return recordCategory(doc)
+}
+
+/** 历史表文档 id：来源集合名(含城市 code) + 原云端 _id，
+ *  保证不同 code 主表中同名文档（以及不同基表）不会互相覆盖 */
+function archiveDocId(collectionName, docId) {
+  return String(collectionName || '') + '_' + String(docId)
+}
+
+/** 归档行带上来源与城市序号：单表内即可区分来自不同 code 主表的数据 */
+function buildArchiveData(collectionName, doc, reason, city) {
+  const data = Object.assign({}, doc)
+  delete data._id      // 云端系统字段，set 时不能携带
+  delete data._openid
+  const id = String(doc._id || doc.id || '')
+  const code = collectionCityCode(collectionName)
+  const cityObj = cityByCode(code)
+  data.sourceCollection = collectionName
+  data.sourceBase = String(collectionName || '').replace(/\d{3}$/, '')
+  data.cityCode = code
+  data.city = (cityObj && cityObj.name) || city || currentCityName()
+  data.sourceDocId = id
+  data.category = archiveCategory(collectionName, doc)
+  data.archivedAt = Date.now()
+  data.archiveReason = reason || invalidReason(doc) || 'history'
+  data.isHistory = true
+  data.invalidAt = Number(doc.invalidAt) || data.archivedAt
+  return data
+}
+
+/** 归档单条云端文档：写历史表 → 删除主表。失败返回 false（主表保留，下次重试）
+ *  注意：同步链路已不调用本函数——物理转移统一由超管面板手动操作的 archiveTask 云函数执行；
+ *  这里仅作为超管会话内的兼容 / 降级通道，普通用户会话一律拒绝，避免权限被客户端扩散。 */
+async function archiveCloudDoc(collectionName, doc, city) {
+  if (!isSuperAdminClient() || !ready() || !doc || readQuotaBlocked()) return false
+  const docId = String(doc._id || doc.id || '')
+  if (!docId) return false
+  const targetCity = city || currentCityName()
+  try {
+    await db()
+      .collection(HISTORY_COLLECTION)
+      .doc(archiveDocId(collectionName, docId))
+      .set({ data: buildArchiveData(collectionName, doc, invalidReason(doc), targetCity) })
+  } catch (e) {
+    _lastArchiveError = '写历史表 ' + HISTORY_COLLECTION +
+      ' 失败（需在云开发控制台创建该集合并设为「所有用户可读写」）：' +
+      String((e && (e.errMsg || e.message)) || e)
+    // 历史表不可用时退化为打历史标记，各端仍会过滤，不会反复拉同一条无效数据
+    try {
+      await db().collection(collectionName).doc(docId)
+        .update({ data: { isHistory: true, invalidAt: Date.now() } })
+    } catch (e2) { /* 权限不足：留待下次同步重试 */ }
+    return false
+  }
+  try {
+    await db().collection(collectionName).doc(docId).remove()
+  } catch (e) {
+    if (!isDocNotFound(e)) {
+      _lastArchiveError = '删除主表失败（需把集合权限设为「所有用户可读写」）：' +
+        String((e && (e.errMsg || e.message)) || e)
+      // 兜底：至少打上历史标记，让各端继续过滤（权限不足时更新也可能失败，忽略）
+      try {
+        await db().collection(collectionName).doc(docId)
+          .update({ data: { isHistory: true, invalidAt: Date.now() } })
+      } catch (e2) { /* 权限不足：留待下次全量同步重试 */ }
+      return false
+    }
+  }
+  return true
+}
+
+/** 按「集合 + 文档 id」读取后归档（待标记无效队列 / 管理员单条标记用） */
+async function archiveDocBySource(collectionName, docId, city) {
+  if (!ready() || !docId || readQuotaBlocked()) return false
+  try {
+    const res = await db().collection(collectionName).doc(docId).get()
+    const d = res && res.data
+    if (!d) return true // 主表已无该文档：视为清理完成
+    return await archiveCloudDoc(collectionName, Object.assign({}, d, { _id: docId }), city)
+  } catch (e) {
+    if (isDocNotFound(e)) return true
+    if (isReadQuotaError(e)) noteReadQuotaError(e)
+    return false
+  }
+}
+
+/** 批量归档拉回的无效行，返回被删除的 id 与供 sync_flags 通知其他端的 changes */
+async function archiveInvalidEntries(entries) {
+  const list = (entries || []).filter((x) => x && x.collection && x.doc && invalidReason(x.doc))
+  const changes = {}
+  if (!list.length || !ready() || readQuotaBlocked()) return { archived: [], changes }
+  const results = await runBatched(list, ARCHIVE_BATCH_SIZE, async (item) => {
+    const ok = await archiveCloudDoc(item.collection, item.doc, item.city)
+    if (!ok) return null
+    const id = String(item.doc._id || item.doc.id || '')
+    const cat = archiveCategory(item.collection, item.doc)
+    if (cat === 'message') addChange(changes, 'removedMessages', id)
+    else addChange(changes, 'removedRecords', { id, category: cat })
+    return id
+  })
+  return { archived: results.filter(Boolean), changes }
+}
+
+/**
+ * poi<code> 中判定无效的存量行也迁入唯一的 history 表并从主表删除。
+ * POI 链路（utils/poiLocal.js）不走 pullRecords，不能靠全量拉回顺带归档；
+ * 这里按条件精准查询「isHistory / 已过期」的行，不做全表分页扫描，尽量少耗读请求。
+ * 归档后 poiLocal 的 where({isHistory: neq(true)}) 自然少拉数据。
+ */
+async function archivePoiInvalidDocs(city) {
+  if (!ready() || readQuotaBlocked()) return { archived: [] }
+  const col = cityTable(COL_POI, city || currentCityName())
+  const _ = db().command
+  const queries = [{ isHistory: true }, { expireAt: _.lte(Date.now()) }]
+  let archived = []
+  for (const where of queries) {
+    // 每轮都从第一页开始：删掉一条后后面的行会前移；某轮无任何成功即停止，避免失败时死循环
+    for (let round = 0; round < 20; round++) {
+      let res
+      try {
+        res = await db().collection(col).where(where).limit(PULL_PAGE).get()
+      } catch (e) {
+        if (isReadQuotaError(e)) noteReadQuotaError(e)
+        break // 集合不存在 / 读取失败：留待下次全量同步
+      }
+      const rows = (res && res.data) || []
+      if (!rows.length) break
+      const okIds = await runBatched(rows, ARCHIVE_BATCH_SIZE, async (d) => {
+        const ok = await archiveCloudDoc(col, Object.assign({}, d), city)
+        return ok ? String(d._id || d.id || '') : null
+      })
+      const done = okIds.filter(Boolean)
+      archived = archived.concat(done)
+      if (!done.length || rows.length < PULL_PAGE) break
+      await yieldToMain()
+    }
+  }
+  return { archived }
+}
+
+/* ---------------- 超级管理员专属：归档云函数触发通道 ---------------- */
+
+/** 管理端密码 storage 键（与 pages/index/index.js 的 ADMIN_PWD_KEY 一致） */
+const ADMIN_PWD_KEY = 'admin_password'
+/** 超管归档云函数：不设定时触发器，只在超管面板手动操作时调用 */
+const SUPER_ADMIN_ARCHIVE_FN = 'archiveTask'
+/** 云函数响应超时：超时即按失败返回，不影响本地同步与界面 */
+const SUPER_ADMIN_ARCHIVE_TIMEOUT_MS = 12000
+let _superArchiveRunning = false
+let _lastSuperArchive = null
+
+/** 本地待归档队列 → 云端 { collection, docId } 列表，交给超管云函数统一转移 */
+function pendingArchiveTargets() {
+  const out = []
+  const seen = {}
+  const city = currentCityName()
+  const push = (collection, docId) => {
+    const key = String(collection) + '|' + String(docId)
+    if (!docId || seen[key]) return
+    seen[key] = true
+    out.push({ collection: String(collection), docId: String(docId) })
+  }
+  ;(readStorage(PENDING_INVALIDS, []) || []).forEach((item) => {
+    const id = typeof item === 'string' ? item : item && item.id
+    if (!id) return
+    const cat = typeof item === 'string' ? recordCategory({ id }) : (item && item.category) || recordCategory({ id })
+    const c = typeof item === 'string' ? city : (item && item.city) || city
+    push(recordCollection(cat, c), recordDocId(id, cat))
+  })
+  ;(readStorage(PENDING_MSG_INVALIDS, []) || []).forEach((item) => {
+    const id = typeof item === 'string' ? item : item && item.id
+    if (!id) return
+    const c = typeof item === 'string' ? city : (item && item.city) || city
+    push(cityTable('messages', c), id)
+  })
+  return out
+}
+
+/** 云函数成功转移后，把对应项从本地待归档队列移除 */
+function clearPendingArchiveTargets(cleared) {
+  const done = {}
+  ;(cleared || []).forEach((x) => {
+    if (x && x.docId) done[String(x.collection) + '|' + String(x.docId)] = true
+  })
+  if (!Object.keys(done).length) return
+  const city = currentCityName()
+  const keyOf = (item, isMsg) => {
+    const id = typeof item === 'string' ? item : item && item.id
+    if (!id) return ''
+    const c = typeof item === 'string' ? city : (item && item.city) || city
+    if (isMsg) return cityTable('messages', c) + '|' + String(id)
+    const cat = typeof item === 'string' ? recordCategory({ id }) : (item && item.category) || recordCategory({ id })
+    return recordCollection(cat, c) + '|' + recordDocId(id, cat)
+  }
+  const clean = (key, isMsg) => {
+    const list = readStorage(key, []) || []
+    const kept = list.filter((item) => !done[keyOf(item, isMsg)])
+    if (kept.length !== list.length) writeStorage(key, kept)
+  }
+  clean(PENDING_INVALIDS, false)
+  clean(PENDING_MSG_INVALIDS, true)
+}
+
+/**
+ * 触发超管归档云函数：普通用户会话直接跳过（一次云函数请求都不发），
+ * 只有超级管理员在面板手动点击「归档过期数据」时才调用（登录不自动触发）；
+ * 超时 / 报错 / 权限拒绝一律转成结构化结果，
+ * 不抛异常、不 markDirty、不阻断同步，避免普通客户端受云函数影响。
+ */
+function callSuperAdminArchive() {
+  if (!isSuperAdminClient()) {
+    return Promise.resolve({ ok: false, skipped: true, msg: '非超级管理员会话，不触发归档云函数' })
+  }
+  if (!ready()) return Promise.resolve({ ok: false, msg: '云开发未就绪' })
+  if (_superArchiveRunning) return Promise.resolve({ ok: false, skipped: true, msg: '归档任务正在执行' })
+  _superArchiveRunning = true
+  const pending = pendingArchiveTargets()
+  return new Promise((resolve) => {
+    let settled = false
+    let timer = null
+    const finish = (r) => {
+      if (settled) return
+      settled = true
+      if (timer) clearTimeout(timer)
+      _superArchiveRunning = false
+      const result = r || { ok: false, msg: '归档云函数无返回' }
+      _lastSuperArchive = Object.assign({ at: Date.now() }, result)
+      if (result.ok) {
+        clearPendingArchiveTargets(result.cleared)
+        markDirty() // 抬 sync_flags，让其他端感知主表已被云端清理
+      }
+      resolve(result)
+    }
+    timer = setTimeout(() => {
+      finish({ ok: false, msg: '归档云函数响应超时，已跳过（本地同步不受影响）' })
+    }, SUPER_ADMIN_ARCHIVE_TIMEOUT_MS)
+    try {
+      wx.cloud.callFunction({
+        name: SUPER_ADMIN_ARCHIVE_FN,
+        data: {
+          action: 'archiveInvalid',
+          name: 'admin',
+          password: String(readStorage(ADMIN_PWD_KEY, '123') || '123'),
+          pending
+        },
+        success: (res) => finish((res && res.result) || { ok: false, msg: '归档云函数无返回' }),
+        fail: (e) => finish({
+          ok: false,
+          msg: '归档云函数调用失败：' + String((e && (e.errMsg || e.message)) || e)
+        })
+      })
+    } catch (e) {
+      finish({ ok: false, msg: '归档云函数调用异常：' + String((e && (e.errMsg || e.message)) || e) })
+    }
+  })
+}
+
+/** 诊断：最近一次超管归档云函数结果 */
+function getSuperAdminArchiveState() {
+  return Object.assign({}, _lastSuperArchive)
+}
+
+/**
+ * 普通用户同步时：拉回的无效行只写进 sync_flags 的 removed* 通知各端，不删云端主表。
+ * 物理转移（整条写 history + 删主表）统一由超管面板手动操作的 archiveTask 云函数执行，
+ * 这样普通客户端既不承担云函数报错 / 超时风险，也不需要主表放开写权限。
+ */
+function noticeInvalidEntries(entries) {
+  const changes = {}
+  const list = (entries || []).filter((x) => x && x.doc && invalidReason(x.doc))
+  list.forEach((item) => {
+    const id = String(item.doc._id || item.doc.id || '')
+    const cat = archiveCategory(item.collection, item.doc)
+    if (cat === 'message') addChange(changes, 'removedMessages', id)
+    else addChange(changes, 'removedRecords', { id, category: cat })
+  })
+  return { noticed: list.length, changes }
+}
+
+/** 本地三张表与留言缓存：判定过期 / 历史的行直接从本地数据表清除（本地不另存历史表） */
+function pruneLocalInvalidRows() {
+  let removed = 0
+  TABLE_KEYS.forEach((key) => {
+    const rows = readStorage(key, [])
+    if (!Array.isArray(rows) || !rows.length) return
+    const kept = rows.filter((r) => !r || !r.id || isValidDoc(r))
+    if (kept.length !== rows.length) {
+      removed += rows.length - kept.length
+      writeStorage(key, kept)
+    }
+  })
+  const msgs = readStorage(MSG_KEY, [])
+  if (Array.isArray(msgs) && msgs.length) {
+    const keptMsgs = msgs.filter((m) => !m || !m.id || isValidDoc(m))
+    if (keptMsgs.length !== msgs.length) {
+      removed += msgs.length - keptMsgs.length
+      writeStorage(MSG_KEY, keptMsgs)
+    }
+  }
+  if (removed) tableMod.invalidateCache()
+  return removed
 }
 
 /** 分页拉取整个集合：小程序端单次 get 上限 20 条。
@@ -826,6 +1305,8 @@ function markCollectionMissing(name) {
 }
 
 async function pullAll(collectionName) {
+  // 熔断期内不再发任何读请求（返回 null = 拉取失败，调用方跳过合并，本地缓存保持原样）
+  if (readQuotaBlocked()) return null
   const all = []
   const query = (s) =>
     db().collection(collectionName).orderBy('_id', 'asc').skip(s).limit(PULL_PAGE).get()
@@ -839,6 +1320,12 @@ async function pullAll(collectionName) {
         const msg = String((e && (e.errMsg || e.message)) || e)
         // 集合不存在重试也不会出现，立即退出，省掉 3 次无谓退避
         if (isCollectionMissing(msg)) throw e
+        // 读配额超限（套餐额度用尽）：重试只会继续失败并消耗请求，
+        // 立即全局熔断所有云端读取，冷却期内只用本地缓存
+        if (isReadQuotaError(msg)) {
+          noteReadQuotaError(msg)
+          throw e
+        }
         const limited = /-405015|exceed|frequency|throttl|too many|limit/i.test(msg)
         await sleep(limited ? 600 * (attempt + 1) : 150 * (attempt + 1))
       }
@@ -878,6 +1365,12 @@ async function pullAll(collectionName) {
       const empty = []
       empty.missing = true // 调用方可据此跳过该分类的「远端为空」删除同步
       return empty
+    }
+    if (isReadQuotaError(msg)) {
+      noteReadQuotaError(msg)
+      _lastPullError = collectionName + '：读请求配额用尽，已暂停云端读取（本地缓存可用）'
+      // 全局提示已打过，不再逐集合 console.error 刷屏
+      return null
     }
     _lastPullError = collectionName + '：' + msg
     console.error('[cloud.pullAll 失败]', _lastPullError)
@@ -936,24 +1429,26 @@ async function pullRecords() {
   return all
 }
 
-/** 标记云端记录无效（历史数据保留，不删除；创建者有写权限） */
+/** 使云端记录无效：只打 isHistory 标记（不删主表）；物理转移由超管云函数统一执行。
+ *  无写权限（他人创建）时返回 false，留在待归档队列，随超管云函数的 pending 一起转移。 */
 async function invalidateRecord(id, category, city) {
   if (!ready() || !id) return false
   const cat = category || recordCategory({ id })
   const col = recordCollection(cat, city)
   try {
-    await db().collection(col).doc(recordDocId(id, cat)).update({ data: { isHistory: true, invalidAt: Date.now() } })
+    await db().collection(col).doc(recordDocId(id, cat))
+      .update({ data: { isHistory: true, invalidAt: Date.now() } })
     // 同步过程内部不再 markDirty / 抬远端 rev（理由同 pushRecord）
     return true
   } catch (e) {
-    return false
+    return isDocNotFound(e) // 主表已无该文档：视为处理完成
   }
 }
 
 /** 检查云端单条记录是否有效：存在、未标记历史（isHistory）、未过期（expireAt）。
  * 返回 true = 有效（或无法判定，不阻断操作）；false = 云端已删除 / 标记历史 / 已过期 */
 async function checkRecordValid(id, category, city) {
-  if (!ready() || !id) return true
+  if (!ready() || !id || readQuotaBlocked()) return true
   const cat = category || recordCategory({ id })
   const col = recordCollection(cat, city)
   try {
@@ -1350,22 +1845,21 @@ async function pullMsgs() {
   return pullAll(cityTable('messages', currentCityName()))
 }
 
-/** 标记云端留言无效（历史数据保留，不删除） */
+/** 使云端留言无效：只打 isHistory 标记（不删主表）；物理转移由超管云函数统一执行 */
 async function invalidateMsg(id, city) {
   if (!ready() || !id) return false
+  const col = cityTable('messages', city || currentCityName())
   try {
-    await db()
-      .collection(cityTable('messages', city || currentCityName()))
-      .doc(id)
+    await db().collection(col).doc(id)
       .update({ data: { isHistory: true, invalidAt: Date.now() } })
     // 同步过程内部不再 markDirty / 抬远端 rev（理由同 pushRecord）
     return true
   } catch (e) {
-    return false
+    return isDocNotFound(e)
   }
 }
 
-/** 按搭子记录 id 批量标记关联留言无效（仅创建者自己的留言有权限） */
+/** 按搭子记录 id 批量标记关联留言无效（仅创建者自己的留言有权限；随后由全量同步归档） */
 async function invalidateMsgsByBuddy(buddyId, city) {
   if (!ready() || !buddyId) return false
   try {
@@ -1644,7 +2138,7 @@ async function backfillRemoteAddresses(remote) {
   return filled
 }
 
-/** 本地删除记录：加入待标记无效队列，下次同步时在云端打 isHistory 标记
+/** 本地删除记录：加入待归档队列，下次同步时把云端整条迁入 history 并从主表删除
  * 队列项带 category，确保本地行已删除后仍能定位到对应的云端集合；兼容旧版纯 id 队列项 */
 function markRecordInvalid(id, category, city) {
   if (!id) return
@@ -1693,6 +2187,8 @@ function emptySyncOut() {
     removed: 0,
     invalidated: 0,
     addressFilled: 0,
+    archived: 0,
+    pendingArchive: 0,
     fullyPulled: false,
     notified: false
   }
@@ -1700,7 +2196,7 @@ function emptySyncOut() {
 
 function mergeSyncOut(out, src) {
   if (!src) return
-  ;['pushed', 'pushFailed', 'pulled', 'msgsPulled', 'venueInfoPulled', 'removed', 'invalidated', 'addressFilled']
+  ;['pushed', 'pushFailed', 'pulled', 'msgsPulled', 'venueInfoPulled', 'removed', 'invalidated', 'addressFilled', 'archived', 'pendingArchive']
     .forEach((key) => { out[key] += Number(src[key]) || 0 })
   out.fullyPulled = out.fullyPulled || src.fullyPulled === true
   if (src.notified) out.notified = true
@@ -1726,8 +2222,10 @@ async function syncAll(options) {
   console.log('[loc][cloud.syncAll] start_city=', syncCity, 'forceFull=', !!(options && options.forceFull))
   const cityChanged = String(readStorage(LAST_CITY_KEY, '') || '') !== syncCity
   const lastRev0 = Number(readStorage(lastRevKey(syncCity), 0)) || 0
+  const quotaBlocked = readQuotaBlocked()
   // 本地已有同步基准（lastRev0 > 0）时不再全量：启动先用本地缓存，检测到同步标识变化才增量拉取
-  const full = !!(options && options.forceFull) || lastRev0 <= 0 || cityChanged
+  // 读配额熔断期内禁止全量：否则每次冷启动都会重复拉 4 个集合，配额越用越超
+  const full = !quotaBlocked && (!!(options && options.forceFull) || lastRev0 <= 0 || cityChanged)
   if (!(await waitForSync())) return out
   if (_pushTimer) {
     clearTimeout(_pushTimer)
@@ -1742,8 +2240,8 @@ async function syncAll(options) {
     let pulledRev = 0
     const forceAdminFull = _forceNextFull
     _forceNextFull = false
-    out.fullSync = !!(full || forceAdminFull)
-    if (full || forceAdminFull) {
+    out.fullSync = !quotaBlocked && !!(full || forceAdminFull)
+    if (!quotaBlocked && (full || forceAdminFull)) {
       // 首次同步 / 切城市 / 管理端直接写云端后：推送本地新增 + 拉取云端合并
       changes = await doSyncAll(out)
     } else {
@@ -1753,7 +2251,7 @@ async function syncAll(options) {
       // 仅接受当前城市（登录 / 设置城市）的标志，非同城标志忽略
       const last = Number(readStorage(lastRevKey(syncCity), 0)) || 0
       const remote = await getRemoteSyncInfo(syncCity)
-      if (remote.valid && remote.city === syncCity && remote.rev >= 0 && remote.rev > last) {
+      if (!readQuotaBlocked() && remote.valid && remote.city === syncCity && remote.rev >= 0 && remote.rev > last) {
         if (remote.scope === 'full') {
           out.fullSync = true
           changes = await doSyncAll(out)
@@ -1950,7 +2448,8 @@ async function pushLocalChanges(out, hints) {
   // 分批推送（每批并发 PUSH_BATCH_SIZE，批间让出主线程）；成功 / 失败都继续后续步骤
   if (pushJobs.length) await runBatched(pushJobs, PUSH_BATCH_SIZE, (job) => job())
 
-  // 3. 处理待标记无效队列：云端打 isHistory 标记（不删除）；失败保留待下次重试（分批并发）
+  // 3. 处理待标记无效队列：只打 isHistory 标记并通知各端；物理转移由超管云函数执行，
+  //    无写权限的（他人创建）留在队列，登录超管时随 pending 交给云函数统一转移
   const invIds = readStorage(PENDING_INVALIDS, [])
   if (invIds.length) {
     const rest = new Array(invIds.length)
@@ -1984,6 +2483,10 @@ async function pushLocalChanges(out, hints) {
 
 async function doSyncAll(out) {
   const localChanges = await pushLocalChanges(out, takeChangeHints())
+  // 本地表 / 留言缓存：过期或历史行直接清除，不等云端，避免本地缓存持续膨胀
+  pruneLocalInvalidRows()
+  // 读配额熔断期内只保留推送，不再并发拉 4 个集合（避免继续消耗配额 / 刷屏）
+  if (readQuotaBlocked()) return localChanges
 
   // 4. 拉取云端记录合并到本地（多端一致：云端为准）
   //  - 远端标记 isHistory / 已物理删除 → 本地同步移除（其他端的删除在本机生效）
@@ -1996,6 +2499,20 @@ async function doSyncAll(out) {
   const remote = await pullRecords()
   if (!remote) {
     return localChanges
+  }
+  /** 拉回主表中判定过期 / 成为历史的存量行：只通知各端，不删云端主表、不发云函数 */
+  const noticeAndReturn = async (msgs) => {
+    const city = currentCityName()
+    const entries = []
+    ;(remote || []).forEach((doc) => {
+      if (invalidReason(doc)) entries.push({ collection: cityTable(COL_BUDDY, city), doc, city })
+    })
+    ;(Array.isArray(msgs) ? msgs : []).forEach((doc) => {
+      if (invalidReason(doc)) entries.push({ collection: cityTable('messages', city), doc, city })
+    })
+    const res = noticeInvalidEntries(entries)
+    if (res.noticed) out.pendingArchive = (out.pendingArchive || 0) + res.noticed
+    return appendChanges(localChanges, res.changes)
   }
   const failedCats = remote.failedCats || []
   const missingCats = remote.missingCats || []
@@ -2108,7 +2625,7 @@ async function doSyncAll(out) {
   //    拉取失败 → 跳过留言合并（本地数据保留）
   const remoteMsgs = await remoteMsgsPromise
   if (!remoteMsgs) {
-    return localChanges
+    return noticeAndReturn(null)
   }
   const local = readStorage(MSG_KEY, [])
   const localMsgs = Array.isArray(local) ? local : []
@@ -2221,7 +2738,7 @@ async function doSyncAll(out) {
     out.fullyPulled = failedCats.length === 0
   }
 
-  return localChanges
+  return noticeAndReturn(remoteMsgs)
 }
 
 /* ---------------- 按变化 id 增量同步 ---------------- */
@@ -2247,11 +2764,13 @@ async function mapLimit(items, limit, mapper) {
 async function fetchDocsByIds(collectionName, ids, toRow) {
   const list = (ids || []).map((id) => String(id || '')).filter(Boolean)
   const results = await mapLimit(list, FETCH_CONCURRENCY, async (id) => {
+    if (readQuotaBlocked()) return { ok: false }
     try {
       const res = await db().collection(collectionName).doc(id).get()
       const d = res && res.data
       return { ok: true, doc: d ? (toRow ? toRow(d, id) : Object.assign({}, d, { id })) : null }
     } catch (e) {
+      if (isReadQuotaError(e)) { noteReadQuotaError(e); return { ok: false } }
       return isDocNotFound(e) ? { ok: true, doc: null } : { ok: false }
     }
   })
@@ -2302,12 +2821,14 @@ async function fetchRecordDocs(items, tableRows) {
     if (!id) return { ok: false }
     const candidates = recordCandidates(item, tableRows)
     for (const cat of candidates.list) {
+      if (readQuotaBlocked()) return { ok: false }
       try {
         const res = await db().collection(recordCollection(cat))
           .doc(recordDocId(id, cat)).get()
         const d = res && res.data
         return { ok: true, doc: d ? Object.assign({}, d, { id, category: cat }) : null }
       } catch (e) {
+        if (isReadQuotaError(e)) { noteReadQuotaError(e); return { ok: false } }
         if (isDocNotFound(e)) continue
         return { ok: false }
       }
@@ -2543,6 +3064,7 @@ function mergeRemoteVenueInfo(suppDocs, detailDocs, removedSupp, removedDetail, 
 
 /** 按 sync_flags.changes 拉取变化文档并更新本地 storage；任一关键 id 网络失败则不推进 rev，下轮重试 */
 async function applyRemoteChanges(changes, rev, out) {
+  if (readQuotaBlocked()) return false
   const tableRows = tableRowsSnapshot()
   const city = currentCityName()
   const [records, msgs, supps, details] = await Promise.all([
@@ -2552,6 +3074,31 @@ async function applyRemoteChanges(changes, rev, out) {
     fetchDocsByIds(cityTable(COL_VENUE_DETAILS, city), changes.details, (d, id) => Object.assign({}, d, { id }))
   ])
   if (records.failed || msgs.failed || supps.failed || details.failed) return false
+
+  // 增量拉回的文档若已判定过期 / 成为历史：只通知各端（不删主表、不发云函数）；
+  // 下面的合并会按 removed* / isValidDoc 把该行从本地移除。
+  const archiveEntries = []
+  ;(records.docs || []).forEach((d) => {
+    if (!invalidReason(d)) return
+    const cat = recordCategory(d)
+    archiveEntries.push({
+      collection: recordCollection(cat, city),
+      doc: Object.assign({}, d, { _id: recordDocId(String(d.id || ''), cat) }),
+      city
+    })
+  })
+  ;(msgs.docs || []).forEach((d) => {
+    if (!invalidReason(d)) return
+    archiveEntries.push({
+      collection: cityTable('messages', city),
+      doc: Object.assign({}, d, { _id: d.id }),
+      city
+    })
+  })
+  if (archiveEntries.length) {
+    const res = noticeInvalidEntries(archiveEntries)
+    out.pendingArchive = (out.pendingArchive || 0) + res.noticed
+  }
 
   mergeRemoteRecords(
     records.docs,
@@ -2680,14 +3227,37 @@ function adminMarkMsgInvalid(id) {
   return adminLocalFirst('markMsgInvalid', { id }, () => invalidateMsg(id))
 }
 
-/** 管理员把云端已过期数据标记为历史数据保留（不删除） */
+/** 管理员「归档过期数据」：仅超级管理员会话可触发超管归档云函数，
+ *  云端服务端权限扫表 + 写 history + 删主表，客户端不承担报错 / 超时 / 权限风险。 */
 function adminMarkExpired() {
-  return callAdmin('markExpired', {})
+  if (!isSuperAdminClient()) {
+    return Promise.resolve({ ok: false, msg: '仅超级管理员可执行归档' })
+  }
+  return callSuperAdminArchive().then((r) => {
+    if (r.ok) return { ok: true, msg: '已归档 ' + (Number(r.archived) || 0) + ' 条到 history', archived: Number(r.archived) || 0 }
+    return r
+  })
 }
 
-/** 管理员查询历史数据统计（free / training / buddy / message） */
-function adminHistoryStats() {
-  return callAdmin('historyStats', {})
+/** 管理员查询历史数据统计：唯一 history 表按 category 计数（历史表不参与常规拉取）。
+ *  scope 省略 = 只统计当前城市（按行内 cityCode 过滤）；'all' = 统计全部城市。 */
+async function adminHistoryStats(scope) {
+  const stats = { free: 0, training: 0, buddy: 0, message: 0 }
+  const code = scope === 'all' ? '' : cityCode(currentCityName())
+  if (!ready() || readQuotaBlocked()) {
+    return { ok: false, msg: '云开发未就绪或读配额熔断中', stats, cityCode: code || 'all' }
+  }
+  const col = db().collection(HISTORY_COLLECTION)
+  await Promise.all(Object.keys(stats).map(async (cat) => {
+    try {
+      const res = await col.where(code ? { category: cat, cityCode: code } : { category: cat }).count()
+      stats[cat] = Number(res && res.total) || 0
+    } catch (e) {
+      // 集合不存在 / 读配额熔断：按 0 计，不阻断其它分类
+      if (isReadQuotaError(e)) noteReadQuotaError(e)
+    }
+  }))
+  return { ok: true, stats, cityCode: code || 'all' }
 }
 
 /**
@@ -2713,9 +3283,51 @@ function dailyStatsReport() {
   })
 }
 
-/** 管理员按分类一键删除历史数据：cat = free | training | buddy | message | all */
-function adminDeleteHistory(cat) {
-  return callAdmin('deleteHistory', { cat })
+/** 管理员按分类清理历史表：cat = free | training | buddy | message | all
+ *  scope 省略 = 只清理当前城市（按行内 cityCode 过滤，避免误删其他城市）；'all' = 全部城市。
+ *  只读写 history（管理员主动操作，不属于客户端常规拉取）；
+ *  小程序端不支持 where().remove()，故分页取 id 后逐条 doc().remove()。 */
+async function adminDeleteHistory(cat, scope) {
+  if (!ready() || readQuotaBlocked()) {
+    return { ok: false, msg: '云开发未就绪或读配额熔断中' }
+  }
+  const cats = cat === 'all' || !cat
+    ? ['free', 'training', 'buddy', 'message']
+    : [String(cat)]
+  const code = scope === 'all' ? '' : cityCode(currentCityName())
+  const col = db().collection(HISTORY_COLLECTION)
+  let deleted = 0
+  for (const c of cats) {
+    let skip = 0
+    for (;;) {
+      let res
+      try {
+        res = await col.where(code ? { category: c, cityCode: code } : { category: c })
+          .orderBy('_id', 'asc').skip(skip).limit(PULL_PAGE).get()
+      } catch (e) {
+        if (isReadQuotaError(e)) noteReadQuotaError(e)
+        break // 集合不存在 / 读取失败：该分类按 0 条处理
+      }
+      const rows = (res && res.data) || []
+      if (!rows.length) break
+      const ids = rows.map((d) => String((d && (d._id || d.id)) || '')).filter(Boolean)
+      await runBatched(ids, ARCHIVE_BATCH_SIZE, async (id) => {
+        try {
+          await col.doc(id).remove()
+          deleted++
+        } catch (e) { /* 删除失败保留，下次清理重试 */ }
+      })
+      if (rows.length < PULL_PAGE) break
+      skip += PULL_PAGE
+      await yieldToMain()
+    }
+  }
+  return {
+    ok: true,
+    msg: '已清理 ' + (code || '全部城市') + ' ' + deleted + ' 条历史数据',
+    deleted,
+    cityCode: code || 'all'
+  }
 }
 
 /** 管理员数据备份：按所选分类导出 JSON 到云端 backup/，返回 fileID 与统计 */
@@ -2753,6 +3365,8 @@ function setBackupInfo(info) {
         payload.welcomeCloudPath || (city ? 'backup/welcome_' + city + '.mp4' : 'backup/welcome.mp4')
       )
       target.welcomeUpdatedAt = now
+      // 上传欢迎视频即视为启用（覆盖之前的「关闭欢迎视频」标记）
+      target.welcomeVideoOn = true
     }
     if (coverFileID) {
       target.coverFileID = coverFileID
@@ -2930,6 +3544,49 @@ function clearCityBackupInfo(info) {
       return { ok: false, msg: (e && (e.errMsg || e.message)) || '清除配置失败' }
     }
     return { ok: true, msg: '已清除', city, fields, removedFileIDs }
+  })()
+}
+
+/**
+ * 管理员 / 超级管理员：设置欢迎视频开关（welcomeVideoOn）。
+ * on=true 启用（播放欢迎视频）；on=false 关闭（启动时不播放欢迎视频，也不播放默认欢迎视频）。
+ * 存 sync_flags/backup 的根字段（通用）或 cities[city]（城市专属），客户端启动时直读。
+ */
+function setVideoOn(info) {
+  const payload = info || {}
+  const city = String(payload.city || '').trim()
+  const on = !!payload.on
+  if (!ready()) return Promise.resolve({ ok: false, msg: '云开发未配置' })
+  const col = db().collection('sync_flags')
+  return (async () => {
+    let prev = {}
+    try {
+      const old = await col.doc('backup').get()
+      prev = (old && old.data) || {}
+    } catch (e) {
+      if (!isDocNotFound(e)) {
+        return { ok: false, msg: (e && (e.errMsg || e.message)) || '读取备份信息失败' }
+      }
+      prev = {}
+    }
+    delete prev._id
+    delete prev._openid
+    const next = Object.assign({}, prev, { updatedAt: Date.now() })
+    if (city) {
+      const cities = Object.assign({}, prev.cities || {})
+      const entry = Object.assign({}, cities[city] || {})
+      entry.welcomeVideoOn = on
+      cities[city] = entry
+      next.cities = cities
+    } else {
+      next.welcomeVideoOn = on
+    }
+    try {
+      await col.doc('backup').set({ data: next })
+    } catch (e) {
+      return { ok: false, msg: (e && (e.errMsg || e.message)) || '保存欢迎视频开关失败' }
+    }
+    return { ok: true, msg: on ? '欢迎视频已启用' : '欢迎视频已关闭', city, on }
   })()
 }
 
@@ -3518,6 +4175,7 @@ async function refreshUsers(localUsers) {
   const cloudDocs = []
   const query = (s) =>
     db().collection('user').where({ type: 'account' }).orderBy('_id', 'asc').skip(s).limit(USER_PULL_PAGE).get()
+  if (readQuotaBlocked()) return false
   try {
     const first = await query(0)
     const firstData = (first && first.data) || []
@@ -3540,6 +4198,7 @@ async function refreshUsers(localUsers) {
       }
     }
   } catch (e) {
+    if (isReadQuotaError(e)) noteReadQuotaError(e)
     return false
   }
   // 2) 本地有、云端没有的账号 → 分批异步补写云端（避免一次性并发大量写入）
@@ -3756,6 +4415,12 @@ module.exports = {
   getStorageDiagnostics,
   getLastPullError,
   getMissingCollections,
+  getReadQuotaState,
+  getArchiveDiagnostics,
+  getArchivePending,
+  getSuperAdminArchiveState,
+  callSuperAdminArchive,
+  runSuperAdminArchive: callSuperAdminArchive,
   forceFullReload,
   deleteSupplement,
   fetchUserDetail,
@@ -3798,6 +4463,7 @@ module.exports = {
   setBackupInfo,
   setWelcomeInfo,
   clearCityBackupInfo,
+  setVideoOn,
   setDefaultLogos,
   listDefaultLogoKeys,
   saveBroadcastPlan,

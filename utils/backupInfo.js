@@ -196,6 +196,14 @@ async function _readBackupInfo() {
     info.welcomeOn = welcomeOn
     info.welcomeText = welcomeText
     info.welcomeSet = welcomeSet
+    // 欢迎视频开关：城市专属 > 通用；未设置时默认启用（true），关闭（false）则不播放欢迎视频
+    let welcomeVideoOn = true
+    if (cityCfg && typeof cityCfg.welcomeVideoOn === 'boolean') {
+      welcomeVideoOn = !!cityCfg.welcomeVideoOn
+    } else if (typeof info.welcomeVideoOn === 'boolean') {
+      welcomeVideoOn = !!info.welcomeVideoOn
+    }
+    info.welcomeVideoOn = welcomeVideoOn
     // 缺少根路径时从已有 fileID 前缀推导（与云函数 getBackupStorageInfo 逻辑一致）
     if (info.root) {
       // 统一保留末尾斜杠，供 welcomeVideo 等 root + cloudPath 拼接使用
@@ -216,7 +224,9 @@ async function _readBackupInfo() {
       info.welcomeFileID ||
       info.coverFileID ||
       (info.logoFileIDs && info.logoFileIDs.length) ||
-      (info.defaultLogoFileIDs && info.defaultLogoFileIDs.length))
+      (info.defaultLogoFileIDs && info.defaultLogoFileIDs.length) ||
+      typeof info.welcomeVideoOn === 'boolean' ||
+      typeof info.welcomeOn === 'boolean')
   ) {
     info._city = city
     writeStorage(BACKUP_INFO_KEY, info)

@@ -542,7 +542,7 @@ module.exports.locText = locText
           </block>
         </view>
       </view>
-      <view class="bt-empty" wx:if="{{!buddySections.length}}">{{listSearchText ? '未找到匹配的搭子' : '三个月内暂无搭子记录'}}</view>
+      <view class="bt-empty" wx:if="{{!buddySections.length}}">{{listSearchText ? '未找到匹配的搭子' : '发布信息，让搭子主动联系你'}}</view>
       <view class="list-loading" wx:if="{{buddyTableMore}}" bindtap="onBuddyTableMore">加载更多搭子 · 已显示 {{buddyTableShown}}/{{buddyTableTotal}}</view>
       <view class="list-bottom-space"></view>
     </scroll-view>
@@ -2511,7 +2511,7 @@ module.exports.locText = locText
           <view class="admin-menu-group">
             <view class="admin-user-head">
               <text class="admin-user-count">云端历史数据统计</text>
-              <text class="admin-user-del-all" bindtap="onHistoryMark">标记过期数据</text>
+              <text class="admin-user-count">归档请到「超级管理员 - 过期归档」</text>
             </view>
             <view class="history-table-head">
               <text class="history-col-name">分类</text>
@@ -2602,6 +2602,17 @@ module.exports.locText = locText
               >
                 <text class="super-tab-icon">🛠️</text>
                 <text class="super-tab-label">开发者工具</text>
+              </view>
+              <view
+                class="super-tab-item {{superTab === 'archive' ? 'active' : ''}}"
+                data-tab="archive"
+                bindtap="onSuperTabTap"
+              >
+                <view class="super-tab-icon-wrap">
+                  <text class="super-tab-icon">🗃️</text>
+                  <text class="super-tab-badge" wx:if="{{archivePending > 0}}">{{archivePending}}</text>
+                </view>
+                <text class="super-tab-label">过期归档</text>
               </view>
             </view>
             <view class="admin-menu-group" wx:if="{{superTab === 'reset'}}">
@@ -2810,6 +2821,40 @@ module.exports.locText = locText
                   </view>
                 </view>
                 <text class="dev-tool-result" wx:if="{{devToolResult}}">{{devToolResult}}</text>
+              </view>
+            </view>
+            <!-- 超级管理员：过期归档（紧接「开发者工具」）——归档执行权只在超管面板 -->
+            <view class="admin-menu-group" wx:elif="{{superTab === 'archive'}}">
+              <view class="super-section">
+                <text class="super-title">过期归档</text>
+                <text class="super-desc">各城市的过期 / 历史数据由 sync_flags 提示新增并累计计数，不自动转移；仅在此处手动执行时，云端把全部城市 poi / buddy_records / messages 主表的无效行整条迁入唯一的 history 表并从主表删除，成功后计数复位。</text>
+                <view class="archive-pending-card">
+                  <text class="archive-pending-label">待归档提醒</text>
+                  <text class="archive-pending-value">{{archivePending > 0 ? archivePending + ' 条新增' : '暂无新增'}}</text>
+                </view>
+                <text class="archive-pending-tip" wx:if="{{archivePendingTip}}">{{archivePendingTip}}</text>
+                <view class="super-reset-btn {{archiveRunning ? 'disabled' : ''}}" bindtap="onArchiveRun">
+                  {{archiveRunning ? '归档中…' : (archivePendingText || '归档过期数据')}}
+                </view>
+                <text class="super-desc archive-hint">没有定时触发器、不随登录自动执行；超管不操作时计数持续累计，主表无效行仍会被各端过滤，不影响使用。历史表的统计 / 备份 / 清理仍在主页「历史数据」。</text>
+                <view class="archive-stat-grid">
+                  <view class="archive-stat-item">
+                    <text class="archive-stat-label">历史球场</text>
+                    <text class="archive-stat-value">{{historyStats ? historyStats.free : '—'}}</text>
+                  </view>
+                  <view class="archive-stat-item">
+                    <text class="archive-stat-label">历史场馆</text>
+                    <text class="archive-stat-value">{{historyStats ? historyStats.training : '—'}}</text>
+                  </view>
+                  <view class="archive-stat-item">
+                    <text class="archive-stat-label">历史搭子</text>
+                    <text class="archive-stat-value">{{historyStats ? historyStats.buddy : '—'}}</text>
+                  </view>
+                  <view class="archive-stat-item">
+                    <text class="archive-stat-label">历史留言</text>
+                    <text class="archive-stat-value">{{historyStats ? historyStats.message : '—'}}</text>
+                  </view>
+                </view>
               </view>
             </view>
             <view class="admin-menu-group" wx:elif="{{superTab === 'adminAuth'}}">

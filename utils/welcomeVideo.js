@@ -451,21 +451,25 @@ function resolveStartupMedia() {
   return backupInfo
     .getBackupInfo()
     .then((info) => {
+      // 欢迎视频开关关闭（welcomeVideoOn=false）：不解析 / 不播放欢迎视频，包括默认欢迎视频
+      const videoOff = !!(info && info.welcomeVideoOn === false)
       const coverSyncAt = String((info && info.coverUpdatedAt) || '')
       const welcomeSyncAt = String((info && info.welcomeUpdatedAt) || '')
       const coverFresh = !!(coverLocal && coverSyncAt && String(localCoverMeta.syncAt || '') === coverSyncAt)
-      const welcomeFresh = !!(welcomeLocal && welcomeSyncAt && String(readStorage(welcomeSyncKey(), '') || '') === welcomeSyncAt)
+      const welcomeFresh = !videoOff && !!(welcomeLocal && welcomeSyncAt && String(readStorage(welcomeSyncKey(), '') || '') === welcomeSyncAt)
 
       return Promise.all([
         coverFresh ? Promise.resolve(coverLocal) : resolveCoverRemote(),
-        welcomeFresh ? Promise.resolve(welcomeLocal) : resolveRemoteVideo()
+        videoOff ? Promise.resolve(null) : (welcomeFresh ? Promise.resolve(welcomeLocal) : resolveRemoteVideo())
       ]).then(([coverRemote, welcomeRemote]) => {
         let cover = coverFresh ? coverLocal : coverRemote || null
-        let welcome = welcomeFresh ? welcomeLocal : welcomeRemote || null
-        // cover 视频与 welcome 视频缺一时用另一个替代
-        if (!cover && welcome) cover = Object.assign({}, welcome, { substituted: true })
-        if (!welcome && cover && cover.type === 'video') {
-          welcome = Object.assign({}, cover, { substituted: true })
+        let welcome = videoOff ? null : (welcomeFresh ? welcomeLocal : welcomeRemote || null)
+        // cover 视频与 welcome 视频缺一时用另一个替代（关闭欢迎视频时不替代）
+        if (!videoOff) {
+          if (!cover && welcome) cover = Object.assign({}, welcome, { substituted: true })
+          if (!welcome && cover && cover.type === 'video') {
+            welcome = Object.assign({}, cover, { substituted: true })
+          }
         }
         return { cover: cover || null, welcome: welcome || null }
       })
