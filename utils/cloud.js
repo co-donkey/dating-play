@@ -256,6 +256,17 @@ function noteArchivePending(n) {
   try {
     const doc = db().collection(ARCHIVE_PENDING_COLLECTION).doc(ARCHIVE_PENDING_DOC)
     doc.update({ data: { count: db().command.inc(count), updatedAt: Date.now() } })
+      .then((res) => {
+        // 与 bumpRev 同理：部分基础库对不存在文档的 update 是静默空操作（stats.updated = 0），
+        // 必须检测并转走 set 创建，否则提示计数永远建不出来
+        const updated = res && res.stats ? Number(res.stats.updated) : 1
+        if (updated === 0) {
+          const err = new Error('document not exist (update no-op)')
+          err.errCode = -502004
+          throw err
+        }
+        return res
+      })
       .catch((e) => {
         // 首次新增时文档还不存在：创建它。并发创建以最后一个为准，
         // count 只是提醒量级、不要求绝对精确；非「文档不存在」的失败一律静默跳过
@@ -714,6 +725,31 @@ function bumpRemoteRevForCity(city, changes, opts) {
   const update = () =>
     db().collection('sync_flags').doc(docId).update({
       data: Object.assign({ rev: db().command.inc(1) }, base)
+    }).then((res) => {
+      // 关键：部分基础库对「不存在的文档」执行 update 不抛错而是空操作（stats.updated = 0），
+      // 若不检测就会误判成功，标志文档永远建不出来、各端永远收不到增量通知
+      // （只在基线/清缓存时才能拉到新数据）。检测到空操作时抛「文档不存在」错误，转走下方 set 创建。
+      const stats = res && res.stats
+      const updated = stats ? Number(stats.updated) : null
+      if (updated === 0) {
+        const err = new Error('document not exist (update no-op)')
+        err.errCode = -502004
+        throw err
+      }
+      if (updated === null) {
+        // 当前基础库的 update 返回值里没有 stats，无法直接判断：读回校验一次。
+        // 读不到（rev 仍为 0）说明 update 是静默空操作，同样转走 set 创建。
+        return db().collection('sync_flags').doc(docId).get().then((check) => {
+          const rev = Number((check && check.data && check.data.rev) || 0)
+          if (!(rev >= 1)) {
+            const err = new Error('document not exist (update no-op, no stats)')
+            err.errCode = -502004
+            throw err
+          }
+          return res
+        })
+      }
+      return res
     })
   const create = () =>
     db().collection('sync_flags').doc(docId).set({
@@ -723,17 +759,26 @@ function bumpRemoteRevForCity(city, changes, opts) {
   // 多端极端情况下也只是原子 inc 计数，不会触发任何归档动作
   const pendingCount = o.skipPendingNote ? 0 : pendingArchiveCount(changes)
   return update()
-    .then(() => { noteArchivePending(pendingCount); finish(true); return true })
+    .then(() => {
+      console.log('[cloud.bumpRev] 同步标志已更新 doc=', docId, 'rev+1, 变化=', JSON.stringify(norm || {}))
+      noteArchivePending(pendingCount); finish(true); return true
+    })
     .catch((e) => {
       // 只有「文档不存在」才创建；网络 / 权限失败不能 set，否则会把 rev 重置为 1
+      const msg = String((e && (e.errMsg || e.message || e.errCode)) || e)
       if (!isDocNotFound(e)) {
+        console.error('[cloud.bumpRev] 抬标志失败（其他端收不到更新通知）doc=', docId, '，若提示集合/权限问题请到云开发控制台把 sync_flags 设为「所有用户可读写」：', msg)
         if (!_bumpWarned) _bumpWarned = true
         finish(false)
         return false
       }
       return create()
-        .then(() => { noteArchivePending(pendingCount); finish(true); return true })
-        .catch(() => {
+        .then(() => {
+          console.log('[cloud.bumpRev] 同步标志已创建 doc=', docId, 'rev=1, 变化=', JSON.stringify(norm || {}))
+          noteArchivePending(pendingCount); finish(true); return true
+        })
+        .catch((e2) => {
+          console.error('[cloud.bumpRev] 创建同步标志失败（其他端收不到更新通知）doc=', docId, '，请到云开发控制台手动创建 sync_flags 集合并设为「所有用户可读写」：', String((e2 && (e2.errMsg || e2.message || e2.errCode)) || e2))
           if (!_bumpWarned) _bumpWarned = true
           finish(false)
           return false
@@ -786,6 +831,7 @@ async function getRemoteSyncInfo(city) {
     const flagCity = String(d.city || '').trim()
     const flagCode = String(d.code || '').trim()
     if (!flagCity || flagCity !== wantCity || (flagCode && flagCode !== code)) {
+      console.warn('[cloud.syncInfo] 标志文档城市不匹配 doc=', syncFlagDocId(wantCity), 'flagCity=', flagCity, 'wantCity=', wantCity, 'flagCode=', flagCode)
       return invalid
     }
     // 旧版标志没有 cities 字段：视为只作用于本城；有则必须包含本城序号
@@ -807,6 +853,14 @@ async function getRemoteSyncInfo(city) {
       valid: true
     }
   } catch (e) {
+    const msg = String((e && (e.errMsg || e.message || e.errCode)) || e)
+    if (isCollectionMissing(msg)) {
+      console.error('[cloud.syncInfo] sync_flags 集合不存在 → 各端永远收不到更新通知。请到云开发控制台创建集合 sync_flags，权限设为「所有用户可读写」')
+    } else if (isDocNotFound(e)) {
+      console.warn('[cloud.syncInfo] 标志文档不存在 doc=', syncFlagDocId(wantCity), '→ 发布端还没有成功抬过标志，请检查发布端控制台的 [cloud.bumpRev] 日志')
+    } else {
+      console.error('[cloud.syncInfo] 读取标志失败：', msg)
+    }
     noteCloudError(e)
     return invalid
   }
@@ -889,9 +943,13 @@ async function pollRemoteChanges() {
   const currentCity = currentCityName()
   const info = await getRemoteSyncInfo(currentCity)
   // 作用域判定：非本城 / 作用域不含本城的标志，即使 rev 变大也不更新本城数据
-  if (!flagAppliesTo(info, currentCity) || info.rev < 0) return
+  if (!flagAppliesTo(info, currentCity) || info.rev < 0) {
+    console.log('[cloud.poll] 忽略远端标志 city=', currentCity, 'rev=', info.rev, 'valid=', info.valid, 'scope=', info.scope, 'cities=', JSON.stringify(info.cities || []))
+    return
+  }
   const last = Number(readStorage(lastRevKey(currentCity), 0)) || 0
   if (info.rev <= last) return
+  console.log('[cloud.poll] 检测到远端更新 city=', currentCity, 'rev=', info.rev, '（本地已同步到', last, '）scope=', info.scope)
   if (info.scope === 'baseline') {
     // 无索引标志（整表重置 / 归档删主表）：该城数据尚未就绪才建「当前城市」基线；
     // 已就绪时仅推进 rev，绝不因为别城标志变化而整表分页扫描
@@ -901,6 +959,7 @@ async function pollRemoteChanges() {
   }
   const out = emptySyncOut()
   const ok = await applyRemoteChanges(info.changes, info.rev, out)
+  console.log('[cloud.poll] 增量拉取完成 ok=', ok, 'pulled=', out.pulled, 'removed=', out.removed, '变化=', JSON.stringify(info.changes || {}))
   if (!ok) {
     _failStreak++
     _retryNotBefore = Date.now() + Math.min(_failStreak * 60000, 300000)
@@ -1219,11 +1278,21 @@ async function pushRecord(row) {
     await db().collection(col).doc(recordDocId(row.id, cat)).set({ data })
     // 同步过程内部不再 markDirty / 抬远端 rev（避免同步自身触发下一轮同步形成循环）；
     // 其他端的通知由 syncAll 成功后统一 bump 一次
+    console.log('[cloud.pushRecord 成功]', row && row.id, '→ 集合:', col, ', city=', data.city)
     return true
   } catch (e) {
     lastPushError = String((e && (e.errMsg || e.message || e.errCode)) || e)
     noteCloudError(e)
-    console.error('[cloud.pushRecord 失败]', row && row.id, '集合:', recordCollection(cat, String(row && row.city || '')), e)
+    const col = recordCollection(cat, String((row && row.city) || ''))
+    const errMsg = String((e && (e.errMsg || e.message || e.errCode)) || e)
+    // 区分「集合不存在」（需到云开发控制台手动创建）与「权限不足」（需放宽为所有用户可读写）
+    if (isCollectionMissing(errMsg)) {
+      console.error('[cloud.pushRecord 失败] 集合不存在，请到云开发控制台手动创建集合「' + col + '」并设为「所有用户可读，仅创建者可写」：', row && row.id, errMsg)
+    } else if (/permission|denied|unauthorized|forbidden/i.test(errMsg)) {
+      console.error('[cloud.pushRecord 失败] 集合「' + col + '」权限不足，请在云开发控制台放宽权限：', row && row.id, errMsg)
+    } else {
+      console.error('[cloud.pushRecord 失败]', row && row.id, '集合:', col, e)
+    }
     return false
   }
 }
@@ -2653,10 +2722,16 @@ async function waitForSync() {
  */
 async function syncAll(options) {
   const out = emptySyncOut()
-  if (!ready()) return out
+  if (!ready()) {
+    console.warn('[cloud.syncAll] 跳过：云端未初始化（ready=false），本地数据不会推送到云端')
+    return out
+  }
   // 客户端请求数超限（-405015）或读配额熔断冷却期内：一次云端请求都不发，
   // 直接跳过本次同步，避免 dirty 清不掉导致每轮轮询重复推送失败、刷屏并延长限流
-  if (clientRateLimited() || readQuotaBlocked()) return out
+  if (clientRateLimited() || readQuotaBlocked()) {
+    console.warn('[cloud.syncAll] 跳过：限流 clientRateLimited=', clientRateLimited(), ', readQuotaBlocked=', readQuotaBlocked())
+    return out
+  }
   const syncCity = currentCityName()
   const explicit = !!(options && (options.forceFull || options.baseline))
   const quotaBlocked = readQuotaBlocked()
@@ -2821,6 +2896,7 @@ async function pushLocalChanges(out, hints) {
     )
     if (!unsynced.length) continue
     out.pushed += unsynced.length
+    console.log('[cloud.pushLocalChanges] 待推送记录', unsynced.length, '条，表:', key, '，ids=', unsynced.map((r) => r.id).join(','))
     // 标记后再推（异步）：避免重复推送（静态搭子不参与标记与推送）
     const marked = rows.map((r) =>
       r && !r.cloudSynced && r.id && !r.fromHot && String(r.id).indexOf('hot-') !== 0
@@ -4618,6 +4694,15 @@ async function fetchUserDetail(nick) {
   } catch (e) {
     if (!isDocNotFound(e)) out.ok = false
   }
+  // 账号 / 登录文档里的头像可能是 cloud:// fileID，先解析成临时 https 地址再返回，
+  // 否则详情页 <image> 无法直接渲染 cloud:// 地址导致头像空白（列表页 refreshUsers 已做同样处理）
+  try {
+    const resolved = await resolveUserAvatars([out.account, out.login])
+    if (resolved[0]) out.account = resolved[0]
+    if (resolved[1]) out.login = resolved[1]
+  } catch (e) {
+    /* 解析失败保留原始值，不阻断详情展示 */
+  }
   return out
 }
 
@@ -4714,10 +4799,16 @@ async function checkAdminName(name) {
 /** 管理端新增 / 更新用户：以昵称为文档 id 写入 user 集合（type = 'account'）。
  * 头像先上传到云存储取 fileID 再写云端，保证跨设备可见；内置 /assets/ 头像原样保留（包内资源无需上传） */
 async function pushUserAccount(profile) {
-  if (!ready() || !profile || !profile.nickname) return false
+  if (!ready() || !profile || !profile.nickname) {
+    console.warn('[cloud][pushUserAccount] 跳过：ready=', ready(), ', profile=', profile && profile.nickname)
+    return false
+  }
   const nick = String(profile.nickname).trim()
   try {
     const avatar = normalizeUploadedMedia(await uploadMedia(profile.avatar))
+    if (!avatar) {
+      console.warn('[cloud][pushUserAccount] 头像为空：原始=', String(profile.avatar || '').slice(0, 60), '，上传后=', avatar)
+    }
     await db()
       .collection('user')
       .doc(userAccountId(nick))
@@ -4738,8 +4829,48 @@ async function pushUserAccount(profile) {
     markDirty()
     return true
   } catch (e) {
+    console.error('[cloud][pushUserAccount] 失败:', nick, (e && (e.errMsg || e.message || e.errCode)) || e)
     return false
   }
+}
+
+/** 把用户列表里的 cloud:// 头像 fileID 批量解析为临时 https 地址（单次最多 50 个），跨端可显示；
+ * 解析失败 / 非 cloud:// 头像原样保留 */
+function resolveUserAvatars(users) {
+  const list = Array.isArray(users) ? users : []
+  const ids = []
+  list.forEach((u) => {
+    const a = String((u && u.avatar) || '')
+    if (a.indexOf('cloud://') === 0 && ids.indexOf(a) < 0) ids.push(a)
+  })
+  if (!ids.length || !wx.cloud || typeof wx.cloud.getTempFileURL !== 'function') {
+    return Promise.resolve(list)
+  }
+  const map = {}
+  const batches = []
+  for (let i = 0; i < ids.length; i += 50) batches.push(ids.slice(i, i + 50))
+  return Promise.all(
+    batches.map(
+      (batch) =>
+        new Promise((resolve) => {
+          wx.cloud.getTempFileURL({
+            fileList: batch,
+            success: (res) => {
+              ;((res && res.fileList) || []).forEach((f) => {
+                if (f && f.fileID && f.tempFileURL) map[f.fileID] = f.tempFileURL
+              })
+              resolve()
+            },
+            fail: () => resolve()
+          })
+        })
+    )
+  ).then(() =>
+    list.map((u) => {
+      if (!u || !map[u.avatar]) return u
+      return Object.assign({}, u, { avatar: map[u.avatar] })
+    })
+  )
 }
 
 /**
@@ -4826,7 +4957,8 @@ async function refreshUsers(localUsers, cities) {
     })
     if ((i + 1) % MERGE_YIELD_EVERY === 0) await yieldToMain()
   }
-  return merged
+  // 跨端用户的头像存的是 cloud:// fileID，解析成临时 https 地址后才能直接渲染
+  return resolveUserAvatars(merged)
 }
 
 /** 管理端彻底删除用户（云端）：从 user 集合删除该用户文档，并删除该用户发布的记录与留言 */

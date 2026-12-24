@@ -1548,6 +1548,18 @@ Page({
             intro: local.intro || account.intro || '',
             contact: local.contact || account.contact || ''
           }
+          // 自愈：云端账号头像为空（如注册时自定义图片上传失败）而本机有头像时，重新同步账号文档（含头像上传）。
+          // 否则管理端始终看不到该用户头像。createdAt 沿用云端原值，避免被重置。
+          if (!account.avatar && user.avatar) {
+            cloudSync.pushUserAccount({
+              nickname,
+              avatar: user.avatar,
+              gender: user.gender,
+              intro: user.intro,
+              contact: user.contact,
+              createdAt: account.createdAt || 0
+            })
+          }
           this._loginWithUser(user)
           return
         }
@@ -11016,6 +11028,9 @@ console.log('onSportTap', name, card)
       skipFillLocation: true,
       skipRedraw: true
     })
+    // 从场馆详情「我找搭子」进入：位置已明确预选（locPicked=true）、时间有初始值，
+    // 表单应视为已填，直接放开「确定」按钮，用户点确定即可保存搭子信息
+    this.setData({ formDirty: true })
   },
 
   /** 距离 point 最近且在 100 米内的球场 / 场馆（同城，排除已删除/隐藏），没有返回 null */
@@ -11338,9 +11353,9 @@ console.log('onSportTap', name, card)
         'form.locDisplayName': poi,
         'form.locPicked': true
       }, () => {
-        // 回填不算用户修改：更新快照，保持「无变化不保存」判定一致
+        // 长按地图点属于用户明确选点：位置已确定，放开「确定」按钮
         if (this.data.showForm && this.data.form && this.data.form.category === 'buddy') {
-          this._formSnapshot = this._formSignature(this.data.form)
+          this.setData({ formDirty: true })
         }
       })
     })
@@ -12709,23 +12724,6 @@ console.log('onSportTap', name, card)
 
   /** 保存到对应的数据表格（data/table-*.js 的 storageKey）；搭子校验基于本地数据，云端同步在保存后异步进行 */
   async saveForm() {
-    // [诊断] 定位「邀请搭子点确定不能提交」：打印表单关键状态，提交成功后输出日志
-    try {
-      const dbg = this.data.form || {}
-      console.log('[saveForm] 进入', JSON.stringify({
-        category: dbg.category,
-        cityReadOnly: this.data.cityReadOnly,
-        name: dbg.name,
-        locPicked: dbg.locPicked,
-        locMode: dbg.locMode,
-        locVenueId: dbg.locVenueId,
-        locationText: dbg.locationText,
-        latitude: dbg.latitude,
-        longitude: dbg.longitude,
-        meetDate: dbg.meetDate,
-        meetTime: dbg.meetTime
-      }))
-    } catch (e) { /* 忽略诊断异常 */ }
     if (!this._guardCityWrite()) return
     this._stopRecording()
     this._stopMeetTimer()
@@ -12768,7 +12766,6 @@ console.log('onSportTap', name, card)
         !!locText &&
         locText !== '点击地图选点' // 用户地图选点 / 手动输入地点
       if (!pickedVenue && !pickedCustom) {
-        console.log('[saveForm] 位置校验失败：locPicked=' + form.locPicked + ' locMode=' + locMode + ' locVenueId=' + form.locVenueId + ' locationText=' + locText)
         wx.showToast({ title: '请选择约定位置', icon: 'none' })
         return
       }
@@ -12776,7 +12773,6 @@ console.log('onSportTap', name, card)
     // 位置自动记入表格，无需手动填写
     const point = this._formPoint()
     if (!point.latitude || !point.longitude || isNaN(point.latitude) || isNaN(point.longitude)) {
-      console.log('[saveForm] 未获取到位置：', point)
       wx.showToast({ title: '未获取到位置，请重新选点', icon: 'none' })
       return
     }
@@ -12852,13 +12848,11 @@ console.log('onSportTap', name, card)
     // 搭子：约定时间必须已在表单中选好（日期和时间都要有），再做合法性校验
     if (isBuddy) {
       if (!String(form.meetDate || '').trim() || !String(form.meetTime || '').trim()) {
-        console.log('[saveForm] 约定时间为空：meetDate=' + form.meetDate + ' meetTime=' + form.meetTime)
         wx.showToast({ title: '请选择约定时间', icon: 'none' })
         return
       }
       const meet = this._parseMeetTs(form.meetDate, form.meetTime)
       if (!meet) {
-        console.log('[saveForm] 约定时间解析失败：meetDate=' + form.meetDate + ' meetTime=' + form.meetTime)
         wx.showToast({ title: '请选择约定时间', icon: 'none' })
         return
       }
@@ -12903,7 +12897,6 @@ console.log('onSportTap', name, card)
       })
       if (conflict) {
         // 不关闭表单，让用户重新输入约定时间（meetAt 直接显示，避免旧格式解析异常）
-        console.log('[saveForm] 两小时间隔冲突：', conflict.id, conflict.meetAt, conflict.meetTs)
         const conflictTime = String(conflict.meetAt || '').match(/\d{1,2}:\d{1,2}$/)
         wx.showToast({
           title: '您在' + (conflictTime ? conflictTime[0] : '之前') + '已约，两次约定间隔少于两小时',
@@ -13043,7 +13036,6 @@ console.log('onSportTap', name, card)
     // markDirty 会保留待同步标志，失败后由 30 秒监测自动重试。
     cloudSync.markDirty()
     cloudSync.syncAll().catch(() => {})
-    console.log('[saveForm] 提交成功 category=' + form.category)
 
     // 搭子：提交成功弹窗，让用户选择「继续发布」或「退出」
     if (form.category === 'buddy') {
@@ -13053,7 +13045,6 @@ console.log('onSportTap', name, card)
         this._formSnapshot = this._formSignature(form)
       } catch (e) {
         this._formSnapshot = null
-        console.error('[saveForm] 计算表单快照异常', e)
       }
       // 等确定按钮置灰渲染完成后再弹窗，避免弹窗期间按钮仍显示为激活
       setTimeout(() => {

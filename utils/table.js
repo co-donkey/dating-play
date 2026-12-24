@@ -377,6 +377,10 @@ function add(category, data) {
     video: data.video || '',
     videoThumb: data.videoThumb || '',
     name: data.name,
+    // 发布者归属：creator = 搭子昵称（或场馆标注者昵称），loginNick = 保存时的登录昵称。
+    // 管理端「发布历史」据此把记录归属到具体用户（_buildReviewUserDetail 的 isMine 依赖这两个字段）
+    creator: data.creator || '',
+    loginNick: data.loginNick || '',
     subtitle: data.subtitle || '',
     desc: data.desc || '',
     address: data.address || '',
