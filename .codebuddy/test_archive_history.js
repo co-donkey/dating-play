@@ -38,6 +38,7 @@ function matchWhere(doc, where) {
     const v = where[k]
     if (v && typeof v === 'object' && v.__in) return v.__in.indexOf(doc[k]) >= 0
     if (v && typeof v === 'object' && v.__lte !== undefined) return doc[k] != null && Number(doc[k]) <= Number(v.__lte)
+    if (v && typeof v === 'object' && v.__neq !== undefined) return doc[k] !== v.__neq
     return doc[k] === v
   })
 }
@@ -78,7 +79,8 @@ function applyData(name, id, data) {
 const dbObj = {
   command: {
     inc: (n) => ({ __inc: n }), push: (a) => ({ __push: a }),
-    in: (a) => ({ __in: a }), lte: (n) => ({ __lte: n }), and: (a) => a, or: (a) => a
+    in: (a) => ({ __in: a }), lte: (n) => ({ __lte: n }), and: (a) => a, or: (a) => a,
+    neq: (v) => ({ __neq: v })
   },
   collection(name) {
     return {

@@ -24,6 +24,8 @@ const POI_BASES = [
 const META_COLLECTION = 'poi_meta'
 const MAX_DISTANCE_KM = 30
 const THREE_MONTHS_MS = 90 * 24 * 60 * 60 * 1000
+/** 本地 POI 缓存新鲜期：期内直接复用缓存，不重复读云端 poi_meta（防止反复 onLoad 刷读配额） */
+const POI_META_FRESH_MS = 5 * 60 * 1000
 /** 客户端单次 get 上限 20 条 */
 const READ_PAGE = 20
 const READ_CONCURRENCY = 8
@@ -72,6 +74,85 @@ function readStorage(key, fallback) {
 
 function writeStorage(key, value) {
   try { wx.setStorageSync(key, value); return true } catch (e) { return false }
+}
+
+/** 本地存储用量（KB）与 key 列表 */
+function storageInfo() {
+  try {
+    const info = wx.getStorageInfoSync()
+    return {
+      currentSize: Number(info.currentSize) || 0,
+      limitSize: Number(info.limitSize) || 0,
+      keys: info.keys || []
+    }
+  } catch (e) {
+    return { currentSize: 0, limitSize: 0, keys: [] }
+  }
+}
+
+/** 实际定位城市存储 key（与 index.js 的 LOCATED_CITY_KEY 一致） */
+const LOCATED_CITY_KEY = 'located_city'
+
+/** 读取实际定位城市（GPS 反查得到，非手动切换的城市） */
+function readLocatedCity() {
+  try {
+    return String(wx.getStorageSync(LOCATED_CITY_KEY) || '').trim()
+  } catch (e) { return '' }
+}
+
+/** 计算需保留缓存的城市集合：实际定位城市 + 当前（最近切换）城市 */
+function keepCitiesFor(currentCity) {
+  const cur = String(currentCity || '').trim()
+  const located = readLocatedCity()
+  const keep = []
+  if (located) keep.push(located)
+  if (cur && cur !== located) keep.push(cur)
+  return keep
+}
+
+/** 清理不在保留集合内的城市 poi_rows_* 缓存，返回清理 key 数 */
+function evictPoiRowsExcept(keepCities) {
+  const keep = (keepCities || []).map((c) => '_' + c + '_')
+  let evicted = 0
+  try {
+    storageInfo().keys.forEach((k) => {
+      if (k.indexOf('poi_rows_') !== 0) return
+      if (keep.some((p) => k.indexOf(p) >= 0)) return
+      try { wx.removeStorageSync(k); evicted++ } catch (e) { /* 忽略 */ }
+    })
+  } catch (e) { /* 忽略 */ }
+  return evicted
+}
+
+/** 剔除缓存里每条 POI 的冗余字段（source/collection/isHistory 恒定或可由缓存 key 推导，fetchLat/Lng/fetchedAt 仅抓取期使用） */
+function trimPoiForCache(poi) {
+  if (!poi) return poi
+  const out = Object.assign({}, poi)
+  delete out.source
+  delete out.collection
+  delete out.isHistory
+  delete out.fetchLat
+  delete out.fetchLng
+  delete out.fetchedAt
+  return out
+}
+
+/**
+ * 写 POI 本地缓存：维持「实际定位城市 + 当前（最近切换）城市」，先清掉不在保留集内的城市缓存再写；
+ * 写入失败再清一轮并重试一次。返回 { ok, evicted }。
+ */
+function writePoiCache(key, value, keepCity) {
+  const kept = keepCitiesFor(keepCity)
+  let evicted = evictPoiRowsExcept(kept)
+  if (writeStorage(key, value)) return { ok: true, evicted }
+  evicted += evictPoiRowsExcept(kept)
+  const ok = writeStorage(key, value)
+  return { ok, evicted }
+}
+
+/** 写 POI 行缓存（剔除冗余字段后再写入） */
+function writePoiRows(city, base, rows) {
+  return writePoiCache(rowsKey(city, base), (rows || []).map(trimPoiForCache), city)
 }
 
 function errText(e) {
@@ -167,7 +248,7 @@ function mergeRowsToCache(city, base, rows) {
     map[id] = Object.assign({}, map[id] || {}, r, { createdAt: (map[id] && map[id].createdAt) || r.createdAt || Date.now() })
   })
   const list = Object.keys(map).map((id) => map[id])
-  writeStorage(key, list)
+  writePoiRows(city, base, list)
   return list
 }
 
@@ -297,6 +378,14 @@ async function listPois(base, city, opts) {
     return { ok: true, list: cachedList, cached: true, pendingReset: true }
   }
 
+  // 本地缓存刚校验过（5 分钟内）：直接复用，不再读云端 poi_meta 文档。
+  // 页面 onLoad / 开发者工具热重载会反复调用 listPois，每次读 meta 甚至分页全表属于无效查找，
+  // 是读配额被刷爆的来源之一；超过新鲜期后仍按云端 stamp 走增量。
+  if (!options.force && cachedList.length && localMeta && !localMeta.pendingReset &&
+      Number(localMeta.at) && Date.now() - Number(localMeta.at) < POI_META_FRESH_MS) {
+    return { ok: true, list: cachedList, cached: true }
+  }
+
   // ① 优先本地缓存：检测到同步标识变化才同步云端，且只做增量
   if (!options.force && cachedList.length) {
     const cloudMeta = await readCloudMeta(base, name)
@@ -327,7 +416,7 @@ async function listPois(base, city, opts) {
         const cloudCount = Number(cloudMeta.count) || 0
         const countOk = !cloudCount || merged.length === cloudCount
         if (delta.length > 0 && countOk) {
-          writeStorage(rowsKey(name, base), merged)
+          writePoiRows(name, base, merged)
           saveLocalMeta(name, base, cloudMeta, merged)
           return { ok: true, list: merged, cached: false, incremental: true }
         }
@@ -474,16 +563,17 @@ async function clearPoiCollection(collection, base) {
   return ids.length
 }
 
-/** 后台分批上传一个待上传队列（reset 队列先清空云端旧数据，再写入新数据） */
+/** 后台分批上传一个待上传队列（reset 队列先清空云端旧数据，再写入新数据）。
+ *  返回 { ok, uploaded, failed, msg }：写入失败会保留队列并在 pending.lastError 记录原因，供调用方与调试用。 */
 async function flushPending(code, base) {
   const key = pendingKey(code, base)
   if (uploading[key]) return uploading[key]
   const task = (async () => {
     const pending = readStorage(key, null)
-    if (!pending) return
+    if (!pending) return { ok: true, uploaded: 0, failed: 0, msg: '无待上传数据' }
     const records = Array.isArray(pending.records) ? pending.records : []
     const removeIds = Array.isArray(pending.removeIds) ? pending.removeIds : []
-    if (!records.length && !pending.clear && !removeIds.length) return
+    if (!records.length && !pending.clear && !removeIds.length) return { ok: true, uploaded: 0, failed: 0, msg: '无待上传数据' }
     const collection = 'poi' + code
     if (pending.clear && !pending.clearDone) {
       await clearPoiCollection(collection, base)
@@ -498,6 +588,8 @@ async function flushPending(code, base) {
       await new Promise((r) => setTimeout(r, 0))
     }
     let cursor = Math.min(Number(pending.uploaded) || 0, records.length)
+    let failedWrites = 0
+    let lastErr = ''
     while (cursor < records.length) {
       const batch = records.slice(cursor, cursor + WRITE_BATCH)
       const results = await Promise.all(batch.map(async (poi) => {
@@ -508,9 +600,12 @@ async function flushPending(code, base) {
           })
           return true
         } catch (e) {
+          if (!lastErr) lastErr = errText(e)
           return false
         }
       }))
+      const okCount = results.filter((ok) => ok).length
+      failedWrites += batch.length - okCount
       if (results.some((ok) => !ok)) break // 失败保留队列，下次重试
       cursor += batch.length
       pending.uploaded = cursor
@@ -541,8 +636,16 @@ async function flushPending(code, base) {
       } catch (e) { /* 忽略 */ }
       await bumpSyncRev(code, cityName)
       try { wx.removeStorageSync(key) } catch (e) { /* 忽略 */ }
+      return { ok: true, uploaded: records.length, failed: 0, msg: '云端已写入' }
     }
-  })().catch(() => {}).then(() => { uploading[key] = null })
+    // 有失败：记录错误并保留队列，下次重试
+    pending.lastError = lastErr
+    pending.lastErrorAt = Date.now()
+    writeStorage(key, pending)
+    return { ok: false, uploaded: cursor, failed: failedWrites, msg: '云端写入失败：' + lastErr }
+  })().catch((e) => {
+    return { ok: false, uploaded: 0, failed: 0, msg: '上传异常：' + errText(e) }
+  }).then((res) => { uploading[key] = null; return res })
   uploading[key] = task
   return task
 }
@@ -551,7 +654,8 @@ async function flushPending(code, base) {
  * 本地整理 POI → 立即写本地缓存 → 暂存待上传 → 后台异步上传。
  * 返回时云端写入尚未完成，界面可立即刷新本地数据。
  */
-async function upsertPois(base, records, city) {
+async function upsertPois(base, records, city, opts) {
+  const options = opts || {}
   const list = Array.isArray(records) ? records : []
   if (!list.length) return { ok: false, msg: '没有可同步的数据' }
   const name = String(city || '').trim() || '北京'
@@ -599,7 +703,9 @@ async function upsertPois(base, records, city) {
     if (i + UPSERT_BATCH < list.length) await yieldToMain()
   }
   const rows = Object.keys(oldMap).map((id) => oldMap[id])
-  writeStorage(rowsKey(name, base), rows)
+  const cacheRes = writePoiRows(name, base, rows)
+  let pendingOk = true
+  let pendingEvicted = 0
   if (pendingRows.length) {
     const key = pendingKey(code, base)
     const pending = readStorage(key, { code, base, city: name, records: [], uploaded: 0 })
@@ -611,8 +717,32 @@ async function upsertPois(base, records, city) {
     pending.city = name
     pending.records = Object.keys(merged).map((id) => merged[id])
     pending.uploaded = 0
-    writeStorage(key, pending)
-    setTimeout(() => { flushPending(code, base) }, 200)
+    const pendingRes = writePoiCache(key, pending, name)
+    pendingOk = pendingRes.ok
+    pendingEvicted = pendingRes.evicted || 0
+    if (pendingOk) setTimeout(() => { flushPending(code, base) }, 200)
+  }
+  // 本地缓存 / 待上传队列写入失败：本地空间不足（清理其它城市缓存后仍不够），云端也拿不到数据
+  if (!cacheRes.ok || !pendingOk) {
+    const info = storageInfo()
+    const evicted = (cacheRes.evicted || 0) + pendingEvicted
+    result.ok = false
+    result.storageFull = true
+    result.msg = '本地存储空间不足（已用 ' + info.currentSize + 'KB / 上限 ' + (info.limitSize || 10240) + 'KB' +
+      (evicted ? '，已自动清理其它城市 POI 缓存 ' + evicted + ' 个仍不够' : '') +
+      '），POI 数据未能保存，云端无法同步'
+    return result
+  }
+  // 管理员更新 POI 时要求等待云端真正写入完成，拿到真实结果而不是「本地已更新」
+  if (options.awaitCloud && pendingRows.length) {
+    const up = await flushPending(code, base)
+    if (up && !up.ok) {
+      result.cloudFailed = true
+      result.cloudError = up.msg || '云端写入失败'
+    } else if (up) {
+      result.cloudUploaded = up.uploaded || 0
+      result.msg = '云端已写入 ' + result.cloudUploaded + ' 条'
+    }
   }
   return result
 }
@@ -651,7 +781,7 @@ async function resetPoi(base, records, city) {
   })
   const rows = Object.keys(map).map((id) => map[id])
   // 整表替换：旧数据不合并进缓存
-  writeStorage(rowsKey(name, base), rows)
+  writePoiRows(name, base, rows)
   const first = rows[0] || {}
   const meta = {
     collection: poiTable(base, name),
@@ -672,7 +802,7 @@ async function resetPoi(base, records, city) {
     at: Date.now(),
     pendingReset: true
   })
-  writeStorage(pendingKey(code, base), {
+  writePoiCache(pendingKey(code, base), {
     code,
     base,
     city: name,
@@ -681,7 +811,7 @@ async function resetPoi(base, records, city) {
     clear: true,
     clearDone: false,
     meta
-  })
+  }, name)
   setTimeout(() => { flushPending(code, base) }, 200)
   return { ok: true, created: rows.length, failed, msg: '本地已更新，后台更新云端中' }
 }
@@ -701,7 +831,7 @@ async function removePois(base, ids, city) {
   const rows = readStorage(rowsKey(name, base), [])
   const kept = (Array.isArray(rows) ? rows : []).filter((row) => list.indexOf(String(row && row.id)) < 0)
   const removed = (Array.isArray(rows) ? rows.length : 0) - kept.length
-  writeStorage(rowsKey(name, base), kept)
+  writePoiRows(name, base, kept)
   const first = kept[0] || {}
   const meta = {
     collection: poiTable(base, name),

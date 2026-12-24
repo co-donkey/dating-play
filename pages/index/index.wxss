@@ -2215,6 +2215,20 @@ page {
   height: 100%;
 }
 
+/* 媒体文件丢失占位：图片/视频加载失败时展示「文件丢失」提示 */
+.media-missing {
+  width: 100%;
+  height: 100%;
+  min-height: 240rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.06);
+  color: #9a8f88;
+  font-size: 26rpx;
+  letter-spacing: 2rpx;
+}
+
 .slide-caption {
   position: absolute;
   left: 0;
@@ -5769,50 +5783,9 @@ page {
 }
 
 /* ---------------- 添加场地表单：卡片分组 ---------------- */
-.venue-form-hero {
-  margin: 0 20rpx 20rpx;
-  padding: 32rpx 28rpx 36rpx;
-  border-radius: 0 0 28rpx 28rpx;
-  background: linear-gradient(135deg, #0f766e 0%, #047857 100%);
-  display: flex;
-  flex-direction: column;
-}
-
-.venue-eyebrow {
-  font-size: 22rpx;
-  letter-spacing: 2rpx;
-  color: rgba(255, 255, 255, 0.8);
-}
-
-.venue-hero-title {
-  margin-top: 12rpx;
-  font-size: 38rpx;
-  font-weight: 800;
-  color: #fffdf9;
-}
-
-.venue-hero-sub {
-  margin-top: 10rpx;
-  font-size: 23rpx;
-  color: rgba(255, 255, 255, 0.85);
-}
-
-.form-card {
-  margin: 0 20rpx 20rpx;
-  padding: 24rpx;
-  border-radius: 22rpx;
-  background: #fffdf9;
-  box-shadow: 0 6rpx 20rpx rgba(63, 45, 36, 0.05);
-}
-
 /* 管理员详情内嵌的添加场馆表单 */
 .admin-detail-form {
-  margin: 0 -28rpx;
-}
-
-.admin-detail-form .form-card {
-  margin-left: 0;
-  margin-right: 0;
+  margin-bottom: 12rpx;
 }
 
 .admin-detail-tip {
@@ -5823,43 +5796,6 @@ page {
   color: #1d4ed8;
   font-size: 22rpx;
   line-height: 1.5;
-}
-
-.section-head {
-  display: flex;
-  align-items: center;
-  margin-bottom: 20rpx;
-}
-
-.section-no {
-  width: 40rpx;
-  height: 40rpx;
-  margin-right: 14rpx;
-  border-radius: 12rpx;
-  background: #ecfdf5;
-  color: #047857;
-  font-size: 24rpx;
-  font-weight: 800;
-  line-height: 40rpx;
-  text-align: center;
-}
-
-.section-title {
-  flex: 1;
-  font-size: 28rpx;
-  font-weight: 700;
-  color: #3f2d24;
-}
-
-.section-required,
-.section-action {
-  font-size: 22rpx;
-  color: #a9917f;
-}
-
-.section-action {
-  color: #047857;
-  font-weight: 600;
 }
 
 .required {
@@ -5888,25 +5824,6 @@ page {
   display: flex;
   align-items: center;
   justify-content: center;
-}
-
-.field-hint {
-  display: block;
-  margin-top: 10rpx;
-  font-size: 21rpx;
-  color: #a9917f;
-  line-height: 1.5;
-}
-
-/* 场地类型：标签与两个大按钮同一行 */
-.inline-field {
-  display: flex;
-  align-items: center;
-}
-
-.inline-label {
-  width: 150rpx;
-  flex-shrink: 0;
 }
 
 .type-switch {
@@ -6118,6 +6035,28 @@ page {
   align-items: center;
   flex-wrap: wrap;
   gap: 14rpx;
+}
+
+/* 开放时间行右侧：球台 / 场地数量步进器 */
+.open-count {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+}
+
+.open-count-label {
+  font-size: 24rpx;
+  font-weight: 600;
+  color: #6f5a49;
+}
+
+.venue-form .open-count {
+  gap: 10rpx;
+}
+
+.venue-form .open-count-label {
+  font-size: 22rpx;
 }
 
 .open-mode-btn {
@@ -7058,6 +6997,46 @@ page {
 .user-mgr-row .admin-user-check.on {
   background: #dc2626;
   border-color: #dc2626;
+}
+
+/* 用户列表头像（微信聊天列表风格：圆角方形 + 右下角在线状态小圆点） */
+.user-mgr-avatar-wrap {
+  position: relative;
+  flex-shrink: 0;
+  margin-right: 16rpx;
+}
+
+.user-mgr-avatar {
+  display: block;
+  width: 72rpx;
+  height: 72rpx;
+  border-radius: 10rpx;
+  background: #fee2e2;
+}
+
+.user-mgr-avatar-ph {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 30rpx;
+  font-weight: 600;
+  color: #b45309;
+  background: #fde8c8;
+}
+
+.user-mgr-online {
+  position: absolute;
+  right: -2rpx;
+  bottom: -2rpx;
+  width: 18rpx;
+  height: 18rpx;
+  border-radius: 50%;
+  background: #d1d5db;
+  border: 2rpx solid #fffdf9;
+}
+
+.user-mgr-online.on {
+  background: #22c55e;
 }
 
 .user-mgr-name {
@@ -8905,7 +8884,7 @@ page {
   padding: 14rpx 20rpx calc(20rpx + env(safe-area-inset-bottom));
 }
 
-.add-panel-venue .venue-section {
+.venue-form .venue-section {
   margin-bottom: 12rpx;
   padding: 16rpx;
   border-radius: 20rpx;
@@ -8914,7 +8893,7 @@ page {
   box-sizing: border-box;
 }
 
-.add-panel-venue .venue-section-title {
+.venue-form .venue-section-title {
   margin-bottom: 8rpx;
   padding-left: 12rpx;
   border-left: 6rpx solid #10b981;
@@ -8924,79 +8903,79 @@ page {
   line-height: 1.4;
 }
 
-.add-panel-venue .venue-field {
+.venue-form .venue-field {
   display: flex;
   align-items: flex-start;
   padding: 10rpx 0;
 }
 
-.add-panel-venue .venue-field + .venue-field {
+.venue-form .venue-field + .venue-field {
   border-top: 1rpx solid #f4ece0;
 }
 
-.add-panel-venue .venue-field-icon {
+.venue-form .venue-field-icon {
   width: 32rpx;
   height: 32rpx;
   flex-shrink: 0;
   margin: 6rpx 14rpx 0 0;
 }
 
-.add-panel-venue .venue-field-body {
+.venue-form .venue-field-body {
   flex: 1;
   min-width: 0;
 }
 
-.add-panel-venue .venue-field-label {
+.venue-form .venue-field-label {
   margin-bottom: 6rpx;
   font-size: 22rpx;
   font-weight: 600;
   color: #6f5a49;
 }
 
-.add-panel-venue .venue-input {
+.venue-form .venue-input {
   height: 64rpx;
   border-radius: 12rpx;
   background: #fbf8f2;
 }
 
-.add-panel-venue .venue-location-row {
+.venue-form .venue-location-row {
   display: flex;
   align-items: stretch;
 }
 
-.add-panel-venue .venue-location-row .pos-display {
+.venue-form .venue-location-row .pos-display {
   flex: 1;
   min-width: 0;
   height: 64rpx;
 }
 
-.add-panel-venue .pos-display-text {
+.venue-form .pos-display-text {
   height: 64rpx;
   border-radius: 12rpx;
   font-size: 22rpx;
   text-align: left;
 }
 
-.add-panel-venue .venue-locate-btn {
+.venue-form .venue-locate-btn {
   margin-left: 10rpx;
   padding: 0 16rpx;
   border-radius: 12rpx;
   font-size: 22rpx;
 }
 
-.add-panel-venue .venue-locate-icon {
+.venue-form .venue-locate-icon {
   width: 24rpx;
   height: 24rpx;
   margin-right: 6rpx;
 }
 
-.add-panel-venue .type-switch {
+.venue-form .type-switch {
   display: flex;
   flex: none;
   gap: 10rpx;
 }
 
-.add-panel-venue .type-btn {
+.venue-form .type-btn {
   height: 60rpx;
   padding: 0 32rpx;
   border-radius: 12rpx;
@@ -9004,86 +8983,134 @@ page {
   box-shadow: none;
 }
 
-.add-panel-venue .condition-row {
+.venue-form .condition-row {
   margin: 8rpx 0 0;
 }
 
-.add-panel-venue .condition-chips {
+.venue-form .condition-chips {
   gap: 10rpx;
 }
 
-.add-panel-venue .condition-chip {
+.venue-form .condition-chip {
   padding: 8rpx 18rpx;
   border-radius: 999rpx;
   font-size: 21rpx;
 }
 
-.add-panel-venue .open-row {
+/* 场地信息 · 开放时间：左标签 + 右侧整组控件靠右，横向不再换行 */
+.venue-form .open-head {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
   gap: 10rpx;
 }
 
-.add-panel-venue .open-mode-btn {
-  padding: 10rpx 24rpx;
-  border-radius: 12rpx;
-  font-size: 22rpx;
+.venue-form .open-head .venue-field-label {
+  flex: none;
+  margin-bottom: 0;
+  white-space: nowrap;
 }
 
-.add-panel-venue .daily-times {
+.venue-form .open-row {
   flex: 1;
-  min-width: 250rpx;
-  flex-direction: column;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
   flex-wrap: nowrap;
   gap: 8rpx;
 }
 
-.add-panel-venue .time-seg {
-  gap: 6rpx;
+.venue-form .open-mode-btn {
+  flex: none;
+  padding: 10rpx 18rpx;
+  border-radius: 10rpx;
+  font-size: 21rpx;
+  white-space: nowrap;
 }
 
-.add-panel-venue .time-picker-btn {
+.venue-form .open-count {
+  flex: none;
+  gap: 6rpx;
+  margin-left: 4rpx;
+}
+
+.venue-form .open-count-label {
+  font-size: 20rpx;
+  font-weight: 500;
+  color: #a9917f;
+  white-space: nowrap;
+}
+
+/* 紧凑胶囊步进器：148rpx，替代原先 260rpx 的大方框，不再挤占横向空间 */
+.venue-form .count-stepper {
+  width: 148rpx;
+  height: 52rpx;
+  border-radius: 999rpx;
+  background: #fbf8f2;
+  box-sizing: border-box;
+}
+
+.venue-form .count-btn,
+.venue-form .count-value {
+  height: 48rpx;
+  line-height: 48rpx;
+}
+
+.venue-form .count-btn {
+  width: 46rpx;
+  font-size: 28rpx;
+  background: transparent;
+}
+
+.venue-form .count-value {
+  font-size: 24rpx;
+}
+
+/* 单位紧贴步进器，不再留 18rpx 左右内边距 */
+.venue-form .count-unit {
+  padding: 0;
+  margin-left: 2rpx;
+  font-size: 21rpx;
+  color: #8d7463;
+  white-space: nowrap;
+}
+
+/* 时间段独立成行、靠右展开：选「每天」只向下长，不挤压主行数量控件 */
+.venue-form .daily-times {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  min-width: 0;
+  margin-top: 10rpx;
+  gap: 8rpx;
+}
+
+.venue-form .time-seg {
+  gap: 8rpx;
+}
+
+.venue-form .time-picker-btn {
   display: flex;
   align-items: center;
   min-width: 0;
   padding: 8rpx 12rpx;
   border-radius: 10rpx;
   background: #f6efe4;
-  font-size: 21rpx;
+  font-size: 20rpx;
+  white-space: nowrap;
 }
 
-.add-panel-venue .time-icon {
-  width: 24rpx;
-  height: 24rpx;
-  margin-right: 6rpx;
+.venue-form .time-icon {
+  width: 22rpx;
+  height: 22rpx;
+  margin-right: 4rpx;
 }
 
-.add-panel-venue .time-dash {
+.venue-form .time-dash {
   font-size: 20rpx;
 }
 
-.add-panel-venue .count-stepper {
-  width: 260rpx;
-  border-radius: 12rpx;
-}
-
-.add-panel-venue .count-btn,
-.add-panel-venue .count-value {
-  height: 60rpx;
-  line-height: 58rpx;
-}
-
-.add-panel-venue .count-btn {
-  width: 60rpx;
-  font-size: 30rpx;
-}
-
-.add-panel-venue .count-value {
-  font-size: 26rpx;
-}
-
-.add-panel-venue .venue-textarea {
+.venue-form .venue-textarea {
   width: 100%;
   height: 130rpx;
   padding: 12rpx 14rpx;
@@ -9092,12 +9119,12 @@ page {
   box-sizing: border-box;
 }
 
-.add-panel-venue .venue-media-row {
+.venue-form .venue-media-row {
   display: flex;
   margin-top: 10rpx;
 }
 
-.add-panel-venue .venue-media-row .media-btn {
+.venue-form .venue-media-row .media-btn {
   height: 72rpx;
   margin: 0 6rpx;
   border-radius: 14rpx;

@@ -17,6 +17,8 @@
  *   按 {isHistory:true} 与 {expireAt <= now} 精准取无效行，
  *   整条写入唯一的 history 集合（字段与客户端 buildArchiveData 完全一致）后再删主表。
  *   先写后删：写成功但删除失败时主表保留，下次执行幂等重试，不丢数据。
+ *   归档完成后判断本次删除涉及了哪些城市，只更新这些城市的 sync_flags/city_<code>
+ *   （带 cities 作用域与 removed* 索引），其它城市的标志与数据一次都不碰。
  */
 const cloud = require('wx-server-sdk')
 cloud.init({ env: cloud.DYNAMIC_CURRENT_ENV })
@@ -149,6 +151,62 @@ async function ensureHistoryCollection() {
   try { await db.createCollection(HISTORY_COLLECTION) } catch (e) { /* 已存在 */ }
 }
 
+/** 记录本次物理删除影响了哪个城市 / 哪类主表：归档完成后只更新这些城市的同步标志 */
+function cityChangeKey(collectionName) {
+  const base = String(collectionName || '').replace(/\d{3}$/, '')
+  if (base === 'buddy_records') return 'records'
+  if (base === 'messages') return 'messages'
+  return 'poi'
+}
+
+function recordCityChange(report, code, collectionName, id) {
+  if (!code || !id) return
+  if (!report.byCity[code]) report.byCity[code] = { records: [], messages: [], poi: 0 }
+  const bucket = report.byCity[code]
+  const key = cityChangeKey(collectionName)
+  if (key === 'records') bucket.records.push({ id: String(id), category: 'buddy' })
+  else if (key === 'messages') bucket.messages.push(String(id))
+  else bucket.poi++
+}
+
+/** 按本次归档涉及的城市更新 sync_flags/city_<code>（服务端权限，不受集合 ACL 限制）。
+ *  只写被改动城市的标志，且带 cities 作用域；其它城市一次都不碰。
+ *  有明确删除 id 时给 incremental 索引（其它端按 id 增量移除本地行），
+ *  索引过大或只有 poi 变更时标 baseline（有缓存端只推进 rev，不整表重建）。 */
+async function notifyChangedCities(report) {
+  const codes = Object.keys(report.byCity || {}).filter((c) => /^\d{3}$/.test(c))
+  if (!codes.length) return
+  const cities = codes.slice()
+  for (const code of codes) {
+    const bucket = report.byCity[code]
+    const total = bucket.records.length + bucket.messages.length
+    const indexed = total > 0 && total <= 100
+    const changes = indexed ? {} : null
+    if (indexed) {
+      if (bucket.records.length) changes.removedRecords = bucket.records
+      if (bucket.messages.length) changes.removedMessages = bucket.messages
+    }
+    const data = {
+      city: cityNameOfCode(code) || '',
+      code,
+      cities,
+      at: Date.now(),
+      by: 'archiveTask',
+      scope: indexed ? 'incremental' : 'baseline',
+      changes
+    }
+    const doc = db.collection(COL_SYNC_FLAGS).doc('city_' + code)
+    try {
+      await doc.update({ data: Object.assign({ rev: _.inc(1) }, data) })
+    } catch (e) {
+      try {
+        await doc.set({ data: Object.assign({ rev: 1 }, data) })
+      } catch (e2) { /* 标志写失败不影响本次归档结果 */ }
+    }
+  }
+  report.notifiedCities = codes
+}
+
 async function archiveCollection(collectionName, code, cityName, report) {
   const queries = [{ isHistory: true }, { expireAt: _.lte(Date.now()) }]
   for (const where of queries) {
@@ -174,6 +232,7 @@ async function archiveCollection(collectionName, code, cityName, report) {
             .set({ data: buildArchiveData(collectionName, doc, code, cityName) })
           await db.collection(collectionName).doc(id).remove()
           done++
+          recordCityChange(report, code, collectionName, id)
         } catch (e) {
           report.errors.push(collectionName + '/' + id + '：' + String((e && (e.errMsg || e.message)) || e))
         }
@@ -216,6 +275,7 @@ async function archivePending(pending, report) {
       await db.collection(collection).doc(docId).remove()
       report.archived++
       report.byCollection[collection] = (report.byCollection[collection] || 0) + 1
+      recordCityChange(report, code, collection, docId)
       cleared.push({ collection, docId })
     } catch (e) {
       report.errors.push(collection + '/' + docId + '：' + String((e && (e.errMsg || e.message)) || e))
@@ -232,8 +292,8 @@ exports.main = async (event) => {
     const pendingInfo = await getPendingInfo()
     await ensureHistoryCollection()
     const report = {
-      ok: true, archived: 0, byCollection: {}, errors: [], cleared: [],
-      registered: auth.registered, count: pendingInfo.count
+      ok: true, archived: 0, byCollection: {}, byCity: {}, errors: [], cleared: [],
+      notifiedCities: [], registered: auth.registered, count: pendingInfo.count
     }
     report.cleared = await archivePending(event && event.pending, report)
     // 城市较多（内置 83 城）时分批并发扫表，避免 60s 超时；同一集合内部仍先写后删、串行
@@ -252,6 +312,7 @@ exports.main = async (event) => {
         .map((j) => archiveCollection(j.col, j.code, j.cityName, report)))
     }
     await resetPendingInfo() // 本次手动执行完把累计提示复位为 0，并记录执行时间
+    await notifyChangedCities(report) // 只抬本次涉及城市的同步标志（带 cities 作用域）
     report.msg = '已归档 ' + report.archived + ' 条到 history'
     return report
   } catch (e) {

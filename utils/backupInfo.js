@@ -252,9 +252,68 @@ function mergeBackupInfo(patch) {
   writeStorage(BACKUP_INFO_KEY, Object.assign({}, cur, patch))
 }
 
+/**
+ * 云端 logo 文件已不存在：把失效 fileID 从 sync_flags/backup 的登记名单里删掉。
+ * 文件都没了，ID 就没有保留的意义；名单干净后所有客户端都不会再拿它去换临时地址。
+ * 客户端直写云数据库，不经过任何云函数；同时同步清理本地缓存，避免旧名单被再次读回来。
+ */
+async function pruneLogoFileIDs(ids) {
+  const bad = (Array.isArray(ids) ? ids : []).map((v) => String(v || '').trim()).filter(Boolean)
+  if (!bad.length || !cloudReady()) return { ok: false, removed: 0 }
+  let doc
+  try {
+    const res = await wx.cloud.database().collection('sync_flags').doc('backup').get()
+    doc = (res && res.data) || null
+  } catch (e) {
+    return { ok: false, removed: 0 }
+  }
+  if (!doc) return { ok: false, removed: 0 }
+  const clean = (list) =>
+    Array.isArray(list)
+      ? list.map((v) => String(v || '').trim()).filter((s) => s && bad.indexOf(s) < 0)
+      : null
+  const patch = {}
+  const rootIds = clean(doc.logoFileIDs)
+  if (rootIds && rootIds.length !== doc.logoFileIDs.length) {
+    patch.logoFileIDs = rootIds
+    patch.logoCloudPaths = rootIds.length ? (doc.logoCloudPaths || []) : []
+  }
+  const defaultIds = clean(doc.defaultLogoFileIDs)
+  if (defaultIds && defaultIds.length !== doc.defaultLogoFileIDs.length) {
+    patch.defaultLogoFileIDs = defaultIds
+  }
+  // 城市级 logo 登记同样清理
+  if (doc.cities && typeof doc.cities === 'object') {
+    const cities = Object.assign({}, doc.cities)
+    let changed = false
+    Object.keys(cities).forEach((city) => {
+      const entry = cities[city] || {}
+      const ids2 = clean(entry.logoFileIDs)
+      if (ids2 && (!entry.logoFileIDs || ids2.length !== entry.logoFileIDs.length)) {
+        cities[city] = Object.assign({}, entry, {
+          logoFileIDs: ids2,
+          logoCloudPaths: ids2.length ? (entry.logoCloudPaths || []) : []
+        })
+        changed = true
+      }
+    })
+    if (changed) patch.cities = cities
+  }
+  if (!Object.keys(patch).length) return { ok: true, removed: 0 }
+  patch.updatedAt = Date.now()
+  try {
+    await wx.cloud.database().collection('sync_flags').doc('backup').update({ data: patch })
+  } catch (e) {
+    return { ok: false, removed: 0 }
+  }
+  mergeBackupInfo(patch)
+  return { ok: true, removed: bad.length }
+}
+
 module.exports = {
   getBackupInfo: readBackupInfo,
   getCloudRoot,
   mergeBackupInfo,
+  pruneLogoFileIDs,
   filePrefixFromFileID
 }

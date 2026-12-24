@@ -68,7 +68,8 @@ function docGet(name, id) {
 const dbObj = {
   command: {
     inc: (n) => ({ __inc: n }), push: (a) => ({ __push: a }),
-    in: (a) => ({ __in: a }), and: (a) => a, or: (a) => a
+    in: (a) => ({ __in: a }), and: (a) => a, or: (a) => a,
+    neq: (v) => ({ __neq: v })
   },
   collection(name) {
     return {
@@ -76,14 +77,17 @@ const dbObj = {
         return { skip(s) { return { limit(n) { return { get: () => queryGet(name, s, n) } } } } }
       },
       where() {
-        return {
-          orderBy() { return this },
-          skip() { return this },
-          limit() { return this },
-          get: () => Promise.resolve({ data: [] }),
+        // 与真实云开发一致：pullAll 用 where(isHistory neq true) 后仍走 orderBy/skip/limit/get
+        const q = {
+          _skip: 0, _limit: 20,
+          orderBy() { return q },
+          skip(s) { q._skip = s; return q },
+          limit(n) { q._limit = n; return q },
+          get: () => queryGet(name, q._skip, q._limit),
           update: () => Promise.resolve({}),
           remove: () => Promise.resolve({})
         }
+        return q
       },
       doc(id) {
         return {

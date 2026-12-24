@@ -34,6 +34,7 @@ function matchWhere(doc, where) {
   return Object.keys(where).every((k) => {
     const v = where[k]
     if (v && typeof v === 'object' && v.__lte !== undefined) return doc[k] != null && Number(doc[k]) <= Number(v.__lte)
+    if (v && typeof v === 'object' && v.__neq !== undefined) return doc[k] !== v.__neq
     return doc[k] === v
   })
 }
@@ -56,7 +57,7 @@ function makeQuery(name, where) {
   return q
 }
 const dbObj = {
-  command: { inc: (n) => ({ __inc: n }), lte: (n) => ({ __lte: n }) },
+  command: { inc: (n) => ({ __inc: n }), lte: (n) => ({ __lte: n }), neq: (v) => ({ __neq: v }) },
   collection(name) {
     return {
       orderBy() { return makeQuery(name, null) },
@@ -125,8 +126,9 @@ cloud.init()
   await cloud.forceFullReload()
   await tick(20)
   const p1 = DATA['sync_flags']['archive_pending'] || {}
+  // pullAll 已改为只拉有效行（where isHistory neq true），历史行不再拉回，removed* 计数相应减少
   rec('首次新增创建 archive_pending 文档并累计计数',
-    p1.count >= 3 && p1.updatedAt > 0, p1)
+    p1.count >= 2 && p1.updatedAt > 0, p1)
   rec('新增提示同步写在全局单文档（不按城市分表）',
     Object.keys(DATA['sync_flags']).filter((k) => k !== 'city_001').length === 1,
     Object.keys(DATA['sync_flags']))
@@ -153,13 +155,17 @@ cloud.init()
     { calls: stats.callFunction, history: !!DATA['history'] })
   rec('计数为原子 inc 累加（无覆盖丢值）', p2.count >= p1.count + 6, { count: p2.count })
 
-  // ③ 登录不自动执行：只有显式调用超管通道才发云函数
+  // ③ 登录不自动执行：只有超管面板显式点击才执行一次本地异步归档（当前实现不调用云函数）
   store['super_admin_session'] = true
   await tick(20)
   rec('超管会话本身不自动发归档云函数', !stats.callFunction['archiveTask'], stats.callFunction)
   const r = await cloud.adminMarkExpired()
-  rec('手动点击才调用一次归档云函数', r.ok === true && stats.callFunction['archiveTask'] === 1,
-    { ok: r.ok, calls: stats.callFunction })
+  await tick(20)
+  const p3 = DATA['sync_flags']['archive_pending'] || {}
+  rec('手动点击才执行一次本地归档并复位提醒',
+    r.ok === true && !stats.callFunction['archiveTask'] &&
+    p3.count === 0 && p3.lastArchiveAt > 0,
+    { ok: r.ok, calls: stats.callFunction, pending: p3 })
 
   // ④ 配置层：没有任何定时触发器
   const cfg = require('../cloudfunctions/archiveTask/config.json')

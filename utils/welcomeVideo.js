@@ -480,35 +480,35 @@ function resolveStartupMedia() {
 }
 
 /** 解析欢迎页底部轮播 logo 的临时访问地址（按上传顺序） */
-/** 按候选 fileID 分批换取临时地址（getTempFileURL 单次最多 50 个），返回按候选顺序的有效地址列表 */
+/**
+ * 按候选 fileID 分批换取临时地址（getTempFileURL 单次最多 50 个）。
+ * 返回 { urls, invalidIds }：invalidIds 是云端明确返回「文件不存在」的 ID，会后从登记名单里删掉。
+ * 整批 fail / 空返回 / 未逐项返回都判定不了，不算失效，避免误删登记。
+ */
 function fetchLogoUrls(ids) {
-  if (!ids.length || !wx.cloud || typeof wx.cloud.getTempFileURL !== 'function') return Promise.resolve([])
-  // 云存储 getTempFileURL 单次最多 50 个，按 50 分批换取，支持 logo 数量不受 9 张限制
+  const empty = { urls: [], invalidIds: [] }
+  if (!ids.length || !wx.cloud || typeof wx.cloud.getTempFileURL !== 'function') return Promise.resolve(empty)
   const chunks = []
   for (let i = 0; i < ids.length; i += 50) chunks.push(ids.slice(i, i + 50))
   const urlMap = {}
-  const rawList = []
-  const run = chunks.reduce((chain, chunk, c) => {
+  const invalidIds = []
+  const run = chunks.reduce((chain, chunk) => {
     return chain.then(() =>
       new Promise((resolve) => {
         wx.cloud.getTempFileURL({
           fileList: chunk,
           success: (res) => {
             const list = (res && res.fileList) || []
-            rawList.push({ chunk: c, list })
             list.forEach((item) => {
               const f = item || {}
-              const url = f.tempFileURL
-              if (url && (f.status === 0 || f.status === undefined) && f.fileID) {
-                urlMap[f.fileID] = url
-              }
+              const fid = String(f.fileID || '').trim()
+              if (!fid) return
+              if (f.tempFileURL && (f.status === 0 || f.status === undefined)) urlMap[fid] = f.tempFileURL
+              else invalidIds.push(fid)
             })
             resolve()
           },
-          fail: (err) => {
-            rawList.push({ chunk: c, fail: err && (err.errMsg || err.message) })
-            resolve()
-          }
+          fail: () => resolve()
         })
       })
     )
@@ -518,41 +518,105 @@ function fetchLogoUrls(ids) {
     ids.forEach((id) => {
       if (urlMap[id]) urls.push(urlMap[id])
     })
-    return urls
+    return { urls, invalidIds }
   })
 }
 
+/** 从备份信息里汇总自定义 logo 与默认 logo 候选 */
+function collectLogoCandidates(info) {
+  if (!info) return { customIds: [], defaultIds: [] }
+  const customIds = []
+  const add = (id) => {
+    const s = String(id || '').trim()
+    if (s && customIds.indexOf(s) < 0) customIds.push(s)
+  }
+  // 自定义/商业 logo 优先（logoFileIDs + logoCloudPaths 按 root 拼接）
+  if (Array.isArray(info.logoFileIDs)) info.logoFileIDs.forEach(add)
+  const root =
+    info.root || filePrefixFromFileID(info.welcomeFileID) || filePrefixFromFileID(info.coverFileID)
+  if (root && Array.isArray(info.logoCloudPaths)) {
+    info.logoCloudPaths.forEach((p) => {
+      const s = String(p || '').replace(/^\/+/, '')
+      if (s) add(root + s)
+    })
+  }
+  const defaultIds = Array.isArray(info.defaultLogoFileIDs)
+    ? info.defaultLogoFileIDs.map((v) => String(v || '').trim()).filter(Boolean)
+    : []
+  return { customIds, defaultIds }
+}
+
+/**
+ * logo 解析：有文件就播，没有就不播。
+ * 简单缓存避免 onLoad / onShow 并发或反复联网：成功结果缓存 10 分钟，失败 10 分钟冷却。
+ * 云端明确「文件不存在」的 ID 直接从 sync_flags/backup 登记名单里删掉——名单干净了，
+ * 后续启动自然不会再拿它去换临时地址，不需要任何黑名单或分级冷却。
+ */
+const LOGO_URLS_KEY = 'welcome_logo_urls'
+const LOGO_CACHE_MS = 10 * 60 * 1000
+const LOGO_FAIL_COOLDOWN_MS = 10 * 60 * 1000
+let _logoResolvePromise = null
+
 function resolveLogos() {
+  if (_logoResolvePromise) return _logoResolvePromise
+  const now = Date.now()
+  const cached = readStorage(LOGO_URLS_KEY, null)
+  if (cached && Array.isArray(cached.urls) && cached.urls.length &&
+      now - (Number(cached.at) || 0) < LOGO_CACHE_MS) {
+    return Promise.resolve(cached.urls)
+  }
+  if (cached && Number(cached.failedAt) && now - Number(cached.failedAt) < LOGO_FAIL_COOLDOWN_MS) {
+    return Promise.resolve([])
+  }
+  _logoResolvePromise = resolveLogosInner()
+    .then((urls) => {
+      if (urls.length) writeStorage(LOGO_URLS_KEY, { urls, at: Date.now() })
+      else writeStorage(LOGO_URLS_KEY, { urls: [], failedAt: Date.now() })
+      return urls
+    })
+    .catch(() => {
+      writeStorage(LOGO_URLS_KEY, { urls: [], failedAt: Date.now() })
+      return []
+    })
+    .then((urls) => {
+      _logoResolvePromise = null
+      return urls
+    })
+  return _logoResolvePromise
+}
+
+function resolveLogosInner() {
   return getBackupInfo()
     .then(async (info) => {
       if (!info) return []
-      const customIds = []
-      const add = (id) => {
-        const s = String(id || '').trim()
-        if (s && customIds.indexOf(s) < 0) customIds.push(s)
+      const c = collectLogoCandidates(info)
+      let urls = []
+      if (c.customIds.length) {
+        const r1 = await fetchLogoUrls(c.customIds)
+        pruneInvalid(r1.invalidIds)
+        urls = r1.urls
       }
-      // 自定义/商业 logo 优先（logoFileIDs + logoCloudPaths 按 root 拼接）
-      if (Array.isArray(info.logoFileIDs)) info.logoFileIDs.forEach(add)
-      const root =
-        info.root || filePrefixFromFileID(info.welcomeFileID) || filePrefixFromFileID(info.coverFileID)
-      if (root && Array.isArray(info.logoCloudPaths)) {
-        info.logoCloudPaths.forEach((p) => {
-          const s = String(p || '').replace(/^\/+/, '')
-          if (s) add(root + s)
-        })
-      }
-      let urls = await fetchLogoUrls(customIds)
-      // 自定义 logo 一个有效地址都没有（记录已失效 / 文件被删除）时，回退到默认 logo（defaultLogoFileIDs）
-      if (!urls.length) {
-        const defaultIds = Array.isArray(info.defaultLogoFileIDs) ? info.defaultLogoFileIDs : []
-        urls = await fetchLogoUrls(defaultIds)
-      }
-      if (!urls.length) {
-        console.warn('[logo] resolve 无有效 logo 地址', JSON.stringify({ customIds, defaultIds: info.defaultLogoFileIDs, root }))
+      // 自定义 logo 一个有效地址都没有时，回退默认 logo
+      if (!urls.length && c.defaultIds.length) {
+        const r2 = await fetchLogoUrls(c.defaultIds)
+        pruneInvalid(r2.invalidIds)
+        urls = r2.urls
       }
       return urls
     })
     .catch(() => [])
+}
+
+/** 文件不存在的 ID 没有保留意义：从云端登记名单里删掉（客户端直写，不等结果、不阻塞界面） */
+function pruneInvalid(ids) {
+  if (!ids || !ids.length) return
+  backupInfo.pruneLogoFileIDs(ids).catch(() => {})
+}
+
+/** 管理员重新登记 / 同步 / 清空 logo 后清掉结果缓存，让新文件立即生效 */
+function clearLogoCache() {
+  writeStorage(LOGO_URLS_KEY, { urls: [], failedAt: 0 })
+  _logoResolvePromise = null
 }
 
 function removeLocal() {
@@ -598,6 +662,7 @@ module.exports = {
   resolveCoverRemote,
   resolveStartupMedia,
   resolveLogos,
+  clearLogoCache,
   cacheMedia,
   downloadToLocal,
   downloadUrlToLocal,

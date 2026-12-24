@@ -36,9 +36,11 @@ module.exports.locText = locText
             class="bc-popup-image"
             bindtap="onBcPopupPreview"
             data-src="{{img}}"
+            binderror="onCloudMediaError"
+            data-url="{{img}}"
           />
         </view>
-        <video wx:if="{{bcPopupItem.video}}" src="{{bcPopupItem.video}}" poster="{{bcPopupItem.videoThumb}}" class="bc-popup-video" />
+        <video wx:if="{{bcPopupItem.video}}" src="{{bcPopupItem.video}}" poster="{{bcPopupItem.videoThumb}}" class="bc-popup-video" binderror="onCloudMediaError" data-url="{{bcPopupItem.video}}" />
         <view class="bc-popup-voice" wx:if="{{bcPopupItem.voice}}" bindtap="onBcPopupPlayVoice">
           <text class="bc-popup-voice-icon">▶</text>
           <text>播放语音 {{bcPopupItem.voiceDuration}}″</text>
@@ -645,7 +647,7 @@ module.exports.locText = locText
   </view>
 
   <!-- 描述页面：添加免费场地 / 添加收费场馆 / 等搭子来 -->
-  <view class="panel add-panel {{form.title === '邀请搭子' || form.title === '结伴运动' ? 'add-panel-buddy' : ''}} {{form.title === '邀请搭子' || form.title === '结伴运动' ? 'add-panel-invite' : ''}} {{form.category !== 'buddy' ? 'add-panel-venue' : ''}}" wx:if="{{showForm}}">
+  <view class="panel add-panel venue-form {{form.title === '邀请搭子' || form.title === '结伴运动' ? 'add-panel-buddy' : ''}} {{form.title === '邀请搭子' || form.title === '结伴运动' ? 'add-panel-invite' : ''}} {{form.category !== 'buddy' ? 'add-panel-venue' : ''}}" wx:if="{{showForm}}">
     <view class="panel-handle"></view>
     <view class="add-head">
       <view class="add-title-wrap">
@@ -795,49 +797,53 @@ module.exports.locText = locText
               </view>
             </view>
           </view>
-          <view class="venue-field">
+          <view class="venue-field venue-field-open">
             <image class="venue-field-icon" src="/assets/SP_StopwatchOn_Xs_S_D@2x.png" />
             <view class="venue-field-body">
-              <view class="venue-field-label">开放时间</view>
-              <view class="open-row">
-                <view class="open-mode-btn {{form.openMode === 'allday' ? 'active' : ''}}" data-mode="allday" bindtap="onOpenModeTap">全天</view>
-                <view class="open-mode-btn {{form.openMode === 'daily' ? 'active' : ''}}" data-mode="daily" bindtap="onOpenModeTap">每天</view>
-                <view class="daily-times" wx:if="{{form.openMode === 'daily'}}">
-                  <view class="time-seg">
-                    <picker mode="time" value="{{form.openStart}}" bindchange="onOpenStartChange">
-                      <view class="time-picker-btn">
-                        <image class="time-icon" src="/assets/SP_StopwatchOn_Xs_S_D@2x.png" />
-                        <text>{{form.openStart}}</text>
-                      </view>
-                    </picker>
-                    <text class="time-dash">至</text>
-                    <picker mode="time" value="{{form.openEnd}}" bindchange="onOpenEndChange">
-                      <view class="time-picker-btn">
-                        <image class="time-icon" src="/assets/SP_StopwatchOn_Xs_S_D@2x.png" />
-                        <text>{{form.openEnd}}</text>
-                      </view>
-                    </picker>
-                  </view>
-                  <view class="time-seg">
-                    <picker mode="time" value="{{form.openStart2}}" bindchange="onOpenStart2Change">
-                      <view class="time-picker-btn {{form.openStart2 ? '' : 'ph'}}">
-                        <image class="time-icon" src="/assets/SP_StopwatchOn_Xs_S_D@2x.png" />
-                        <text>{{form.openStart2 || '开始'}}</text>
-                      </view>
-                    </picker>
-                    <text class="time-dash">至</text>
-                    <picker mode="time" value="{{form.openEnd2}}" bindchange="onOpenEnd2Change">
-                      <view class="time-picker-btn {{form.openEnd2 ? '' : 'ph'}}">
-                        <image class="time-icon" src="/assets/SP_StopwatchOn_Xs_S_D@2x.png" />
-                        <text>{{form.openEnd2 || '结束'}}</text>
-                      </view>
-                    </picker>
-                  </view>
+              <!-- 主行：左标签，右侧「全天/每天 + 数量」整组靠右，控件不与时间段抢宽度 -->
+              <view class="open-head">
+                <text class="venue-field-label">开放时间</text>
+                <view class="open-row">
+                  <view class="open-mode-btn {{form.openMode === 'allday' ? 'active' : ''}}" data-mode="allday" bindtap="onOpenModeTap">全天</view>
+                  <view class="open-mode-btn {{form.openMode === 'daily' ? 'active' : ''}}" data-mode="daily" bindtap="onOpenModeTap">每天</view>
+                </view>
+              </view>
+              <!-- 时间段独立成行：选「每天」后只向下展开，不挤压上面的数量控件 -->
+              <view class="daily-times" wx:if="{{form.openMode === 'daily'}}">
+                <view class="time-seg">
+                  <picker mode="time" value="{{form.openStart}}" bindchange="onOpenStartChange">
+                    <view class="time-picker-btn">
+                      <image class="time-icon" src="/assets/SP_StopwatchOn_Xs_S_D@2x.png" />
+                      <text>{{form.openStart}}</text>
+                    </view>
+                  </picker>
+                  <text class="time-dash">至</text>
+                  <picker mode="time" value="{{form.openEnd}}" bindchange="onOpenEndChange">
+                    <view class="time-picker-btn">
+                      <image class="time-icon" src="/assets/SP_StopwatchOn_Xs_S_D@2x.png" />
+                      <text>{{form.openEnd}}</text>
+                    </view>
+                  </picker>
+                </view>
+                <view class="time-seg">
+                  <picker mode="time" value="{{form.openStart2}}" bindchange="onOpenStart2Change">
+                    <view class="time-picker-btn {{form.openStart2 ? '' : 'ph'}}">
+                      <image class="time-icon" src="/assets/SP_StopwatchOn_Xs_S_D@2x.png" />
+                      <text>{{form.openStart2 || '开始'}}</text>
+                    </view>
+                  </picker>
+                  <text class="time-dash">至</text>
+                  <picker mode="time" value="{{form.openEnd2}}" bindchange="onOpenEnd2Change">
+                    <view class="time-picker-btn {{form.openEnd2 ? '' : 'ph'}}">
+                      <image class="time-icon" src="/assets/SP_StopwatchOn_Xs_S_D@2x.png" />
+                      <text>{{form.openEnd2 || '结束'}}</text>
+                    </view>
+                  </picker>
                 </view>
               </view>
             </view>
           </view>
-          <view class="venue-field" wx:if="{{form.categoryLabel === '乒乓球馆' || form.categoryLabel === '羽毛球馆'}}">
+          <view class="venue-field" wx:if="{{form.categoryLabel === '乒乓球场' || form.categoryLabel === '乒乓球馆' || form.categoryLabel === '羽毛球馆'}}">
             <image class="venue-field-icon" src="/assets/ic_group_add_black_24dp.png" />
             <view class="venue-field-body">
               <view class="venue-field-label">{{form.categoryLabel === '羽毛球馆' ? '场地数量' : '球台数量'}}</view>
@@ -1137,7 +1143,11 @@ module.exports.locText = locText
                 mode="aspectFill"
                 binderror="onMediaError"
                 data-index="{{index}}"
+                data-url="{{item.url}}"
               />
+              <view wx:if="{{item.failed}}" class="media-missing">
+                <text>文件丢失</text>
+              </view>
               <view class="slide-caption">
                 <text class="slide-caption-text">{{item.title}}</text>
               </view>
@@ -1150,7 +1160,7 @@ module.exports.locText = locText
 
       <block wx:else>
         <video
-          wx:if="{{selected.video.url}}"
+          wx:if="{{selected.video.url && !selected.video.failed}}"
           id="detailVideo"
           class="video"
           src="{{selected.video.url}}"
@@ -1158,12 +1168,20 @@ module.exports.locText = locText
           controls
           show-center-play-btn
           object-fit="cover"
+          binderror="onCloudMediaError"
+          data-url="{{selected.video.url}}"
+          data-fail-key="selected.video.failed"
         ></video>
         <view wx:else class="slide video-empty" style="background:{{selected.video.bg || selected.bg}}">
-          <view class="play-icon"></view>
-          <view class="slide-caption">
-            <text class="slide-caption-text">{{selected.video.title}}</text>
+          <view wx:if="{{selected.video.failed}}" class="media-missing">
+            <text>文件丢失</text>
           </view>
+          <block wx:else>
+            <view class="play-icon"></view>
+            <view class="slide-caption">
+              <text class="slide-caption-text">{{selected.video.title}}</text>
+            </view>
+          </block>
         </view>
         <view class="media-switch" bindtap="hideVideo">图集</view>
       </block>
@@ -1175,12 +1193,15 @@ module.exports.locText = locText
         <!-- 第二部分：头像 / 昵称 / 简介 -->
         <view class="bd-profile">
           <image
-            wx:if="{{selected.buddyInfo.avatar}}"
+            wx:if="{{selected.buddyInfo.avatar && !selected.buddyInfo.avatarMissing}}"
             class="bd-avatar"
             src="{{selected.buddyInfo.avatar}}"
             mode="aspectFill"
+            binderror="onCloudMediaError"
+            data-url="{{selected.buddyInfo.avatar}}"
+            data-fail-key="selected.buddyInfo.avatarMissing"
           />
-          <!-- 头像为空只会出现在本人发布的搭子（他人默认用「神秘人」logo）→ 显示「我」字头像 -->
+          <!-- 头像为空或文件丢失 → 本人显示「我」字，他人显示「神秘人」/首字占位 -->
           <view wx:else class="bd-avatar bd-avatar-empty">
             <text>{{selected.buddyInfo.mine ? '我' : selected.buddyInfo.name[0]}}</text>
           </view>
@@ -1308,183 +1329,217 @@ module.exports.locText = locText
       </block>
       <block wx:elif="{{adminDetailForm && form && form.category !== 'buddy'}}">
         <!-- 管理员场馆详情：顶部为添加场馆表单，已回填当前场馆数据 -->
-        <view class="admin-detail-form">
+        <view class="admin-detail-form venue-form">
           <view class="admin-detail-tip">管理员编辑模式：修改后点底部「保存修改」直接更新场馆并同步云端</view>
 
-          <view class="form-card">
-            <view class="field">
-              <text class="field-label">名称<text class="required"> *</text></text>
-              <input
-                class="field-input"
-                value="{{form.name}}"
-                data-field="name"
-                bindinput="onFormInput"
-                placeholder="{{form.labels.namePh}}"
-                maxlength="30"
-              />
-            </view>
-            <view class="field">
-              <text class="field-label">位置</text>
-              <view class="venue-location-row">
-                <view class="pos-display" bindtap="onVenuePoiPick">
-                  <text class="pos-display-text {{form.locationText ? '' : 'ph'}}">
-                    {{form.locationText || '省/市/区 + 详细地址'}}
-                  </text>
-                </view>
-                <view class="venue-locate-btn" bindtap="onVenuePoiPick">重新定位</view>
-              </view>
-            </view>
-            <view class="field">
-              <text class="field-label">详细地址</text>
-              <input
-                class="field-input"
-                value="{{form.address}}"
-                data-field="address"
-                bindinput="onFormInput"
-                placeholder="球场在选点位置的具体方位说明"
-                maxlength="60"
-                />
-                </view>
-                <view class="field">
-                <text class="field-label">联系方式</text>
+          <view class="venue-section">
+            <view class="venue-section-title">基本信息</view>
+            <view class="venue-field">
+              <image class="venue-field-icon" src="/assets/ic_description_48pt.png" />
+              <view class="venue-field-body">
+                <view class="venue-field-label">名称<text class="required"> *</text></view>
                 <input
-                class="field-input"
-                type="tel"
-                value="{{form.phone}}"
-                data-field="phone"
-                bindinput="onFormInput"
-                placeholder="联系电话（选填，手机号 / 座机）"
-                maxlength="24"
+                  class="field-input venue-input"
+                  value="{{form.name}}"
+                  data-field="name"
+                  bindinput="onFormInput"
+                  placeholder="{{form.labels.namePh}}"
+                  maxlength="30"
                 />
+              </view>
+            </view>
+            <view class="venue-field">
+              <image class="venue-field-icon" src="/assets/ic_person_pin_36pt.png" />
+              <view class="venue-field-body">
+                <view class="venue-field-label">位置</view>
+                <view class="venue-location-row">
+                  <view class="pos-display" bindtap="onVenuePoiPick">
+                    <text class="pos-display-text {{form.locationText ? '' : 'ph'}}">
+                      {{form.locationText || '省/市/区 + 详细地址'}}
+                    </text>
+                  </view>
+                  <view class="venue-locate-btn" bindtap="onVenuePoiPick">
+                    <image class="venue-locate-icon" src="/assets/pin-point.png" />
+                    <text>重新定位</text>
+                  </view>
                 </view>
-                </view>
+              </view>
+            </view>
+            <view class="venue-field">
+              <image class="venue-field-icon" src="/assets/ic_description_48pt.png" />
+              <view class="venue-field-body">
+                <view class="venue-field-label">详细地址</view>
+                <input
+                  class="field-input venue-input"
+                  value="{{form.address}}"
+                  data-field="address"
+                  bindinput="onFormInput"
+                  placeholder="球场在选点位置的具体方位说明"
+                  maxlength="60"
+                />
+              </view>
+            </view>
+            <view class="venue-field">
+              <image class="venue-field-icon" src="/assets/ic_perm_phone_msg_36pt_3x.png" />
+              <view class="venue-field-body">
+                <view class="venue-field-label">联系方式</view>
+                <input
+                  class="field-input venue-input"
+                  type="tel"
+                  value="{{form.phone}}"
+                  data-field="phone"
+                  bindinput="onFormInput"
+                  placeholder="联系电话（选填，手机号 / 座机）"
+                  maxlength="24"
+                />
+              </view>
+            </view>
+          </view>
 
-                <view class="form-card">
-            <!-- <view class="section-head">
-              <text class="section-title">场地状况</text>
-            </view> -->
-            <view class="field inline-field" wx:if="{{form.category !== 'training'}}">
-              <text class="field-label inline-label">场地类型</text>
-              <view class="type-switch">
-                <view
-                  class="type-btn {{form.venueType === 'outdoor' ? 'active' : ''}}"
-                  data-type="outdoor"
-                  bindtap="onVenueTypeTap"
-                >室外</view>
-                <view
-                  class="type-btn {{form.venueType === 'indoor' ? 'active' : ''}}"
-                  data-type="indoor"
-                  bindtap="onVenueTypeTap"
-                >室内</view>
+          <view class="venue-section">
+            <view class="venue-section-title">场地信息</view>
+            <view class="venue-field" wx:if="{{form.category !== 'training'}}">
+              <image class="venue-field-icon" src="/assets/ic_golf_course_black_24dp.png" />
+              <view class="venue-field-body">
+                <view class="venue-field-label">场地类型</view>
+                <view class="type-switch">
+                  <view class="type-btn {{form.venueType === 'outdoor' ? 'active' : ''}}" data-type="outdoor" bindtap="onVenueTypeTap">室外</view>
+                  <view class="type-btn {{form.venueType === 'indoor' ? 'active' : ''}}" data-type="indoor" bindtap="onVenueTypeTap">室内</view>
+                </view>
+                <view class="condition-row" wx:if="{{form.venueType === 'outdoor'}}">
+                  <view class="condition-chips">
+                    <view class="condition-chip {{form.hasLight === 'yes' ? 'active' : ''}}" data-field="hasLight" bindtap="onVenueConditionTap">灯光</view>
+                    <view class="condition-chip {{form.hasFence === 'yes' ? 'active' : ''}}" data-field="hasFence" bindtap="onVenueConditionTap">围挡</view>
+                    <view class="condition-chip {{form.hasCourt === 'yes' ? 'active' : ''}}" data-field="hasCourt" bindtap="onVenueConditionTap">地胶</view>
+                    <view class="condition-chip {{form.hasNet === 'yes' ? 'active' : ''}}" data-field="hasNet" bindtap="onVenueConditionTap">球网</view>
+                  </view>
+                </view>
               </view>
             </view>
-            <view class="condition-row" wx:if="{{form.category !== 'training' && form.venueType === 'outdoor'}}">
-              <view class="condition-spacer"></view>
-              <view class="condition-chips">
-                <view class="condition-chip {{form.hasLight === 'yes' ? 'active' : ''}}" data-field="hasLight" bindtap="onVenueConditionTap">灯光</view>
-                <view class="condition-chip {{form.hasFence === 'yes' ? 'active' : ''}}" data-field="hasFence" bindtap="onVenueConditionTap">围挡</view>
-                <view class="condition-chip {{form.hasCourt === 'yes' ? 'active' : ''}}" data-field="hasCourt" bindtap="onVenueConditionTap">地胶</view>
-                <view class="condition-chip {{form.hasNet === 'yes' ? 'active' : ''}}" data-field="hasNet" bindtap="onVenueConditionTap">球网</view>
-              </view>
-            </view>
-            <view class="field">
-              <text class="field-label">开放时间</text>
-              <view class="open-row">
-                <view class="open-mode-btn {{form.openMode === 'allday' ? 'active' : ''}}" data-mode="allday" bindtap="onOpenModeTap">全天</view>
-                <view class="open-mode-btn {{form.openMode === 'daily' ? 'active' : ''}}" data-mode="daily" bindtap="onOpenModeTap">每天</view>
+            <view class="venue-field venue-field-open">
+              <image class="venue-field-icon" src="/assets/SP_StopwatchOn_Xs_S_D@2x.png" />
+              <view class="venue-field-body">
+                <view class="open-head">
+                  <text class="venue-field-label">开放时间</text>
+                  <view class="open-row">
+                    <view class="open-mode-btn {{form.openMode === 'allday' ? 'active' : ''}}" data-mode="allday" bindtap="onOpenModeTap">全天</view>
+                    <view class="open-mode-btn {{form.openMode === 'daily' ? 'active' : ''}}" data-mode="daily" bindtap="onOpenModeTap">每天</view>
+                  </view>
+                </view>
                 <view class="daily-times" wx:if="{{form.openMode === 'daily'}}">
                   <view class="time-seg">
                     <picker mode="time" value="{{form.openStart}}" bindchange="onOpenStartChange">
-                      <view class="time-picker-btn">{{form.openStart}}</view>
+                      <view class="time-picker-btn">
+                        <image class="time-icon" src="/assets/SP_StopwatchOn_Xs_S_D@2x.png" />
+                        <text>{{form.openStart}}</text>
+                      </view>
                     </picker>
                     <text class="time-dash">至</text>
                     <picker mode="time" value="{{form.openEnd}}" bindchange="onOpenEndChange">
-                      <view class="time-picker-btn">{{form.openEnd}}</view>
+                      <view class="time-picker-btn">
+                        <image class="time-icon" src="/assets/SP_StopwatchOn_Xs_S_D@2x.png" />
+                        <text>{{form.openEnd}}</text>
+                      </view>
                     </picker>
                   </view>
                   <view class="time-seg">
                     <picker mode="time" value="{{form.openStart2}}" bindchange="onOpenStart2Change">
-                      <view class="time-picker-btn {{form.openStart2 ? '' : 'ph'}}">{{form.openStart2 || '开始'}}</view>
+                      <view class="time-picker-btn {{form.openStart2 ? '' : 'ph'}}">
+                        <image class="time-icon" src="/assets/SP_StopwatchOn_Xs_S_D@2x.png" />
+                        <text>{{form.openStart2 || '开始'}}</text>
+                      </view>
                     </picker>
                     <text class="time-dash">至</text>
                     <picker mode="time" value="{{form.openEnd2}}" bindchange="onOpenEnd2Change">
-                      <view class="time-picker-btn {{form.openEnd2 ? '' : 'ph'}}">{{form.openEnd2 || '结束'}}</view>
+                      <view class="time-picker-btn {{form.openEnd2 ? '' : 'ph'}}">
+                        <image class="time-icon" src="/assets/SP_StopwatchOn_Xs_S_D@2x.png" />
+                        <text>{{form.openEnd2 || '结束'}}</text>
+                      </view>
                     </picker>
                   </view>
                 </view>
               </view>
             </view>
-            <view class="field" wx:if="{{form.categoryLabel === '乒乓球馆' || form.categoryLabel === '羽毛球馆'}}">
-              <text class="field-label">{{form.categoryLabel === '羽毛球馆' ? '场地数量' : '球台数量'}}</text>
-              <view class="count-stepper">
-                <view class="count-btn" data-delta="-1" bindtap="onCourtCountChange">−</view>
-                <text class="count-value">{{form.courtCount}}</text>
-                <view class="count-btn" data-delta="1" bindtap="onCourtCountChange">＋</view>
-                <text class="count-unit">{{form.categoryLabel === '羽毛球馆' ? '片' : '张'}}</text>
+            <view class="venue-field" wx:if="{{form.categoryLabel === '乒乓球场' || form.categoryLabel === '乒乓球馆' || form.categoryLabel === '羽毛球馆'}}">
+              <image class="venue-field-icon" src="/assets/ic_group_add_black_24dp.png" />
+              <view class="venue-field-body">
+                <view class="venue-field-label">{{form.categoryLabel === '羽毛球馆' ? '场地数量' : '球台数量'}}</view>
+                <view class="count-stepper">
+                  <view class="count-btn" data-delta="-1" bindtap="onCourtCountChange">−</view>
+                  <text class="count-value">{{form.courtCount}}</text>
+                  <view class="count-btn" data-delta="1" bindtap="onCourtCountChange">＋</view>
+                  <text class="count-unit">{{form.categoryLabel === '羽毛球馆' ? '片' : '张'}}</text>
+                </view>
               </view>
             </view>
           </view>
 
-          <view class="form-card">
-            <view class="section-head">
-              <text class="section-title">补充说明</text>
-            </view>
-            <view class="field">
-              <textarea
-                class="field-textarea"
-                value="{{form.desc}}"
-                data-field="desc"
-                bindinput="onFormInput"
-                placeholder="{{form.labels.descPh}}"
-                maxlength="200"
-              />
-            </view>
-          </view>
-
-          <view class="media-field">
-            <view class="media-row">
-              <view class="voice-wrap">
-                <view class="media-menu" wx:if="{{form.voice}}">
-                  <text class="media-menu-item" bindtap="playVoice">▶ 播放</text>
-                  <text class="media-menu-item danger" bindtap="removeVoice">❌ 删除</text>
-                </view>
-                <view class="voice-tip" wx:if="{{voiceTip}}">长按录音</view>
-                <view
-                  class="media-btn {{recording ? 'recording' : ''}}"
-                  bindtap="onVoiceBtnTap"
-                  catchlongpress="startVoice"
-                  catchtouchend="stopVoice"
-                  catchtouchcancel="stopVoice"
-                >
-                  <text class="media-btn-text">{{recording ? '松开结束' : (form.voice ? '播放语音' : '语音留言')}}</text>
-                </view>
-              </view>
-              <view class="media-btn" bindtap="onPhotoVideoTap">
-                <text class="media-btn-text">图片/视频</text>
-              </view>
-            </view>
-
-            <view class="media-review" wx:if="{{mediaReview}}">
-              <view class="media-review-mask" bindtap="closeMediaReview"></view>
-              <view class="media-review-panel">
-                <view class="media-review-head">
-                  <text class="media-review-title">照片 / 视频</text>
-                  <text class="media-review-add" bindtap="reviewAddMore">＋ 添加</text>
-                  <text class="media-review-close" bindtap="closeMediaReview">×</text>
-                </view>
-                <view class="media-review-body">
-                  <view class="review-item" wx:for="{{form.images}}" wx:key="*this">
-                    <image class="review-thumb" src="{{item}}" mode="aspectFill" data-url="{{item}}" bindtap="previewImage" />
-                    <view class="review-del" data-index="{{index}}" catchtap="removeImage">×</view>
-                  </view>
-                  <view class="review-item" wx:if="{{form.video}}">
-                    <image wx:if="{{form.videoThumb}}" class="review-thumb" src="{{form.videoThumb}}" mode="aspectFill" bindtap="previewVideo" />
-                    <view wx:else class="review-thumb review-thumb-video" bindtap="previewVideo">
-                      <text>视频</text>
+          <view class="venue-section venue-desc">
+            <view class="venue-section-title">补充说明</view>
+            <view class="venue-field">
+              <image class="venue-field-icon" src="/assets/ic_description_48pt.png" />
+              <view class="venue-field-body">
+                <textarea
+                  class="field-textarea venue-textarea"
+                  value="{{form.desc}}"
+                  data-field="desc"
+                  bindinput="onFormInput"
+                  placeholder="{{form.labels.descPh}}"
+                  maxlength="200"
+                />
+                <view class="media-row venue-media-row">
+                  <view class="voice-wrap">
+                    <view class="media-menu" wx:if="{{form.voice}}">
+                      <view class="media-menu-item" bindtap="playVoice">
+                        <image class="media-menu-icon" src="/assets/ic_record_voice_over_black_48dp.png" />
+                        <text>播放</text>
+                      </view>
+                      <view class="media-menu-item danger" bindtap="removeVoice">
+                        <image class="media-menu-icon" src="/assets/ic_delete_forever_48pt.png" />
+                        <text>删除</text>
+                      </view>
                     </view>
-                    <view class="review-del" catchtap="removeVideo">×</view>
+                    <view class="voice-tip" wx:if="{{voiceTip}}">长按录音</view>
+                    <view
+                      class="media-btn {{recording ? 'recording' : ''}}"
+                      bindtap="onVoiceBtnTap"
+                      catchlongpress="startVoice"
+                      catchtouchend="stopVoice"
+                      catchtouchcancel="stopVoice"
+                    >
+                      <image class="media-icon-img" src="/assets/ic_record_voice_over_black_48dp.png" />
+                      <text class="media-btn-text">{{recording ? '松开结束' : (form.voice ? '播放语音' : '语音留言')}}</text>
+                    </view>
                   </view>
-                  <view wx:if="{{!form.images.length && !form.video}}" class="review-empty">暂无照片 / 视频</view>
+                  <view class="media-btn" bindtap="onPhotoVideoTap">
+                    <image class="media-icon-img" src="/assets/S_Add_Sm_N@3x.png" />
+                    <text class="media-btn-text">图片/视频</text>
+                  </view>
+                </view>
+
+                <view class="media-review" wx:if="{{mediaReview}}">
+                  <view class="media-review-mask" bindtap="closeMediaReview"></view>
+                  <view class="media-review-panel">
+                    <view class="media-review-head">
+                      <text class="media-review-title">照片 / 视频</text>
+                      <text class="media-review-add" bindtap="reviewAddMore">＋ 添加</text>
+                      <text class="media-review-close" bindtap="closeMediaReview">×</text>
+                    </view>
+                    <view class="media-review-body">
+                      <view class="review-item" wx:for="{{form.images}}" wx:key="*this">
+                        <image class="review-thumb" src="{{item}}" mode="aspectFill" data-url="{{item}}" bindtap="previewImage" />
+                        <view class="review-del" data-index="{{index}}" catchtap="removeImage">×</view>
+                      </view>
+                      <view class="review-item" wx:if="{{form.video}}">
+                        <image wx:if="{{form.videoThumb}}" class="review-thumb" src="{{form.videoThumb}}" mode="aspectFill" bindtap="previewVideo" />
+                        <view wx:else class="review-thumb review-thumb-video" bindtap="previewVideo">
+                          <text>视频</text>
+                        </view>
+                        <view class="review-del" catchtap="removeVideo">×</view>
+                      </view>
+                      <view wx:if="{{!form.images.length && !form.video}}" class="review-empty">暂无照片 / 视频</view>
+                    </view>
+                  </view>
                 </view>
               </view>
             </view>
@@ -1822,6 +1877,7 @@ module.exports.locText = locText
             mode="aspectFill"
             data-url="{{img}}"
             bindtap="previewMsgImage"
+            binderror="onCloudMediaError"
           />
         </view>
         <video
@@ -1831,6 +1887,8 @@ module.exports.locText = locText
           poster="{{item.videoThumb}}"
           controls
           object-fit="cover"
+          binderror="onCloudMediaError"
+          data-url="{{item.video}}"
         ></video>
         <view class="voice-line" wx:if="{{item.voice}}">
           <text class="voice-label">语音留言 {{item.voiceDuration}}s</text>
@@ -2029,10 +2087,11 @@ module.exports.locText = locText
                 data-id="{{item.id}}"
                 catchtap="previewMsgImage"
                 bindlongpress="onMsgBubbleTap"
+                binderror="onCloudMediaError"
               />
             </view>
             <view wx:if="{{item.video}}" class="chat-bubble-video" data-url="{{item.video}}" data-id="{{item.id}}" catchtap="previewChatVideo" bindlongpress="onMsgBubbleTap">
-              <image wx:if="{{item.videoThumb}}" src="{{item.videoThumb}}" mode="aspectFill" />
+              <image wx:if="{{item.videoThumb}}" src="{{item.videoThumb}}" mode="aspectFill" binderror="onCloudMediaError" data-url="{{item.videoThumb}}" />
               <view wx:else class="chat-bubble-video-ph"><text>视频</text></view>
               <view class="chat-bubble-play">▶</view>
             </view>
@@ -2238,16 +2297,18 @@ module.exports.locText = locText
               <swiper-item wx:for="{{reviewDetailMedia}}" wx:key="key">
                 <view class="review-slide">
                   <image
-                    wx:if="{{item.type === 'image'}}"
+                    wx:if="{{item.type === 'image' && !item.failed}}"
                     class="review-slide-img"
                     style="width: 100%; height: 100%;"
                     src="{{item.url}}"
                     mode="aspectFill"
                     data-url="{{item.url}}"
+                    data-index="{{index}}"
                     bindtap="previewReviewImage"
+                    binderror="onReviewMediaError"
                   />
                   <video
-                    wx:elif="{{item.type === 'video'}}"
+                    wx:elif="{{item.type === 'video' && !item.failed}}"
                     class="review-slide-video"
                     style="width: 100%; height: 100%;"
                     src="{{item.url}}"
@@ -2255,7 +2316,11 @@ module.exports.locText = locText
                     controls
                     show-center-play-btn
                     object-fit="cover"
+                    data-url="{{item.url}}"
+                    data-index="{{index}}"
+                    binderror="onReviewMediaError"
                   ></video>
+                  <view wx:if="{{item.failed}}" class="media-missing"><text>文件丢失</text></view>
                 </view>
               </swiper-item>
             </swiper>
@@ -2499,6 +2564,11 @@ module.exports.locText = locText
                 data-name="{{item.nickname}}"
                 catchtap="onUserMgrCheck"
               >✓</view>
+              <view class="user-mgr-avatar-wrap">
+                <image class="user-mgr-avatar" wx:if="{{item.avatar}}" src="{{item.avatar}}" mode="aspectFill" />
+                <view class="user-mgr-avatar user-mgr-avatar-ph" wx:else>{{item.initial}}</view>
+                <view class="user-mgr-online {{item.online ? 'on' : ''}}"></view>
+              </view>
               <text class="user-mgr-name">{{item.nickname}}{{item.nickname === myProfile.nickname ? '（当前登录）' : ''}}</text>
               <text class="user-mgr-arrow">›</text>
             </view>
@@ -3100,7 +3170,12 @@ module.exports.locText = locText
                 <input class="bc-num" type="number" value="{{bcIntervalMin}}" bindinput="onBcIntervalInput" bindblur="onBcIntervalBlur" />
                 <text class="bc-rule-unit">分钟</text>
               </view>
-              <text class="bc-rule-tip">前后两次弹窗至少间隔以上时间，未到时间的先缓存；任一项填 0 则停止广播（弹窗公告与会话消息均不发送）</text>
+              <view class="bc-rule-row">
+                <text class="bc-rule-label">弹窗自动销毁</text>
+                <input class="bc-num" type="number" value="{{bcPopupAutoCloseSec}}" bindinput="onBcPopupAutoCloseInput" bindblur="onBcPopupAutoCloseBlur" />
+                <text class="bc-rule-unit">秒</text>
+              </view>
+              <text class="bc-rule-tip">前后两次弹窗至少间隔以上时间，未到时间的先缓存；任一项填 0 则停止广播（弹窗公告与会话消息均不发送）。弹窗自动销毁为无操作 N 秒后自动关闭，填 0 表示不自动销毁</text>
             </view>
 
             <!-- 广播信息栏：所选城市的信息（超管另含全局信息），点击任一条弹出详情窗口增删改 -->
@@ -3225,7 +3300,7 @@ module.exports.locText = locText
               </view>
             </view>
 
-            <view class="bc-auto-tip">内容与播放规则编辑完成后，点击下方「重新广播」才会发布</view>
+            <view class="bc-auto-tip">内容与播放规则编辑完成后，点击下方「开始广播」才会发布</view>
             <view class="rebuild-action-primary {{bcSaving ? 'disabled' : ''}}" bindtap="onBcSavePlan">{{bcSaving ? '处理中...' : bcSaveLabel}}</view>
 
           </view>

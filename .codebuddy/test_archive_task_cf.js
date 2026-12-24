@@ -36,7 +36,7 @@ function makeQuery(name, where) {
   return q
 }
 const mockDb = {
-  command: { lte: (n) => ({ __lte: n }) },
+  command: { lte: (n) => ({ __lte: n }), inc: (n) => ({ __inc: n }) },
   createCollection: (name) => { if (!DATA[name]) DATA[name] = {}; return Promise.resolve({}) },
   collection(name) {
     return {
@@ -56,7 +56,13 @@ const mockDb = {
           update({ data }) {
             const d = DATA[name] && DATA[name][id]
             if (!d) return Promise.reject(new Error('document not exists'))
-            DATA[name][id] = Object.assign({}, d, data)
+            const patch = {}
+            Object.keys(data || {}).forEach((k) => {
+              const v = data[k]
+              patch[k] = (v && typeof v === 'object' && typeof v.__inc === 'number')
+                ? (Number(d[k]) || 0) + v.__inc : v
+            })
+            DATA[name][id] = Object.assign({}, d, patch)
             return Promise.resolve({})
           },
           remove() {
@@ -131,6 +137,22 @@ put('messages001', 'm-pending', { fromNick: 'b', text: '待归档' })
   rec('返回归档条数统计', r1.archived === 5 && r1.byCollection['buddy_records001'] === 2,
     { archived: r1.archived, byCollection: r1.byCollection })
 
+  // ②b 归档后只更新「本次涉及城市」的同步标志，带 cities 作用域与 removed* 索引
+  rec('只通知涉及城市、不碰其它城市标志',
+    (r1.notifiedCities || []).slice().sort().join(',') === '001,002,003' &&
+    !DATA['sync_flags']['city_004'], { cities: r1.notifiedCities })
+  const f1 = DATA['sync_flags']['city_001'] || {}
+  rec('城市标志带作用域与来源标记',
+    f1.by === 'archiveTask' && f1.code === '001' &&
+    Array.isArray(f1.cities) && f1.cities.indexOf('001') >= 0, f1)
+  rec('城市标志带 removed* 索引供其它端按索引增量',
+    f1.scope === 'incremental' && f1.changes &&
+    (f1.changes.removedRecords || []).some((x) => x.id === 'b-exp') &&
+    (f1.changes.removedMessages || []).indexOf('m-pending') >= 0, f1.changes)
+  rec('只有 poi 变化的城市标 baseline（不整表重建）',
+    (DATA['sync_flags']['city_003'] || {}).scope === 'baseline',
+    DATA['sync_flags']['city_003'])
+
   // ③ 已登记 super 的 openid 免密码
   const r2 = await cf.main({ action: 'archiveInvalid' })
   rec('已登记超管免密码可执行', r2.ok === true && r2.registered === false, { ok: r2.ok, registered: r2.registered })
@@ -170,6 +192,8 @@ put('messages001', 'm-pending', { fromNick: 'b', text: '待归档' })
   rec('超管手动执行不受是否有新增限制', t1.ok === true && t1.count === 5 &&
     !!DATA['history']['buddy_records005_b-timer'] && !DATA['buddy_records005']['b-timer'] &&
     t1.archived >= 1, { ok: t1.ok, count: t1.count, archived: t1.archived })
+  rec('后续归档只通知新涉及的城市', (t1.notifiedCities || []).indexOf('005') >= 0 &&
+    (t1.notifiedCities || []).indexOf('001') < 0, { cities: t1.notifiedCities })
   rec('执行后复位累计计数并记录时间',
     DATA['sync_flags']['archive_pending'].count === 0 &&
     DATA['sync_flags']['archive_pending'].lastArchiveAt > 0,

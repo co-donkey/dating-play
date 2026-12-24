@@ -31,6 +31,30 @@
       {
         "type": "folder",
         "value": "/minitest"
+      },
+      {
+        "type": "folder",
+        "value": "/.codebuddy"
+      },
+      {
+        "type": "folder",
+        "value": "/tools"
+      },
+      {
+        "type": "folder",
+        "value": "/admin-web"
+      },
+      {
+        "type": "folder",
+        "value": "/design-system"
+      },
+      {
+        "type": "folder",
+        "value": "/miniapp"
+      },
+      {
+        "type": "folder",
+        "value": "/components/navigation-bar"
       }
     ],
     "include": []

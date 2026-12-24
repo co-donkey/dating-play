@@ -1,7 +1,7 @@
 /* 验证云端全量拉取的健壮性：
  * 1) 低并发（<=3）分页，轮间有间隔，不再 8 并发触发 -405015；
- * 2) 单页限流失败会退避重试，整次同步不再因一页失败而放弃全部合并；
- * 3) 重试后云端搭子确实写入本地 table_buddy；
+ * 2) 单页命中 -405015 后进入 65 秒全局冷却并中止本次拉取，冷却期内不再发任何请求；
+ * 3) 冷却结束后再次同步，云端搭子确实写入本地 table_buddy（自动补齐）；
  * 4) 拉取彻底失败时留下可查诊断。 */
 const store = {}
 const DATA = {}
@@ -9,6 +9,9 @@ const stats = { inFlight: 0, maxInFlight: 0, maxPerCollection: 0, requests: 0, r
 const byCollection = {}
 let failOnce = true
 let failAll = false
+let nowOffset = 0
+const realNow = Date.now
+Date.now = () => realNow() + nowOffset
 
 const buddyDocs = []
 for (let i = 0; i < 45; i++) {
@@ -43,13 +46,24 @@ function queryGet(name, skip, limit) {
 }
 
 const dbObj = {
-  command: { inc: (n) => ({ __inc: n }), push: (a) => ({ __push: a }) },
+  command: { inc: (n) => ({ __inc: n }), push: (a) => ({ __push: a }), neq: (v) => ({ __neq: v }) },
   collection(name) {
     return {
       orderBy() {
         return { skip(s) { return { limit(n) { return { get: () => queryGet(name, s, n) } } } } }
       },
-      where() { return { get: () => Promise.resolve({ data: [] }), update: () => Promise.resolve({}) } },
+      where() {
+        // pullAll 的 where(isHistory neq true) 后仍走分页链
+        const q = {
+          _skip: 0, _limit: 20,
+          orderBy() { return q },
+          skip(s) { q._skip = s; return q },
+          limit(n) { q._limit = n; return q },
+          get: () => queryGet(name, q._skip, q._limit),
+          update: () => Promise.resolve({})
+        }
+        return q
+      },
       doc() {
         return {
           get: () => Promise.resolve({ data: { city: '北京', rev: 1, at: Date.now() } }),
@@ -82,12 +96,23 @@ cloud.init()
 
 ;(async () => {
   await cloud.forceFullReload()
-  const buddies = store['table_buddy'] || []
+  const st = cloud.getReadQuotaState()
   rec('单集合分页并发不超过 3', stats.maxPerCollection <= 3,
     { maxPerCollection: stats.maxPerCollection, maxTotal: stats.maxInFlight })
-  rec('单页限流被重试而不是放弃整次同步', stats.rateErrors === 1 && !cloud.getLastPullError(),
-    { rateErrors: stats.rateErrors, lastPullError: cloud.getLastPullError() })
-  rec('云端 45 条搭子全量写入本地', buddies.length === 45, { count: buddies.length })
+  rec('单页限流触发 65 秒全局冷却', stats.rateErrors === 1 && st.clientLimited === true,
+    { rateErrors: stats.rateErrors, st })
+  rec('限流期间给出友好诊断', cloud.getLastPullError() === 'buddy_records001：' + cloud.CLIENT_LIMIT_TIP,
+    { lastPullError: cloud.getLastPullError() })
+  // 冷却期内再次同步：零请求，不再继续撞限流
+  stats.requests = 0
+  await cloud.forceFullReload()
+  rec('冷却期内不再发拉取请求', stats.requests === 0, { requests: stats.requests })
+  // 冷却结束（65 秒）后自动补齐
+  nowOffset += 66 * 1000
+  await cloud.forceFullReload()
+  const buddies = store['table_buddy'] || []
+  rec('冷却结束后云端 45 条搭子写入本地', buddies.length === 45 && !cloud.getLastPullError(),
+    { count: buddies.length, lastPullError: cloud.getLastPullError() })
   rec('写入的搭子带展示必需字段',
     buddies.length > 0 && buddies.every((r) => r && r.id && r.meetTs && r.locId),
     'checked')
