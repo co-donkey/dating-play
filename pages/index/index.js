@@ -652,6 +652,9 @@ Page({
     showAdminLogin: false,
     adminName: '',
     adminPwd: '',
+    // 输入用户名为管理员账号时的登录身份选择框
+    showAdminChoice: false,
+    adminChoiceNickname: '',
     adminSel: {},
     // 手指按住图标拖动调整位置
     dragMode: false,
@@ -1398,10 +1401,8 @@ Page({
 
   /** 欢迎页非注册用户入口：有历史用户在欢迎页浮出登录框，否则打开注册页 */
   _openEntryPage(sport) {
-    const profile = this._readProfile()
-    const nonRegistered =
-      !profile || this._isGuestNick(profile.nickname) || this._isAdminNick(profile.nickname)
-    const useLogin = nonRegistered && this._registeredUsers().length > 0
+    // 有历史注册用户即浮出登录框（与当前是否已登录 / 游客 / 管理员无关），否则打开注册页
+    const useLogin = this._registeredUsers().length > 0
     this._fromRegister = true
     this._registerFromSplash = true
     this._registerSport = sport || ''
@@ -1486,6 +1487,11 @@ Page({
       wx.showToast({ title: '请选择或输入用户昵称', icon: 'none' })
       return
     }
+    // 输入用户名为管理员账号：弹出登录身份选择框（管理员登录走密码校验 / 普通用户直接进入）
+    if (this._isAdminNick(nickname)) {
+      this.setData({ showAdminChoice: true, adminChoiceNickname: nickname })
+      return
+    }
     const idx = this.data.loginUsers.findIndex((u) => u.nickname === nickname)
     if (idx < 0) {
       wx.showToast({ title: '请从历史用户中选择昵称', icon: 'none' })
@@ -1529,6 +1535,59 @@ Page({
   guestEnterFromLogin() {
     this.setData({ showLoginModal: false, loginShowUsers: false })
     this._enterAsGuest(this._registerSport)
+  },
+
+  /** 管理员账号登录身份选择：取消返回登录框 */
+  cancelAdminChoice() {
+    this.setData({ showAdminChoice: false, adminChoiceNickname: '' })
+  },
+
+  /** 管理员账号：以普通用户身份直接进入（不校验密码，不写管理员态） */
+  doNormalLoginChoice() {
+    const nickname = String(this.data.adminChoiceNickname || '').trim()
+    this._loginAsNormalUser(nickname)
+  },
+
+  /** 管理员账号：走管理员登录校验（打开管理员登录框并预填账号） */
+  doAdminLoginChoice() {
+    const nickname = String(this.data.adminChoiceNickname || '').trim()
+    this.setData({
+      showAdminChoice: false,
+      adminChoiceNickname: '',
+      showLoginModal: false,
+      loginShowUsers: false,
+      showAdminLogin: true,
+      adminName: nickname,
+      adminPwd: ''
+    })
+  },
+
+  /** 以普通用户身份登录（管理员账号选择普通用户进入时也走此路径，不入管理员态） */
+  _loginAsNormalUser(nickname) {
+    if (!nickname) return
+    const profile = {
+      nickname,
+      avatar: (this._readProfile() || {}).avatar || '',
+      gender: '',
+      intro: '',
+      contact: '',
+      guest: false,
+      updatedAt: Date.now()
+    }
+    try {
+      wx.setStorageSync(PROFILE_KEY, profile)
+    } catch (e) {
+      /* 忽略存储失败 */
+    }
+    this._adminLogout()
+    this.setData({
+      showLoginModal: false,
+      loginShowUsers: false,
+      showAdminChoice: false,
+      adminChoiceNickname: ''
+    })
+    wx.showToast({ title: '登录成功', icon: 'success' })
+    this._finishEntryAfterAuth()
   },
 
   /** 游客进入统一处理：提示游客发布限制 → 按来源进入对应地图 / 统计页 */
@@ -2820,30 +2879,34 @@ console.log('onSportTap', name, card)
         const city = matchCity(loc)
         console.log('[loc][locateStartCity] raw=', res.latitude, res.longitude, 'matchCity=', city ? city.name : null, 'prevStartCity=', (this.startCity && this.startCity.name))
         const prevCityName = String((this.startCity && this.startCity.name) || this.data.cityName || '').trim()
+        // 用户手动选过城市（_cityPicked）：定位只更新「登录者自身城市 / 记录定位城市」，
+        // 不再覆盖浏览城市与地图中心，避免切城后又被启动定位悄悄拉回旧城市
         if (city) {
-          this.startCity = city
           // 登录者自身城市以实时定位为准，不随手动切换城市改变
           this._loginCity = city.name
-          this._saveCity(city.name)
           // 记录实际定位城市，作为下次启动默认城市（手动选的城市不记录）
           this._saveLocatedCity(city.name)
-          // 欢迎页城市显示框：更新为当前位置所在城市（已定位标记）
-          this.setData({ splashCity: city.name, splashCityLocated: true, cityName: city.name }, () => {
-            this._refreshCityReadOnly()
-          })
-          this._syncCityWelcomeFromStorage(city.name)
+          if (!this._cityPicked) {
+            this.startCity = city
+            this._saveCity(city.name)
+            // 欢迎页城市显示框：更新为当前位置所在城市（已定位标记）
+            this.setData({ splashCity: city.name, splashCityLocated: true, cityName: city.name }, () => {
+              this._refreshCityReadOnly()
+            })
+            this._syncCityWelcomeFromStorage(city.name)
+          }
         }
         // 真实定位在所选城市内（如定位在北京）→ 默认显示 / 搜索中心用真实定位；
         // 异地登录且城市入口为北京 → 用北京系统中心坐标，不被真实定位覆盖
         const center = city
           ? { latitude: loc.latitude, longitude: loc.longitude }
           : this._cityCenter()
-        this.viewCenter = center
+        if (!this._cityPicked) this.viewCenter = center
         const patch = {
           locating: false,
-          locationState: 'ok',
-          mapCenter: center
+          locationState: 'ok'
         }
+        if (!this._cityPicked) patch.mapCenter = center
         // 欢迎页阶段才把地图比例设为城市级别；进入主界面后比例已由入口 applyTab
         // 按 FIRST_TAB_SCALE 设置，不再被定位回调覆盖，避免比例来回跳变造成闪烁
         if (!this._splashHidden) patch.mapScale = CITY_SCALE
@@ -2852,7 +2915,7 @@ console.log('onSportTap', name, card)
         else patch.splashTip = ''
         this.setData(patch)
         // 定位城市与启动时加载数据的城市不一致：清空旧城市缓存并按新城市重新加载 zip / 云端数据
-        if (city && prevCityName && prevCityName !== city.name) {
+        if (!this._cityPicked && city && prevCityName && prevCityName !== city.name) {
           this._afterCitySwitched()
         }
         // 欢迎页阶段不构建列表 / 标记，避免定位回调触发全量数据构建造成启动卡顿
@@ -8308,6 +8371,13 @@ console.log('onSportTap', name, card)
       .catch(() => {})
     // 按新城市重新加载免费球场 / 乒乓球馆的云端 POI 场馆
     this._loadTabPoiVenues(true)
+    // 运动卡片入口（羽毛球 / 撸铁等）的运动场馆 POI：切城也按新城市重载，
+    // 否则 _sportPoiVenues / table.sportVenues 残留旧城市场馆（该分支跳过城市过滤）
+    if (this._sportPoiCfg) {
+      this._sportPoiVenues = []
+      table.setSportVenues([])
+      this._loadSportPoiVenues()
+    }
     if (this._splashHidden) {
       this._refreshList()
       this._syncMarkers()
@@ -9809,7 +9879,8 @@ console.log('onSportTap', name, card)
     // 退出登录：关闭所有面板，上一用户的表单草稿作废
     this._draft = null
     this._lastFormUser = ''
-    // 管理员退出：清除当前登录的 admin 资料，欢迎页回到未登录状态
+    // 管理员退出：清除当前登录的 admin 资料，欢迎页回到未登录状态；
+    // 普通用户退出：保留登录态（记住我），下次打开小程序免登录进入
     const profile = this._readProfile()
     const wasAdmin = !!profile && this._isAdminNick(profile.nickname)
     if (wasAdmin) {
@@ -9855,7 +9926,7 @@ console.log('onSportTap', name, card)
       splashCoverType: '',
       showWelcomeOverlay: false,
       welcomeOverlaySrc: '',
-      // 管理员退出后封面回到未登录态：点「进入」以游客身份进入，点头像去注册页
+      // 管理员退出后封面回到未登录态；普通用户保留登录态，点「进入」直接免登录进入
       hasProfile: wasAdmin ? false : this.data.hasProfile,
       profileName: wasAdmin ? '' : this.data.profileName,
       profileAvatar: wasAdmin ? '' : this.data.profileAvatar,
@@ -12927,27 +12998,24 @@ console.log('onSportTap', name, card)
 
   /** 管理员入口：未登录打开登录框；已登录确认退出 */
   onAdminTap() {
-    if (this.data.isAdmin) {
-      wx.showModal({
-        title: '退出管理员',
-        content: '退出后列表不再显示删除功能',
-        confirmColor: '#dc2626',
-        success: (res) => {
-          if (!res.confirm) return
-          try {
-            wx.removeStorageSync(ADMIN_KEY)
-            wx.removeStorageSync(SUPER_ADMIN_KEY)
-            wx.removeStorageSync(ADMIN_CITY_BIND_KEY)
-          } catch (e) {
-            /* 忽略 */
-          }
-          this._adminOwnLoginCity = ''
-          this.setData({ isAdmin: false, isSuperAdmin: false, adminSel: {}, adminSub: '', reviewList: [], reviewFocus: null })
+    if (!this.data.isAdmin) return
+    wx.showModal({
+      title: '退出管理员',
+      content: '退出后列表不再显示删除功能',
+      confirmColor: '#dc2626',
+      success: (res) => {
+        if (!res.confirm) return
+        try {
+          wx.removeStorageSync(ADMIN_KEY)
+          wx.removeStorageSync(SUPER_ADMIN_KEY)
+          wx.removeStorageSync(ADMIN_CITY_BIND_KEY)
+        } catch (e) {
+          /* 忽略 */
         }
-      })
-      return
-    }
-    this.setData({ showAdminLogin: true, adminName: '', adminPwd: '' })
+        this._adminOwnLoginCity = ''
+        this.setData({ isAdmin: false, isSuperAdmin: false, adminSel: {}, adminSub: '', reviewList: [], reviewFocus: null })
+      }
+    })
   },
 
   onAdminNameInput(e) {

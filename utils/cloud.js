@@ -4771,7 +4771,11 @@ function resetCityCache() {
 async function requestCityData(city) {
   const name = resolveCityName(city)
   if (!name) return { ok: false, reason: 'unknown_city' }
-  const prev = currentCityName()
+  // 切换参照用「数据层上次成功同步的城市」（LAST_CITY_KEY），而非 start_city：
+  // 页面在调用前已通过 _saveCity 提前写入 start_city（onCityPick / 定位切城等），
+  // 直接读 currentCityName() 会误判为「未切城」，导致 resetCityCache 不执行、
+  // 旧城本地表数据残留并串台显示到新城市列表。
+  const prev = String(readStorage(LAST_CITY_KEY, '') || '').trim()
   // 先写 start_city：currentCityName() / 所有按城分表 / sync_flags 都依赖它
   try { wx.setStorageSync('start_city', name) } catch (e) { /* 忽略 */ }
   if (name !== prev) resetCityCache()

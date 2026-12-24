@@ -140,7 +140,7 @@ module.exports.locText = locText
       <view class="nav-item" bindtap="onEditProfile">用户登录</view>
       <!-- 注销用户：弹出注销页（仅注册用户可注销） -->
       <view class="nav-item" bindtap="onDeregisterTap">注销用户</view>
-      <view class="nav-item nav-admin" bindtap="onAdminTap">{{isAdmin ? '退出管理员' : '管理员登录'}}</view>
+      <view class="nav-item nav-admin" wx:if="{{isAdmin}}" bindtap="onAdminTap">退出管理员</view>
     </view>
 
     <!-- 用户注销页：确认后本地资料删除 + 云端账号及其数据标记历史 -->
@@ -335,6 +335,18 @@ module.exports.locText = locText
         <text class="login-modal-link" catchtap="goRegisterFromLogin">立即注册</text>
       </view>
       <view class="login-modal-guest" catchtap="guestEnterFromLogin">游客进入</view>
+    </view>
+  </view>
+
+  <!-- 管理员账号登录身份选择框：输入用户名为管理员时浮出 -->
+  <view class="admin-choice-mask" wx:if="{{showAdminChoice}}" bindtap="cancelAdminChoice">
+    <view class="admin-choice-panel" catchtap="onMenuStop">
+      <text class="admin-choice-title">选择登录身份</text>
+      <text class="admin-choice-nick">「{{adminChoiceNickname}}」为管理员账号</text>
+      <view class="admin-choice-actions">
+        <view class="admin-choice-btn ghost" bindtap="doNormalLoginChoice">普通用户登录</view>
+        <view class="admin-choice-btn danger" bindtap="doAdminLoginChoice">管理员登录</view>
+      </view>
     </view>
   </view>
 
