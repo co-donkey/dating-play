@@ -37,6 +37,8 @@ Page({
     presets: PRESETS,
     nickname: '',
     avatar: '/assets/avatar-secret.png',
+    /** 是否为用户自选头像（WXML 不支持方法调用，用该标志控制「＋」与图片切换） */
+    avatarCustom: false,
     gender: '',
     intro: '',
     contact: '',
@@ -86,9 +88,12 @@ Page({
     // 游客身份进入注册：昵称留空（游客昵称不能作为注册昵称，避免提示「不能用游客开头」）
     if (profile && /^游客/.test((profile.nickname || '').trim())) {
       const split = this._splitContact(profile.contact)
+      const avatar = profile.avatar || '/assets/avatar-secret.png'
       this.setData({
         nickname: '',
-        avatar: profile.avatar || '/assets/avatar-secret.png',
+        avatar,
+        // 自选头像（非内置 /assets/avatar-* 路径）时显示图片而不是「＋」
+        avatarCustom: avatar.indexOf('/assets/avatar-') !== 0,
         gender: profile.gender || '',
         intro: profile.intro || '',
         contact: profile.contact || '',
@@ -218,33 +223,53 @@ Page({
     const key = e.currentTarget.dataset.key || ''
     const preset = PRESETS.find((p) => p.key === key)
     if (!preset) return
-    this.setData({ avatar: preset.src, gender: key === 'secret' ? '' : key })
+    this.setData({ avatar: preset.src, avatarCustom: false, gender: key === 'secret' ? '' : key })
   },
 
   /** 上传自己的头像图片（性别沿用当前选择，默认保密 → 黑色人物轮廓） */
   chooseAvatar() {
-    wx.chooseMedia({
-      count: 1,
-      mediaType: ['image'],
-      sourceType: ['album', 'camera'],
-      sizeType: ['compressed'],
-      success: (res) => {
-        const file = (res.tempFiles || [])[0]
-        if (!file) return
-        this.setData({ avatar: this._persist(file.tempFilePath) })
-      }
-    })
+    const apply = (tempFilePath) => {
+      if (!tempFilePath) return
+      // avatarCustom：WXML 里不能用 indexOf 等方法调用，用标志位控制头像区显示图片
+      this.setData({ avatar: this._persist(tempFilePath), avatarCustom: true })
+    }
+    const onFail = () => {
+      wx.showToast({ title: '选择图片失败，请重试', icon: 'none' })
+    }
+    // 首选 chooseImage（真机稳定性最好），不可用再回退 chooseMedia
+    if (typeof wx.chooseImage === 'function') {
+      wx.chooseImage({
+        count: 1,
+        sizeType: ['compressed'],
+        sourceType: ['album', 'camera'],
+        success: (res) => apply((res.tempFilePaths || [])[0]),
+        fail: onFail
+      })
+    } else if (typeof wx.chooseMedia === 'function') {
+      wx.chooseMedia({
+        count: 1,
+        mediaType: ['image'],
+        sourceType: ['album', 'camera'],
+        sizeType: ['compressed'],
+        success: (res) => apply(((res.tempFiles || [])[0] || {}).tempFilePath),
+        fail: onFail
+      })
+    }
   },
 
   /** 保存到用户目录，保证下次启动仍能显示 */
   _persist(tempFilePath) {
+    if (!tempFilePath) return tempFilePath
     try {
       const fs = wx.getFileSystemManager()
       const ext = (String(tempFilePath).split('.').pop() || 'jpg').toLowerCase()
       const target = wx.env.USER_DATA_PATH + '/avatar-' + Date.now() + '.' + ext
-      fs.saveFileSync(tempFilePath, target)
+      // 新版推荐 copyFileSync，旧版 saveFileSync；都不可用则退回临时路径
+      if (typeof fs.copyFileSync === 'function') fs.copyFileSync(tempFilePath, target)
+      else fs.saveFileSync(tempFilePath, target)
       return target
     } catch (err) {
+      console.warn('[register] 头像保存到本地失败，退回临时路径:', err)
       return tempFilePath
     }
   },

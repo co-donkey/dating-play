@@ -1000,6 +1000,7 @@ Page({
   },
 
   onHide() {
+    this._stopKickCheck()
     if (this._bcTickTimer) {
       clearInterval(this._bcTickTimer)
       this._bcTickTimer = null
@@ -1016,6 +1017,7 @@ Page({
 
   onUnload() {
     // 退出前把启动城市缓存复位为本机真实定位城市，避免下次启动沿用旧城市数据
+    this._stopKickCheck()
     this._resetCityCacheOnExit()
     if (this._bcTickTimer) {
       clearInterval(this._bcTickTimer)
@@ -1085,6 +1087,8 @@ Page({
     }, 2000)
     // 云端城市列表可能在首次启动后异步下载完成：刷新下拉列表与当前城市索引
     this._refreshCityList()
+    // 回到前台：重启踢下线轮询（含立即校验一次），保证退后台后仍能识别被异地登录踢下线
+    this._startKickCheck()
     // 广播：延迟检查是否到达播放时机（缓存队列 / 弹窗间隔 / 每天轮数）
     setTimeout(() => this._checkBroadcastPlay(), 1500)
     // 前台期间每 20 秒轮询一次，间隔时间到了就能播放缓存里的下一条
@@ -1399,10 +1403,11 @@ Page({
     return !!profile && !this._isGuestNick(profile.nickname) && !this._isAdminNick(profile.nickname)
   },
 
-  /** 欢迎页非注册用户入口：有历史用户在欢迎页浮出登录框，否则打开注册页 */
-  _openEntryPage(sport) {
-    // 有历史注册用户即浮出登录框（与当前是否已登录 / 游客 / 管理员无关），否则打开注册页
-    const useLogin = this._registeredUsers().length > 0
+  /** 欢迎页非注册用户入口：有历史用户在欢迎页浮出登录框，否则打开注册页。
+   *  forceLogin：强制打开登录框（「用户登录」导航入口始终弹登录框，不再直接跳注册页） */
+  _openEntryPage(sport, forceLogin) {
+    // 有历史注册用户（或强制登录入口）即浮出登录框，否则打开注册页
+    const useLogin = forceLogin || this._registeredUsers().length > 0
     this._fromRegister = true
     this._registerFromSplash = true
     this._registerSport = sport || ''
@@ -1480,24 +1485,90 @@ Page({
     this.setData({ loginRememberMe: !!e.detail.value })
   },
 
-  /** 登录框：从历史用户中确认身份并进入主程序 */
+  /** 登录框：确认身份并进入主程序（管理员走身份选择，普通用户走云端用户名校验） */
   doLoginFromModal() {
     const nickname = (this.data.loginNickname || '').trim()
     if (!nickname) {
       wx.showToast({ title: '请选择或输入用户昵称', icon: 'none' })
       return
     }
-    // 输入用户名为管理员账号：弹出登录身份选择框（管理员登录走密码校验 / 普通用户直接进入）
+    // 1) 先本地校验是否管理员：命中则弹出登录身份选择框
     if (this._isAdminNick(nickname)) {
       this.setData({ showAdminChoice: true, adminChoiceNickname: nickname })
       return
     }
-    const idx = this.data.loginUsers.findIndex((u) => u.nickname === nickname)
-    if (idx < 0) {
-      wx.showToast({ title: '请从历史用户中选择昵称', icon: 'none' })
+    // 2) 本地没有 → 读云端管理员名单校验（不调用云函数，直接读云存储）
+    this._verifyAdminNameAndLogin(nickname)
+  },
+
+  /** 本地非管理员时：读云端管理员名单，命中管理员走管理员流程；否则再校验是否已注册用户 */
+  _verifyAdminNameAndLogin(nickname) {
+    if (typeof cloudSync.checkAdminName !== 'function') {
+      this._verifyCloudUserAndLogin(nickname)
       return
     }
-    const user = this.data.loginUsers[idx]
+    wx.showLoading({ title: '验证中...', mask: true })
+    cloudSync
+      .checkAdminName(nickname)
+      .then((res) => {
+        wx.hideLoading()
+        if (res && res.ok && res.isAdmin) {
+          this.setData({ showAdminChoice: true, adminChoiceNickname: nickname })
+          return
+        }
+        // 云端管理员名单也不包含 → 再校验是否已注册用户（内部自行展示 loading）
+        this._verifyCloudUserAndLogin(nickname)
+      })
+      .catch(() => {
+        wx.hideLoading()
+        this._verifyCloudUserAndLogin(nickname)
+      })
+  },
+
+  /** 检查云端用户名并登录：云端有该用户名则登录，无则提示注册 */
+  _verifyCloudUserAndLogin(nickname) {
+    wx.showLoading({ title: '验证中...', mask: true })
+    cloudSync
+      .checkUserExists(nickname)
+      .then((res) => {
+        wx.hideLoading()
+        if (res && res.ok) {
+          if (!res.exists) {
+            wx.showToast({ title: '该用户名未注册，请先注册', icon: 'none' })
+            return
+          }
+          // 云端存在该用户：优先本地历史资料，缺失字段用云端账号资料补齐（换设备登录也能带回资料）
+          const idx = this.data.loginUsers.findIndex((u) => u.nickname === nickname)
+          const local = idx >= 0 ? this.data.loginUsers[idx] : {}
+          const account = res.account || {}
+          const user = {
+            nickname,
+            avatar: local.avatar || account.avatar || '',
+            gender: local.gender || account.gender || '',
+            intro: local.intro || account.intro || '',
+            contact: local.contact || account.contact || ''
+          }
+          this._loginWithUser(user)
+          return
+        }
+        // 云端不可用：回退到本地历史用户，避免离线时无法登录本机用户
+        const idx = this.data.loginUsers.findIndex((u) => u.nickname === nickname)
+        if (idx < 0) {
+          wx.showToast({ title: '云端暂不可用，请从历史用户中选择', icon: 'none' })
+          return
+        }
+        this._loginWithUser(this.data.loginUsers[idx])
+      })
+      .catch(() => {
+        wx.hideLoading()
+        wx.showToast({ title: '验证失败，请重试', icon: 'none' })
+      })
+  },
+
+  /** 以指定用户登录：写登录态 / 记住我 / 进入主程序 */
+  _loginWithUser(user) {
+    const nickname = String((user && user.nickname) || '').trim()
+    if (!nickname) return
     const profile = Object.assign({}, user, {
       contact: user.contact || '',
       guest: false,
@@ -2269,8 +2340,24 @@ Page({
       if (!na && nb) return 1
       return na.localeCompare(nb, 'zh-Hans-CN')
     }
-    return this._readUserList()
-      .slice()
+    const rows = this._readUserList().slice()
+    // 超级管理员：把普通管理员账号也并入用户列表展示（管理员账号存独立 storage，不在 USER_LIST_KEY）
+    if (this.data.isSuperAdmin || !!wx.getStorageSync(SUPER_ADMIN_KEY)) {
+      this._adminAccounts().forEach((a) => {
+        const name = String((a && a.name) || '').trim()
+        if (name && !rows.some((u) => u && u.nickname === name)) {
+          rows.push({
+            nickname: name,
+            avatar: '',
+            gender: '',
+            intro: '管理员',
+            contact: '',
+            admin: true
+          })
+        }
+      })
+    }
+    return rows
       .sort((a, b) => {
         const oa = onlineOf(a) ? 0 : 1
         const ob = onlineOf(b) ? 0 : 1
@@ -2281,6 +2368,11 @@ Page({
         online: onlineOf(u),
         initial: String((u && u.nickname) || '').charAt(0) || '·'
       }))
+  },
+
+  /** 用户管理列表里某行是否为管理员账号（管理员账号走账号管理，不走用户删除/群发/详情） */
+  _isMgrAdminRow(name) {
+    return (this.data.mgrUsers || []).some((u) => u && u.nickname === name && u.admin)
   },
 
   /** 欢迎页右上角导航菜单 */
@@ -2582,7 +2674,8 @@ console.log('onSportTap', name, card)
 
   /** 进入注册 / 登录页（欢迎页头像 / 欢迎语 / 导航菜单「用户注册」）：返回时仍回到欢迎页 */
   onEditProfile() {
-    this._openEntryPage('')
+    // 「用户登录」：始终打开登录框（登录框内含「立即注册」「游客进入」入口），不再直接跳注册页
+    this._openEntryPage('', true)
   },
 
   /** 欢迎页导航「注销用户」：打开用户注销页（仅注册用户可注销；游客 / 管理员无需注销） */
@@ -2819,10 +2912,18 @@ console.log('onSportTap', name, card)
     const enterProfile = this._readProfile()
     const recordLogin = (loc) => {
       const login = enterProfile && enterProfile.nickname
-        ? cloudSync.userLogin(enterProfile, loc || null).catch(() => {})
-        : Promise.resolve()
+        ? cloudSync.userLogin(enterProfile, loc || null).catch(() => null)
+        : Promise.resolve(null)
       // 登录文档建立后拉取云端已读游标（跨端已读状态）；本机游标在渲染时已生效，这里只做增量补齐
-      login.then(() => this._syncReadCursorsFromCloud())
+      login.then((info) => {
+        this._syncReadCursorsFromCloud()
+        // 同名异地登录：前次登录会话已被强制下线，提示本次登录者
+        if (info && info.kicked) {
+          wx.showToast({ title: '同名账号已在异地登录，前次登录已下线', icon: 'none', duration: 2500 })
+        }
+        // 开始周期校验本机会话是否被后续登录强制下线
+        if (enterProfile && enterProfile.nickname) this._startKickCheck()
+      })
       // 后台无头同步：先检查时间地点戳，需要时再取 POI
       this._backgroundSyncPoiForEntry(loc)
     }
@@ -4965,6 +5066,9 @@ console.log('onSportTap', name, card)
       return
     }
     if (!this._guardAdminCity()) return
+    // 超级管理员看全部城市；普通管理员只看其授权城市
+    const isSuper = this.data.isSuperAdmin || !!wx.getStorageSync(SUPER_ADMIN_KEY)
+    const cities = isSuper ? null : this._adminManagedCities()
     this._openAdminSub(ADMIN_SUB.USER_MGR, {
       mgrUsers: this._mgrUsersSorted(),
       mgrSel: {},
@@ -4972,7 +5076,7 @@ console.log('onSportTap', name, card)
     })
     // 用户列表同步云端（云端为准）：本地新增补写云端、云端已删除的用户从本地移除
     cloudSync
-      .refreshUsers(this._readUserList())
+      .refreshUsers(this._readUserList(), cities)
       .then((merged) => {
         if (!merged || this.data.adminSub !== ADMIN_SUB.USER_MGR) return
         try {
@@ -5281,6 +5385,10 @@ console.log('onSportTap', name, card)
       wx.showToast({ title: '当前登录用户不可勾选', icon: 'none' })
       return
     }
+    if (this._isMgrAdminRow(name)) {
+      wx.showToast({ title: '管理员账号请在账号管理中操作', icon: 'none' })
+      return
+    }
     const sel = Object.assign({}, this.data.mgrSel)
     if (sel[name]) delete sel[name]
     else sel[name] = true
@@ -5292,7 +5400,7 @@ console.log('onSportTap', name, card)
     const profile = this._readProfile() || {}
     const sel = {}
     ;(this.data.mgrUsers || []).forEach((u) => {
-      if (u && u.nickname && u.nickname !== profile.nickname) sel[u.nickname] = true
+      if (u && u.nickname && u.nickname !== profile.nickname && !u.admin) sel[u.nickname] = true
     })
     this.setData({ mgrSel: sel, mgrSelCount: Object.keys(sel).length })
   },
@@ -5303,7 +5411,7 @@ console.log('onSportTap', name, card)
     const old = this.data.mgrSel || {}
     const sel = {}
     ;(this.data.mgrUsers || []).forEach((u) => {
-      if (!u || !u.nickname || u.nickname === profile.nickname) return
+      if (!u || !u.nickname || u.nickname === profile.nickname || u.admin) return
       if (!old[u.nickname]) sel[u.nickname] = true
     })
     this.setData({ mgrSel: sel, mgrSelCount: Object.keys(sel).length })
@@ -5314,6 +5422,10 @@ console.log('onSportTap', name, card)
     if (!this._guardAdminCity()) return
     const nick = String((e && e.currentTarget && e.currentTarget.dataset.nick) || '').trim()
     if (!nick) return
+    if (this._isMgrAdminRow(nick)) {
+      wx.showToast({ title: '管理员账号请在账号管理中查看', icon: 'none' })
+      return
+    }
     this._openReviewUserDetail(nick)
   },
 
@@ -8015,6 +8127,8 @@ console.log('onSportTap', name, card)
     if (cloudSync.adminAddAccount) {
       cloudSync.adminAddAccount(name, pwd, cities).catch(() => {})
     }
+    // 同步管理员名单到云端（仅名称），供其它端登录识别管理员
+    this._syncAdminNamesToCloud()
     this.setData({
       newAdminName: '',
       newAdminPwd: '',
@@ -8069,6 +8183,8 @@ console.log('onSportTap', name, card)
       wx.setStorageSync(ADMIN_NAMES_KEY, names)
     } catch (err) { /* 忽略 */ }
     if (cloudSync.adminDeleteAccount) cloudSync.adminDeleteAccount(name).catch(() => {})
+    // 同步管理员名单到云端（仅名称），供其它端登录识别管理员
+    this._syncAdminNamesToCloud()
     this.setData({
       adminDeleteSelected: '',
       showAdminDeleteList: false,
@@ -8174,6 +8290,15 @@ console.log('onSportTap', name, card)
     }
   },
 
+  /** 把当前管理员名单（含超级管理员 admin）同步到云端（仅名称、无密码），供各端登录识别管理员 */
+  _syncAdminNamesToCloud() {
+    if (typeof cloudSync.pushAdminNames !== 'function') return
+    const names = [ADMIN_NAME].concat(
+      this._adminAccounts().map((a) => String((a && a.name) || '').trim()).filter(Boolean)
+    )
+    cloudSync.pushAdminNames(names).catch(() => {})
+  },
+
   /** 校验管理员登录：超级管理员用管理员密码，普通管理员用添加时设置的初始密码 */
   _validateAdminLogin(name, pwd) {
     const n = String(name || '').trim().toLowerCase()
@@ -8251,7 +8376,9 @@ console.log('onSportTap', name, card)
 
   /** 当前所选城市是否只允许浏览：非本人城市且非超管 / 该城市管理员 */
   _isReadOnlyCity() {
-    const cur = String(this.data.cityName || this._currentCity() || '').trim()
+    // 以「用户所选城市」为准（startCity.name）：data.cityName 会被 _applyList 用地图中心
+    // 覆盖、且切城 setData 异步，用它可能在切城瞬间 / 地图中心未匹配时误判城市
+    const cur = String(this._currentCity() || this.data.cityName || '').trim()
     if (!cur) return false
     if (this.data.isSuperAdmin || !!wx.getStorageSync(SUPER_ADMIN_KEY)) return false
     const own = String(this._adminOwnLoginCity || this._loginCity || CITY.name).trim()
@@ -8361,6 +8488,8 @@ console.log('onSportTap', name, card)
    */
   _afterCitySwitched() {
     const city = String((this.startCity && this.startCity.name) || this.data.cityName || '').trim()
+    // 切换城市后按新城市刷新只读状态：授权城市 / 超级管理员可添加，异地非授权城市仅可浏览
+    this._refreshCityReadOnly()
     cloudSync
       .requestCityData(city)
       .then(() => {
@@ -9867,9 +9996,12 @@ console.log('onSportTap', name, card)
     this._finishLogout()
   },
 
-  /** 「退出」第二步：退出管理员态并回到欢迎封面（可切换用户 / 注册 / 游客进入） */
-  _finishLogout() {
+  /** 「退出」第二步：退出管理员态并回到欢迎封面（可切换用户 / 注册 / 游客进入）。
+   * force=true 用于被异地登录强制下线：清除登录态，不保留「记住我」 */
+  _finishLogout(force) {
     this._adminLogout()
+    // 结束本机登录会话：清空令牌与本地会话缓存，停止异地踢下线检测
+    if (typeof cloudSync.clearLoginSession === 'function') cloudSync.clearLoginSession()
     this._adminFromMenu = false
     this._splashHidden = false
     // 退出回到欢迎页：不再弹出最上层 welcome 视频浮层，封面背景照常播放（欢迎浮层只在冷启动播放一次）
@@ -9883,7 +10015,7 @@ console.log('onSportTap', name, card)
     // 普通用户退出：保留登录态（记住我），下次打开小程序免登录进入
     const profile = this._readProfile()
     const wasAdmin = !!profile && this._isAdminNick(profile.nickname)
-    if (wasAdmin) {
+    if (wasAdmin || force) {
       try {
         wx.removeStorageSync(PROFILE_KEY)
       } catch (e) {
@@ -9926,14 +10058,60 @@ console.log('onSportTap', name, card)
       splashCoverType: '',
       showWelcomeOverlay: false,
       welcomeOverlaySrc: '',
-      // 管理员退出后封面回到未登录态；普通用户保留登录态，点「进入」直接免登录进入
-      hasProfile: wasAdmin ? false : this.data.hasProfile,
-      profileName: wasAdmin ? '' : this.data.profileName,
-      profileAvatar: wasAdmin ? '' : this.data.profileAvatar,
-      splashTip: wasAdmin ? '正在定位所在城市…' : ''
+      // 管理员退出 / 被强制下线后封面回到未登录态；普通用户保留登录态，点「进入」直接免登录进入
+      hasProfile: (wasAdmin || force) ? false : this.data.hasProfile,
+      profileName: (wasAdmin || force) ? '' : this.data.profileName,
+      profileAvatar: (wasAdmin || force) ? '' : this.data.profileAvatar,
+      splashTip: (wasAdmin || force) ? '正在定位所在城市…' : ''
     }, () => {
       this._prepareStartupMedia()
       this._prepareSplashLogos()
+    })
+  },
+
+  /** 前台周期校验本机会话是否被同名异地登录强制下线（每 30 秒一次，首次立即执行） */
+  _startKickCheck() {
+    const profile = this._readProfile()
+    if (!profile || !profile.nickname) {
+      this._stopKickCheck()
+      return
+    }
+    this._stopKickCheck()
+    this._kickCheckTimer = setInterval(() => this._checkKickedRemote(), 30000)
+    this._checkKickedRemote()
+  },
+
+  _stopKickCheck() {
+    if (this._kickCheckTimer) {
+      clearInterval(this._kickCheckTimer)
+      this._kickCheckTimer = null
+    }
+  },
+
+  /** 拉取自身登录文档，判断本次会话是否已被后续登录踢下线；被踢则强制退出回欢迎页 */
+  _checkKickedRemote() {
+    if (typeof cloudSync.checkKicked !== 'function') return
+    if (this._kickForcing) return
+    cloudSync
+      .checkKicked()
+      .then((res) => {
+        if (res && res.kicked) this._onKickedOffline()
+      })
+      .catch(() => {})
+  },
+
+  _onKickedOffline() {
+    this._kickForcing = true
+    this._stopKickCheck()
+    wx.showModal({
+      title: '登录失效',
+      content: '该账号已在其他设备登录，您已被强制下线',
+      showCancel: false,
+      confirmText: '知道了',
+      success: () => {
+        this._kickForcing = false
+        this._finishLogout(true)
+      }
     })
   },
 
@@ -11953,13 +12131,24 @@ console.log('onSportTap', name, card)
 
   /** 临时图片保存到用户目录，保证下次启动仍能显示 */
   _persistImage(tempFilePath, index) {
+    if (!tempFilePath) return tempFilePath
     try {
       const fs = wx.getFileSystemManager()
       const ext = (String(tempFilePath).split('.').pop() || 'jpg').toLowerCase()
       const target = wx.env.USER_DATA_PATH + '/upload-' + Date.now() + '-' + index + '.' + ext
-      fs.saveFileSync(tempFilePath, target)
+      // 新版基础库已废弃 saveFileSync，改用 copyFileSync；旧版回退 saveFileSync
+      if (typeof fs.copyFileSync === 'function') fs.copyFileSync(tempFilePath, target)
+      else if (typeof fs.saveFileSync === 'function') fs.saveFileSync(tempFilePath, target)
+      else return tempFilePath
       return target
     } catch (err) {
+      const msg = String((err && (err.errMsg || err.message)) || err || '')
+      console.warn('[index] 媒体保存到本地失败（本地存储空间不足？）:', msg)
+      // 本地存储空间不足：明确提示一次，避免上传图片/视频看似「没反应」
+      if (!this._storageFullTipped && /存储|storage|limit|full|exceed|quota/i.test(msg)) {
+        this._storageFullTipped = true
+        wx.showToast({ title: '本地存储空间不足，请清理后重试', icon: 'none', duration: 2500 })
+      }
       return tempFilePath
     }
   },
@@ -13116,6 +13305,8 @@ console.log('onSportTap', name, card)
         admin: true,
         updatedAt: Date.now()
       })
+      // 超级管理员登录后：把本地管理员名单同步到云端（仅名称），供各端登录识别管理员
+      if (isSuperAdmin) this._syncAdminNamesToCloud()
       // 换人：上一用户表单草稿作废，列表 / 搭子表格按 admin 重建「我」标记
       this._draft = null
       this._lastFormUser = ''
@@ -13135,6 +13326,8 @@ console.log('onSportTap', name, card)
             }
           } catch (e) { /* 忽略 */ }
         }
+        // 授权城市写入后刷新只读状态：授权城市 / 超管可添加，异地仅可浏览
+        this._refreshCityReadOnly()
         // 后台生成逐日统计报表：追加写入 dating.log 并同步云端（每日最多一次，缺失日期自动补齐）
         this._runDailyStatsReport()
         // 过期数据归档已由上面的超管登录专属云函数触发，这里不再重复调用

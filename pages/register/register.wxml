@@ -28,9 +28,9 @@
         <text class="preset-label">{{item.label}}</text>
       </view>
 
-      <view class="preset-item {{avatar && avatar.indexOf('/assets/avatar-') === -1 ? 'active' : ''}}" bindtap="chooseAvatar">
+      <view class="preset-item {{avatarCustom ? 'active' : ''}}" bindtap="chooseAvatar">
         <view class="upload-box">
-          <image wx:if="{{avatar && avatar.indexOf('/assets/avatar-') === -1}}" class="upload-img" src="{{avatar}}" mode="aspectFill" />
+          <image wx:if="{{avatarCustom && avatar}}" class="upload-img" src="{{avatar}}" mode="aspectFill" />
           <text wx:else class="upload-plus">＋</text>
         </view>
         <text class="preset-label">上传图片</text>

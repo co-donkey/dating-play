@@ -117,6 +117,9 @@ App({
   onLaunch() {
     // 城市列表：已有本地缓存立即生效；没有则在云开发初始化后异步下载 city.json
     cityCatalog.applyCached()
+    // 冷启动清掉上一轮运行残留的登录会话缓存：其中的会话可能已被踢（kicked:true），
+    // 不清理会被 checkKicked 用旧 token 误判为「本机刚被异地登录踢下线」，开机就误弹强制下线
+    if (typeof cloudSync.clearLoginSession === 'function') cloudSync.clearLoginSession()
     // 游客数据在退出后保留 2 小时：冷启动只清理超过保留期的游客
     clearExpiredGuests()
     // 初始化微信云开发（环境 ID 见 utils/cloud.js），并把本地数据同步到远端：

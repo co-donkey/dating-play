@@ -2581,7 +2581,7 @@ module.exports.locText = locText
                 <view class="user-mgr-avatar user-mgr-avatar-ph" wx:else>{{item.initial}}</view>
                 <view class="user-mgr-online {{item.online ? 'on' : ''}}"></view>
               </view>
-              <text class="user-mgr-name">{{item.nickname}}{{item.nickname === myProfile.nickname ? '（当前登录）' : ''}}</text>
+              <text class="user-mgr-name">{{item.nickname}}{{item.admin ? '（管理员）' : ''}}{{item.nickname === myProfile.nickname ? '（当前登录）' : ''}}</text>
               <text class="user-mgr-arrow">›</text>
             </view>
             <view class="admin-user-empty" wx:if="{{!mgrUsers.length}}">暂无注册用户</view>

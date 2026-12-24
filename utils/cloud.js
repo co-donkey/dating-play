@@ -469,10 +469,20 @@ function clientRateLimited() {
   return false
 }
 
-/** 统一记录云端错误：-405015 进入 65 秒全局冷却；读配额超限进入 30 分钟熔断 */
+/** 云存储写入失败（存储空间已满 / 配额用尽 / 未开通写权限） */
+function isCloudStorageError(e) {
+  const msg = String((e && (e.errMsg || e.message)) || e || '')
+  return /STORAGE_EXCEED|storage[\s_-]*(quota|limit|exceed|full)|exceed[\s_-]*storage|out[\s_-]*of[\s_-]*space|-501007|存储(空间)?(不足|已满|超限)|云存储.*(不足|超限)/i.test(msg)
+}
+
+/** 统一记录云端错误：-405015 进入 65 秒全局冷却；读配额超限进入 30 分钟熔断；云存储写失败单独提示 */
 function noteCloudError(e) {
   if (isClientRateLimitError(e)) noteClientRateLimit(e)
   else if (isReadQuotaError(e)) { noteReadQuotaError(e) }
+  else if (isCloudStorageError(e)) {
+    console.warn('[cloud] 云存储写入失败（存储空间不足 / 配额用尽），媒体将无法上传：',
+      String((e && (e.errMsg || e.message)) || e || ''))
+  }
 }
 
 /** 把云端原始错误文本（含 -405015 长串）转成可展示的提示 */
@@ -480,6 +490,7 @@ function friendlyCloudError(e) {
   const msg = String((e && (e.errMsg || e.message)) || e || '')
   if (isClientRateLimitError(msg)) return CLIENT_LIMIT_TIP
   if (isReadQuotaError(msg)) return '云端读配额已用尽，已暂停读取并改用本地缓存'
+  if (isCloudStorageError(msg)) return '云存储空间不足或配额用尽，媒体上传失败'
   return msg
 }
 
@@ -948,8 +959,9 @@ function markInvalidMedia(fileID) {
 function uploadMedia(path) {
   return new Promise((resolve) => {
     const p = String(path || '')
-    // cloud:// 已是云存储；真正的网络地址无需上传；本地路径（wxfile:// / http://usr / http://tmp）必须上传
-    if (!p || /^cloud:\/\//.test(p) || (!isLocalFilePath(p) && /^https?:\/\//.test(p))) {
+    // 只有真实本地文件路径（wxfile:// / http://usr / http://tmp）才需要上传；
+    // cloud:// 已是云存储、https 网络地址、以及 /assets/ 等包内资源一律原样返回，不上传
+    if (!p || /^cloud:\/\//.test(p) || !isLocalFilePath(p)) {
       resolve(path)
       return
     }
@@ -1845,6 +1857,18 @@ function isDocNotFound(e) {
 /** 当前登录用户的登录文档 id（每用户一条，按昵称确定性生成）与本次会话在 sessions 数组中的下标 */
 let _userDocId = null
 let _userSessionIdx = -1
+/** 本次登录会话的唯一令牌：用于「同名异地登录」检测与强制前次下线 */
+let _userToken = null
+/** 本次登录的本地时间戳：被踢检测用它与云端 lastLoginAt 比较（本机写入失败时也能检测） */
+let _userLoginAt = 0
+
+/** 生成本次登录会话的唯一令牌 */
+function genSessionToken() {
+  return Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10)
+}
+
+/** 本地缓存的「本机登录会话」：记录最近一次登录的 docId / token，退后台后仍可据此识别自己的会话、检测是否被异地登录踢下线 */
+const LOGIN_SESSION_KEY = 'cloud_login_session'
 
 /** 登录文档 id：按昵称确定性生成 —— 同一用户永远只有这一条登录文档 */
 function userSessionDocId(nick) {
@@ -1860,18 +1884,30 @@ function fetchLoginIp() {
 }
 
 /** 用户进入小程序：在**该用户的原登录文档**（ulog-昵称）上追加本次登录记录。
- * 文档结构：基本信息 + sessions 数组（[{ loginAt, exitAt }]，每次登录追加一项，退出时回写对应 exitAt）。
+ * 文档结构：基本信息 + sessions 数组（[{ token, loginAt, exitAt, ip, latitude, longitude }]，每次登录追加一项，退出时回写对应 exitAt）。
  * 流程：先判断 docId 文档是否存在（get 不存在报 -502004 / not exist）→ 不存在先生成空文档 →
- * 再 get / update 追加本次登录时间；集合不存在 / 云端不可用 / 权限不足时仅打日志，不阻断进入 */
+ * 再写入本次登录时间；同名异地登录时，把仍「未退出」的旧会话（不同 token）标记被踢（exitAt + kicked）强制前次下线。
+ * 返回 { kicked, prevLatitude, prevLongitude, prevLoginAt }；集合不存在 / 云端不可用 / 权限不足时仅打日志，不阻断进入 */
 async function userLogin(profile, location) {
-  if (!ready() || !profile || !profile.nickname) return
+  console.log('[cloud][userLogin] 进入, ready=', ready(), ', nick=', (profile && profile.nickname) || '')
+  if (!ready() || !profile || !profile.nickname) return null
   const nick = String(profile.nickname || '').trim()
   const docId = userSessionDocId(nick)
   const loginAt = Date.now()
+  const token = genSessionToken()
   const loginLat = location && isFinite(Number(location.latitude)) ? Number(location.latitude) : 0
   const loginLng = location && isFinite(Number(location.longitude)) ? Number(location.longitude) : 0
   _userDocId = docId
   _userSessionIdx = -1
+  _userToken = token
+  _userLoginAt = loginAt
+  // 先落本机会话记录（含登录时间）：即使登录文档写入失败（如权限不足、并发覆盖），
+  // 被踢检测仍可只靠「读云端 lastLoginAt」工作，不再依赖自己的会话出现在文档里
+  try {
+    wx.setStorageSync(LOGIN_SESSION_KEY, { docId: docId, token: token, nick: nick, loginAt: loginAt })
+  } catch (e) {
+    /* 忽略存储失败 */
+  }
 
   // 0) 获取登录者公网 IP（普通用户登录不调用云函数，留空，不阻断登录记录）
   const ip = await fetchLoginIp()
@@ -1881,21 +1917,59 @@ async function userLogin(profile, location) {
   let exists = true
   try {
     const res = await db().collection('user').doc(docId).get()
-    sessions = (res && res.data && res.data.sessions) || []
+    sessions = Array.isArray((res && res.data && res.data.sessions)) ? res.data.sessions : []
   } catch (e) {
     if (isDocNotFound(e)) {
       // 文档不存在 → 后面先生成空文档
       exists = false
     } else {
       // 网络 / 权限等其他错误：不写入登录记录，仅打日志
+      console.warn('[cloud][userLogin] 读取登录文档失败（可能是权限/网络）:', (e && (e.errMsg || e.message)) || e)
       _userDocId = null
-      return
+      _userToken = null
+      return null
     }
   }
 
+  // 首登时间沿用原文档首条登录记录（读取后即固化，避免后续 map 改写影响）
+  const firstLoginAt = exists && sessions.length
+    ? (Number(sessions[0] && sessions[0].loginAt) || loginAt)
+    : loginAt
+
+  // 2) 同名异地登录检测：仍「未退出」的旧会话（不同 token）→ 标记被踢下线（exitAt + kicked）
+  let kicked = false
+  let prevLatitude = 0
+  let prevLongitude = 0
+  let prevLoginAt = 0
+  sessions = sessions.map((s) => {
+    if (!s) return s
+    if (!s.exitAt && s.token !== token) {
+      kicked = true
+      prevLatitude = Number(s.latitude) || prevLatitude
+      prevLongitude = Number(s.longitude) || prevLongitude
+      prevLoginAt = Number(s.loginAt) || prevLoginAt
+      return Object.assign({}, s, { exitAt: loginAt, kicked: true })
+    }
+    return s
+  })
+
+  // 3) 追加本次会话；登录次数很多时截断只保留最近 MAX_LOGIN_SESSIONS 条，避免文档体积持续增长
+  const newSession = {
+    token: token,
+    loginAt: loginAt,
+    exitAt: 0,
+    ip: ip,
+    latitude: loginLat,
+    longitude: loginLng
+  }
+  sessions.push(newSession)
+  if (sessions.length > MAX_LOGIN_SESSIONS) {
+    sessions = sessions.slice(sessions.length - MAX_LOGIN_SESSIONS)
+  }
+  _userSessionIdx = sessions.length - 1
+
   try {
     if (!exists) {
-      // 2) 文档不存在 → 先生成空文档（基本信息 + 空 sessions 数组，登录记录随后追加）
       await db()
         .collection('user')
         .doc(docId)
@@ -1914,87 +1988,139 @@ async function userLogin(profile, location) {
             lastLoginLatitude: loginLat,
             lastLoginLongitude: loginLng,
             lastLoginAt: loginAt,
-            sessions: []
+            sessions: sessions
           }
         })
-      _userSessionIdx = 0
     } else {
-      // 原文档已存在：本次会话追加后的下标（退出时按它回写 exitAt）
-      _userSessionIdx = sessions.length
+      await db()
+        .collection('user')
+        .doc(docId)
+        .update({
+          data: {
+            updatedAt: loginAt,
+            city: String(profile.city || '').trim() || currentCityName(),
+            firstLoginAt: firstLoginAt,
+            lastIp: ip,
+            lastLoginLatitude: loginLat,
+            lastLoginLongitude: loginLng,
+            lastLoginAt: loginAt,
+            sessions: sessions
+          }
+        })
     }
-
-    // 3) 在原登录文档追加本次登录时间
-    //    登录次数很多时 sessions 数组会很大：预先截断只保留最近 MAX_LOGIN_SESSIONS 条，
-    //    避免文档体积持续增长 / 退出时整数组回写过大阻塞
-    const newSession = {
-      loginAt: loginAt,
-      exitAt: 0,
-      ip: ip,
-      latitude: loginLat,
-      longitude: loginLng
-    }
-    let sessionsUpdate
-    if (sessions.length >= MAX_LOGIN_SESSIONS) {
-      const kept = sessions.slice(sessions.length - (MAX_LOGIN_SESSIONS - 1))
-      kept.push(newSession)
-      _userSessionIdx = kept.length - 1
-      sessionsUpdate = kept
-    } else {
-      sessionsUpdate = cmd().push([newSession])
-    }
-    await db()
-      .collection('user')
-      .doc(docId)
-      .update({
-        data: {
-          updatedAt: loginAt,
-          city: String(profile.city || '').trim() || currentCityName(),
-          firstLoginAt: exists && sessions.length
-            ? (Number(sessions[0] && sessions[0].loginAt) || loginAt)
-            : loginAt,
-          lastIp: ip,
-          lastLoginLatitude: loginLat,
-          lastLoginLongitude: loginLng,
-          lastLoginAt: loginAt,
-          sessions: sessionsUpdate
-        }
-      })
     // 登录文档只是本机会话信息，不抬远端 rev / 不触发数据同步（避免无谓的全量读写）
   } catch (e) {
+    console.warn('[cloud][userLogin] 登录文档写入失败（可能是权限/网络）:', (e && (e.errMsg || e.message)) || e)
     _userDocId = null
+    _userToken = null
     _userSessionIdx = -1
+    return null
   }
+  console.log('[cloud][userLogin] 完成, kicked=', kicked, ', sessions 数=', sessions.length)
+  return kicked
+    ? { kicked: true, prevLatitude: prevLatitude, prevLongitude: prevLongitude, prevLoginAt: prevLoginAt }
+    : { kicked: false }
 }
 
-/** 用户退出（退到后台 / 页面卸载）：在原登录文档的本次登录记录（sessions[本次下标]）上补写退出时间。
- * 不新建文档；下标未知时回退为补写最后一条未退出的记录 */
+/** 用户退出（退到后台 / 页面卸载）：在原登录文档的本次登录记录上补写退出时间。
+ * 优先按本次会话令牌精确定位（被同名异地登录踢下线时其 exitAt 已被写，跳过不回写，避免误伤新会话）；
+ * 找不到令牌时回退下标 / 最后一条未退出的记录 */
 async function userLogout() {
   if (!ready() || !_userDocId) return
   const docId = _userDocId
   const idx = _userSessionIdx
+  const token = _userToken
   _userDocId = null
+  _userToken = null
   _userSessionIdx = -1
   try {
     // 读原文档 → 回写本次会话的 exitAt → 整体更新 sessions（避免数组下标点号路径的兼容问题）
     const res = await db().collection('user').doc(docId).get()
-    const sessions = (res && res.data && res.data.sessions) || []
-    if (idx >= 0 && sessions[idx]) {
+    const sessions = Array.isArray((res && res.data && res.data.sessions)) ? res.data.sessions : []
+    let patched = false
+    const byToken = token ? sessions.findIndex((s) => s && s.token === token) : -1
+    if (byToken >= 0) {
+      if (!sessions[byToken].exitAt) { sessions[byToken].exitAt = Date.now(); patched = true }
+    } else if (idx >= 0 && sessions[idx] && !sessions[idx].exitAt) {
       sessions[idx].exitAt = Date.now()
+      patched = true
     } else {
       // 兜底：补写最后一条还没退出时间的记录
       for (let i = sessions.length - 1; i >= 0; i--) {
         if (sessions[i] && !sessions[i].exitAt) {
           sessions[i].exitAt = Date.now()
+          patched = true
           break
         }
       }
     }
-    await db()
-      .collection('user')
-      .doc(docId)
-      .update({ data: { sessions: sessions, updatedAt: Date.now() } })
+    if (patched) {
+      await db()
+        .collection('user')
+        .doc(docId)
+        .update({ data: { sessions: sessions, updatedAt: Date.now() } })
+    }
     // 退出时间只写本机登录文档，不抬远端 rev / 不触发数据同步
   } catch (e) {
+  }
+}
+
+/** 校验本次会话是否被同名异地登录强制下线。两个判定信号：
+ * 1) 主判定（只依赖「读」，本机登录文档写入失败 / 被并发覆盖时依然有效）：
+ *    云端登录文档的 lastLoginAt 晚于本机本次登录时间 → 有同名账号在本机之后登录 → 本机被顶下线；
+ * 2) 辅判定：文档里自己的会话被新登录显式标记 kicked: true。 */
+async function checkKicked() {
+  if (!ready()) return { kicked: false }
+  let docId = _userDocId
+  let token = _userToken
+  let myLoginAt = _userLoginAt
+  // 退后台后 userLogout 会清空内存态：从本地缓存恢复，保证「前次登录」的客户端仍能持续检测
+  if (!docId || !myLoginAt) {
+    try {
+      const s = wx.getStorageSync(LOGIN_SESSION_KEY)
+      if (s && s.docId) {
+        docId = s.docId
+        token = s.token || token
+        myLoginAt = Number(s.loginAt) || myLoginAt
+      }
+    } catch (e) {
+      /* 忽略 */
+    }
+  }
+  if (!docId || !myLoginAt) return { kicked: false }
+  try {
+    const res = await db().collection('user').doc(docId).get()
+    const d = (res && res.data) || null
+    if (!d) return { kicked: false }
+    const sessions = Array.isArray(d.sessions) ? d.sessions : []
+    const mine = token ? sessions.find((s) => s && s.token === token) : null
+    const marked = !!(mine && mine.kicked === true)
+    // 主判定：云端最近登录时间晚于本机本次登录 → 有同名账号在之后登录过（只读即可判定）
+    const lastLoginAt = Number(d.lastLoginAt) || 0
+    const superseded = lastLoginAt > myLoginAt
+    console.log('[cloud][checkKicked] 轮询: sessions=', sessions.length,
+      ', 找到本机会话=', !!mine, ', 本机会话被踢=', marked,
+      ', 云端lastLoginAt=', lastLoginAt, ', 本机loginAt=', myLoginAt, ', 被顶下线=', superseded)
+    if (superseded || marked) {
+      console.log('[cloud][checkKicked] 检测到本机已被同名异地登录顶下线')
+    }
+    return { kicked: superseded || marked }
+  } catch (e) {
+    console.warn('[cloud][checkKicked] 读取登录文档失败（可能是权限/网络）:', (e && (e.errMsg || e.message)) || e)
+    return { kicked: false }
+  }
+}
+
+/** 清理本机登录会话（退出登录 / 被强制下线时调用）：清空内存令牌与本地缓存，停止异地踢下线检测 */
+function clearLoginSession() {
+  _userDocId = null
+  _userToken = null
+  _userSessionIdx = -1
+  _userLoginAt = 0
+  try {
+    wx.removeStorageSync(LOGIN_SESSION_KEY)
+  } catch (e) {
+    /* 忽略 */
   }
 }
 
@@ -4495,11 +4621,103 @@ async function fetchUserDetail(nick) {
   return out
 }
 
-/** 管理端新增 / 更新用户：以昵称为文档 id 写入 user 集合（type = 'account'） */
+/** 检查云端是否存在该用户名（账号文档 uacc-*）：用户登录时判断是否已注册，并带回账号资料 */
+async function checkUserExists(nick) {
+  const n = String(nick || '').trim()
+  if (!ready() || !n) return { ok: false, exists: false, account: null }
+  try {
+    const res = await db().collection('user').doc(userAccountId(n)).get()
+    const d = (res && res.data) || null
+    const account = d && !d.isHistory ? d : null
+    return { ok: true, exists: !!account, account }
+  } catch (e) {
+    if (isDocNotFound(e)) return { ok: true, exists: false, account: null }
+    return { ok: false, exists: false, account: null }
+  }
+}
+
+/* ---------------- 云端管理员名单（客户端可读写，仅名称无密码） ---------------- */
+
+/** 管理员名单云端文档 id：存 sync_flags 集合（「所有用户可读写」），仅存名称、不存密码 */
+function adminListDocId() {
+  return 'admin_accounts'
+}
+
+/** 把管理员名称列表写入云端（客户端可读写，不含密码），供各端登录识别管理员 */
+async function pushAdminNames(names) {
+  if (!ready()) return false
+  const list = (Array.isArray(names) ? names : [])
+    .map((n) => String(n || '').trim())
+    .filter(Boolean)
+  try {
+    await db()
+      .collection('sync_flags')
+      .doc(adminListDocId())
+      .set({ data: { names: list, updatedAt: Date.now() } })
+    return true
+  } catch (e) {
+    return false
+  }
+}
+
+/** 读取云端管理员名单（仅名称，不返回密码）：
+ *  - 主源：admin_config/accounts（后端管理员账号，含 password，此处只取 name）
+ *  - 辅助源：sync_flags/admin_accounts（本端同步的仅名称名单）
+ *  两者任一只读成功即返回 ok=true，取并集。 */
+async function fetchAdminNames() {
+  if (!ready()) return { ok: false, names: [] }
+  const names = []
+  let ok = false
+
+  // 主源：云端管理员账号名单（admin_config/accounts，doc 结构 { list: [{ name, password, ... }] }）
+  try {
+    const res = await db().collection('admin_config').doc('accounts').get()
+    const d = (res && res.data) || null
+    const list = (d && Array.isArray(d.list)) ? d.list : []
+    list.forEach((a) => {
+      if (a && !a.deleted && !a.isHistory) {
+        const n = String(a.name || '').trim()
+        if (n && names.indexOf(n) < 0) names.push(n)
+      }
+    })
+    ok = true
+  } catch (e) {
+    // admin_config 不可读（如权限为服务端只读）：忽略，继续读辅助源
+  }
+
+  // 辅助源：本端同步的管理员名单（sync_flags/admin_accounts，仅名称）
+  try {
+    const res = await db().collection('sync_flags').doc(adminListDocId()).get()
+    const d = (res && res.data) || null
+    const list = (d && Array.isArray(d.names)) ? d.names : []
+    list.forEach((n) => {
+      const v = String(n || '').trim()
+      if (v && names.indexOf(v) < 0) names.push(v)
+    })
+    ok = true
+  } catch (e) {
+    // 文档不存在或不可读：忽略
+  }
+
+  return { ok, names }
+}
+
+/** 校验某个名称是否在云端管理员名单内（仅名称，不校验密码） */
+async function checkAdminName(name) {
+  const n = String(name || '').trim().toLowerCase()
+  if (!n) return { ok: false, isAdmin: false }
+  const res = await fetchAdminNames()
+  if (!res.ok) return { ok: false, isAdmin: false }
+  return { ok: true, isAdmin: res.names.some((x) => x.toLowerCase() === n) }
+}
+
+/** 管理端新增 / 更新用户：以昵称为文档 id 写入 user 集合（type = 'account'）。
+ * 头像先上传到云存储取 fileID 再写云端，保证跨设备可见；内置 /assets/ 头像原样保留（包内资源无需上传） */
 async function pushUserAccount(profile) {
   if (!ready() || !profile || !profile.nickname) return false
   const nick = String(profile.nickname).trim()
   try {
+    const avatar = normalizeUploadedMedia(await uploadMedia(profile.avatar))
     await db()
       .collection('user')
       .doc(userAccountId(nick))
@@ -4508,7 +4726,7 @@ async function pushUserAccount(profile) {
           type: 'account',
           nickname: nick,
           city: String(profile.city || '').trim() || currentCityName(),
-          avatar: profile.avatar || '',
+          avatar,
           gender: profile.gender || '',
           intro: profile.intro || '',
           contact: profile.contact || '',
@@ -4528,17 +4746,23 @@ async function pushUserAccount(profile) {
  * 管理端用户列表同步：拉取云端 user 集合账号文档（type = 'account'），以云端为准合并本地注册用户列表。
  *  - 本地有、云端没有的用户 → 先补写入云端（使云端成为完整主库）
  *  - 云端已标记 isHistory 的用户 → 本地同步移除
- * 返回 true = 同步成功；false = 云端不可用 / 拉取失败（本地列表保留）
+ * @param {Array} localUsers 本地注册用户列表
+ * @param {Array|null} cities 可见城市列表：null / 空数组 = 全部城市（超级管理员）；数组 = 仅这些城市（普通管理员按授权城市过滤）
+ * 返回 false = 同步失败；数组 = 合并后的用户列表
  */
-async function refreshUsers(localUsers) {
+async function refreshUsers(localUsers, cities) {
   if (!ready()) {
     return false
   }
   const base = Array.isArray(localUsers) ? localUsers.filter((u) => u && u.nickname) : []
-  const city = currentCityName()
+  // 可见城市：null / 空 = 全部；数组 = 仅这些城市（未标注城市的账号按北京处理）
+  const cityList = Array.isArray(cities) && cities.length
+    ? cities.map((c) => String(c || '').trim()).filter(Boolean)
+    : null
   const inCity = (d) => {
-    const c = String((d && d.city) || '').trim()
-    return c ? c === city : city === '北京'
+    if (!cityList) return true
+    const c = String((d && d.city) || '').trim() || '北京'
+    return cityList.indexOf(c) >= 0
   }
   // 1) 分页拉取云端账号：小程序单次 get 上限 20 条，数据多时分批并发 + 批间让出主线程
   const cloudDocs = []
@@ -4800,6 +5024,8 @@ module.exports = {
   checkRecordValid,
   userLogin,
   userLogout,
+  checkKicked,
+  clearLoginSession,
   markDirty,
   clearDirty,
   onSynced,
@@ -4819,6 +5045,10 @@ module.exports = {
   forceFullReload,
   deleteSupplement,
   fetchUserDetail,
+  checkUserExists,
+  checkAdminName,
+  pushAdminNames,
+  fetchAdminNames,
   updateVenueAddress,
   updateVenueRecord,
   invalidateRecord,
